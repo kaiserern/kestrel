@@ -143,6 +143,7 @@ class Agent:
         self.client = Client(cfg)
         self.stop = threading.Event()
         self._task_lock = threading.Lock()
+        self._vuln_lock = threading.Lock()
         self.log_lock = threading.Lock()
         self._fim_watcher: fim.InotifyWatcher | None = None
         self._last_sca = float(self.spool.get_state("last_sca_ts", "0") or 0)
@@ -362,6 +363,14 @@ class Agent:
         return {"packages": len(packages)}
 
     def run_vuln(self) -> dict:
+        if not self._vuln_lock.acquire(blocking=False):
+            return {"findings": 0, "error": "vuln scan lain masih berjalan"}
+        try:
+            return self._run_vuln_locked()
+        finally:
+            self._vuln_lock.release()
+
+    def _run_vuln_locked(self) -> dict:
         cfg = self.group_cfg("vuln")
         result = inventory.run_trivy_scan(
             target=cfg.get("target", "/"),

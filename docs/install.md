@@ -116,14 +116,20 @@ di manager. Config default grup (`default`) ada di `alderson_fleet/manager/agent
 Setiap simpan menaikkan `config_rev`; agent mengambil config baru di heartbeat berikutnya
 (maks 15 detik).
 
-Koordinasi `journald`/`file`/`google`:
+Sumber koleksi (`collect.*`):
 
 - `collect.journald_units`: daftar unit yang di-tail (contoh `["sshd","sudo","auditd"]`).
 - `collect.files`: glob file log (contoh `["/var/log/secure","/var/log/audit/*.log"]`).
 - `fim.paths`, `fim.exclude`, `fim.max_file_bytes`, `fim.interval_sec`, `fim.realtime`.
 - `sca.policy`: nama file di `alderson_fleet/compliance/policies/` (tanpa `.yaml`) atau path absolut.
-- `vuln.enabled`: butuh `trivy` di VM agent (atau set `vuln.scanner` lain bila ditambah);
-  `vuln.target` default `/`.
+- `vuln.enabled`: butuh `trivy` di VM agent; `vuln.target` default `/`. `vuln.skip_dirs` (boleh
+  di-override per grup) default melewati `/proc,/sys,/dev,/run,/tmp,/boot,/var/lib/docker,
+  /var/lib/containerd,/var/cache,/var/log,/root/.cache,/root/.hermes,/home`. Scan mode paket OS
+  saja (`--pkg-types os`), `--offline-scan`, dan `--timeout` trivy disamakan dengan
+  `vuln.timeout_sec` (default 900 detik). Kalau perlu cache writable, set `vuln.cache_dir` atau
+  pakai `ReadWritePaths=/root/.cache/trivy` di unit systemd agent. Scan `/` penuh pada host
+  berisi data besar bisa makan beberapa menit; untuk uji cepat arahkan `vuln.target` ke rootfs
+  kecil (misal salinan `/etc/os-release` + `/var/lib/dpkg/status`).
 - `active_response.enabled` + `max_ttl_sec`: harus di-set `true` secara sadar oleh admin untuk
   mengizinkan task `block_ip`; default `false`.
 

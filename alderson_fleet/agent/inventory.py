@@ -120,7 +120,7 @@ def run_trivy_scan(target: str = "/", timeout: int = 900, cache_dir: str = "", s
     # Trivy's own default --timeout is 5 minutes; a full rootfs scan needs more.
     trivy_timeout = f"{max(1, int(timeout) // 60)}m"
     args = ["trivy", "rootfs", "--scanners", "vuln", "--format", "json", "--quiet", "--no-progress",
-            "--offline-scan", "--parallel", "2", "--timeout", trivy_timeout]
+            "--offline-scan", "--parallel", "2", "--timeout", trivy_timeout, "--pkg-types", "os"]
     if skipped:
         args += ["--skip-dirs", ",".join(skipped)]
     if cache_dir:
