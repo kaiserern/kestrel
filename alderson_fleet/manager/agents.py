@@ -34,7 +34,7 @@ DEFAULT_GROUP_CONFIG = {
         "realtime": True,
         "max_file_bytes": 5242880,
     },
-    "sca": {"enabled": True, "policy": "rhel9-cis-l1", "interval_sec": 86400},
+    "sca": {"enabled": True, "policy": "auto", "interval_sec": 86400},
     "vuln": {"enabled": True, "interval_sec": 86400, "scanner": "trivy"},
     "active_response": {"enabled": False, "allowed_actions": ["block_ip"], "max_ttl_sec": 900},
 }

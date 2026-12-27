@@ -1,3 +1,5 @@
 """Alderson Fleet: agent-based security telemetry and compliance platform."""
 
-__version__ = "0.3.0"
+from .version import __version__
+
+__all__ = ["__version__"]

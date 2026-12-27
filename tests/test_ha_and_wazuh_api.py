@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from fastapi.testclient import TestClient
 
+from alderson_fleet import __version__
 from alderson_fleet.config import Settings
 from alderson_fleet.manager import agents as agent_svc
 from alderson_fleet.manager import cluster, scheduler, security, wazuh_api
@@ -158,4 +159,4 @@ def test_wazuh_agents_groups_and_cluster(store, settings):
     status = client.get("/cluster/status", headers=headers).json()["data"]
     assert status["running"] is True and status["name"] == "fleet"
     info = client.get("/manager/info", headers=headers).json()["data"]["affected_items"][0]
-    assert info["type"] == "manager" and info["version"] == "0.3.0"
+    assert info["type"] == "manager" and info["version"] == __version__
