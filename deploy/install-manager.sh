@@ -84,7 +84,8 @@ sed -e "s#/root/src/alderson-fleet#$PREFIX#g" -e "s#--port 8100#--port $PORT#g" 
 systemctl daemon-reload
 
 echo "[6/6] start + health"
-systemctl enable --now alderson-fleet-manager.service >/dev/null
+systemctl enable alderson-fleet-manager.service >/dev/null
+systemctl restart alderson-fleet-manager.service >/dev/null
 sleep 2
 systemctl is-active --quiet alderson-fleet-manager.service || { journalctl -u alderson-fleet-manager -n 30 --no-pager; exit 1; }
 curl -fsS --max-time 10 "http://127.0.0.1:$PORT/healthz" >/dev/null || { echo "healthz gagal" >&2; exit 1; }

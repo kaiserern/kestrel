@@ -208,20 +208,64 @@ def report_inventory(store: Store, agent_id: str, body: dict) -> dict:
 
 
 def report_vulns(store: Store, settings: Settings, agent_id: str, body: dict) -> dict:
+    """Ingest a vulnerability scan report.
+
+    Large scans arrive in chunks (``partial: true`` on every chunk except the last).
+    The first chunk opens a ``vuln_scans`` row; the final chunk closes it and resolves
+    open findings whose ``last_seen_at`` is older than the row's ``started_at`` cutoff.
+    """
     findings = body.get("findings") or []
     if not isinstance(findings, list):
         raise ValueError("findings harus list")
+    partial = bool(body.get("partial"))
+    chunk = int(body.get("chunk") or 0)
+    scan_id = int(body.get("scan_id") or 0)
+    scanner = str(body.get("scanner") or "trivy")[:20]
+    scanner_ver = str(body.get("scanner_version") or "")[:40]
     sev_count = {"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0}
+    counts = body.get("severity_counts")
+    if isinstance(counts, dict):
+        for k in sev_count:
+            try:
+                sev_count[k] = int(counts.get(k) or 0)
+            except (TypeError, ValueError):
+                pass
+    else:
+        for f in findings[:20000]:
+            sev = str(f.get("severity") or "UNKNOWN").upper()[:16]
+            if sev in sev_count:
+                sev_count[sev] += 1
+    total = int(body.get("total_findings") or len(findings))
     seen_keys = set()
     with store.conn() as c:
+        if not scan_id:
+            if chunk in (0, 1):
+                row = c.execute(
+                    "INSERT INTO vuln_scans(agent_id, started_at, finished_at, scanner, scanner_ver, error) "
+                    "VALUES (%s, now(), NULL, %s, %s, '') RETURNING id",
+                    (agent_id, scanner, scanner_ver),
+                ).fetchone()
+                scan_id = int(row["id"])
+            else:
+                row = c.execute(
+                    "SELECT id FROM vuln_scans WHERE agent_id = %s AND finished_at IS NULL "
+                    "ORDER BY id DESC LIMIT 1", (agent_id,)
+                ).fetchone()
+                if row:
+                    scan_id = int(row["id"])
+                else:
+                    row = c.execute(
+                        "INSERT INTO vuln_scans(agent_id, started_at, finished_at, scanner, scanner_ver, error) "
+                        "VALUES (%s, now(), NULL, %s, %s, '') RETURNING id",
+                        (agent_id, scanner, scanner_ver),
+                    ).fetchone()
+                    scan_id = int(row["id"])
         for f in findings[:20000]:
             cve = str(f.get("cve_id") or "")[:40]
             pkg = str(f.get("package") or "")[:200]
             if not cve or not pkg:
                 continue
             sev = str(f.get("severity") or "UNKNOWN").upper()[:16]
-            if sev in sev_count:
-                sev_count[sev] += 1
             seen_keys.add((cve, pkg))
             c.execute(
                 "INSERT INTO vulns(agent_id, cve_id, package, installed_version, fixed_version, severity, cvss, title, "
@@ -235,24 +279,22 @@ def report_vulns(store: Store, settings: Settings, agent_id: str, body: dict) ->
                     str(f.get("title") or "")[:400], str(f.get("scanner") or "trivy")[:20],
                 ),
             )
-        if seen_keys:
+        if not partial:
+            c.execute(
+                "UPDATE vuln_scans SET finished_at = now(), findings = %s, critical = %s, high = %s, "
+                "medium = %s, low = %s, scanner = %s, scanner_ver = %s, error = %s "
+                "WHERE id = %s AND agent_id = %s",
+                (total, sev_count["CRITICAL"], sev_count["HIGH"], sev_count["MEDIUM"], sev_count["LOW"],
+                 scanner, scanner_ver, str(body.get("error") or "")[:300], scan_id, agent_id),
+            )
             c.execute(
                 "UPDATE vulns SET resolved_at = now() WHERE agent_id = %s AND resolved_at IS NULL "
-                "AND NOT ((cve_id, package) IN (SELECT * FROM unnest(%s::text[], %s::text[])))",
-                (agent_id, [k[0] for k in seen_keys], [k[1] for k in seen_keys]),
+                "AND last_seen_at < (SELECT started_at FROM vuln_scans WHERE id = %s)",
+                (agent_id, scan_id),
             )
-        else:
-            c.execute("UPDATE vulns SET resolved_at = now() WHERE agent_id = %s AND resolved_at IS NULL", (agent_id,))
         c.commit()
-    scan = store.insert(
-        "INSERT INTO vuln_scans(agent_id, started_at, finished_at, scanner, scanner_ver, findings, critical, high, medium, low, error) "
-        "VALUES (%s,%s,now(),%s,%s,%s,%s,%s,%s,%s,%s)",
-        (
-            agent_id, ts_to_dt(body.get("started_at")) or utcnow(), str(body.get("scanner") or "trivy")[:20],
-            str(body.get("scanner_version") or "")[:40], len(seen_keys), sev_count["CRITICAL"], sev_count["HIGH"],
-            sev_count["MEDIUM"], sev_count["LOW"], str(body.get("error") or "")[:300],
-        ),
-    )
+    if partial:
+        return {"partial": True, "scan_id": scan_id, "chunk": chunk, "findings": len(seen_keys), "severity": sev_count}
     critical = sev_count["CRITICAL"] + sev_count["HIGH"]
     if critical:
         payload = {
@@ -271,7 +313,7 @@ def report_vulns(store: Store, settings: Settings, agent_id: str, body: dict) ->
             "raw": json.dumps(sev_count),
         }
         create_alert(store, settings, payload)
-    return {"scan_id": scan["id"], "findings": len(seen_keys), "severity": sev_count}
+    return {"scan_id": scan_id, "findings": total, "severity": sev_count}
 
 
 def _float_or_none(value):

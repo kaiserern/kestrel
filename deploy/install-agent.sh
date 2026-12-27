@@ -74,7 +74,8 @@ sed -e "s#/opt/alderson-fleet-agent#$PREFIX#g" -e "s#/etc/alderson-fleet/agent.j
 systemctl daemon-reload
 
 echo "[5/5] start"
-systemctl enable --now alderson-fleet-agent.service >/dev/null
+systemctl enable alderson-fleet-agent.service >/dev/null
+systemctl restart alderson-fleet-agent.service >/dev/null
 sleep 3
 systemctl is-active --quiet alderson-fleet-agent.service || { journalctl -u alderson-fleet-agent -n 30 --no-pager; exit 1; }
 journalctl -u alderson-fleet-agent -n 5 --no-pager -o cat

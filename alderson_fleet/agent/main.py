@@ -132,6 +132,23 @@ def iso_boot_time() -> str | None:
     return None
 
 
+def _chunk_findings(findings: list[dict], max_items: int = 2000, max_bytes: int = 2 * 1024 * 1024) -> list[list[dict]]:
+    """Split findings into chunks small enough for one report request."""
+    out: list[list[dict]] = []
+    cur: list[dict] = []
+    size = 0
+    for f in findings:
+        item_size = len(json.dumps(f))
+        if cur and (len(cur) >= max_items or size + item_size > max_bytes):
+            out.append(cur)
+            cur, size = [], 0
+        cur.append(f)
+        size += item_size
+    if cur:
+        out.append(cur)
+    return out
+
+
 class Agent:
     def __init__(self, cfg: AgentConfig, cfg_path: str, dry_run: bool = False):
         self.cfg = cfg
@@ -144,6 +161,7 @@ class Agent:
         self.stop = threading.Event()
         self._task_lock = threading.Lock()
         self._vuln_lock = threading.Lock()
+        self._send_lock = threading.Lock()
         self.log_lock = threading.Lock()
         self._fim_watcher: fim.InotifyWatcher | None = None
         self._last_sca = float(self.spool.get_state("last_sca_ts", "0") or 0)
@@ -229,6 +247,12 @@ class Agent:
 
     # ---------------------------------------------------------------- sender
     def send_pending(self, limit: int = 20) -> dict:
+        # send_loop and task threads may call this concurrently; without the lock the
+        # same outbox rows get fetched twice and uploaded twice.
+        with self._send_lock:
+            return self._send_pending_locked(limit)
+
+    def _send_pending_locked(self, limit: int = 20) -> dict:
         sent = 0
         failed = 0
         for item in self.spool.due(limit=limit):
@@ -378,13 +402,29 @@ class Agent:
             cache_dir=cfg.get("cache_dir", "") or "",
             skip_dirs=cfg.get("skip_dirs"),
         )
-        self.spool.enqueue("vulns", result)
+        findings = result.get("findings") or []
+        sev_counts: dict[str, int] = {}
+        for f in findings:
+            key = str(f.get("severity") or "UNKNOWN").upper()
+            sev_counts[key] = sev_counts.get(key, 0) + 1
+        base = {
+            "started_at": result.get("started_at"), "finished_at": result.get("finished_at"),
+            "scanner": result.get("scanner") or "trivy", "scanner_version": result.get("scanner_version") or "",
+            "error": result.get("error") or "", "total_findings": len(findings), "severity_counts": sev_counts,
+        }
+        # Manager rejects bodies > 8 MiB after decompression; a full rootfs scan can carry
+        # tens of thousands of findings, so upload them in bounded chunks.
+        chunks = list(_chunk_findings(findings)) or [[]]
+        for i, chunk in enumerate(chunks):
+            payload = dict(base)
+            payload.update({"findings": chunk, "chunk": i + 1, "chunks": len(chunks), "partial": i < len(chunks) - 1})
+            self.spool.enqueue("vulns", payload)
         self._last_vuln = time.time()
         self.spool.set_state("last_vuln_ts", self._last_vuln)
         if result.get("error"):
             self.log(f"vuln scan error: {result['error'][:160]}")
-        self.log(f"vuln scan: findings={len(result.get('findings') or [])} error={result.get('error') or '-'}")
-        return {"findings": len(result.get("findings") or []), "error": result.get("error", "")}
+        self.log(f"vuln scan: findings={len(findings)} chunks={len(chunks)} error={result.get('error') or '-'}")
+        return {"findings": len(findings), "error": result.get("error", "")}
 
     # ---------------------------------------------------------------- tasks
     def handle_tasks(self) -> int:

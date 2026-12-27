@@ -119,6 +119,30 @@ def test_vuln_report_marks_resolved(store, settings):
     assert [r["cve_id"] for r in open_vulns] == ["CVE-2026-0001"]
 
 
+def test_vuln_report_chunked_upload(store, settings):
+    aid = _agent(store, settings)
+    f1 = {"cve_id": "CVE-2026-1001", "package": "openssl", "installed_version": "1.0", "severity": "HIGH"}
+    f2 = {"cve_id": "CVE-2026-1002", "package": "curl", "installed_version": "2.0", "severity": "MEDIUM"}
+    out = reports.report_vulns(store, settings, aid, {
+        "scanner": "trivy", "started_at": 1_800_000_000, "partial": True, "chunk": 1, "chunks": 2,
+        "total_findings": 2, "severity_counts": {"HIGH": 1, "MEDIUM": 1}, "findings": [f1],
+    })
+    assert out.get("partial") is True
+    assert store.scalar("SELECT count(*) FROM vulns WHERE agent_id = %s AND resolved_at IS NULL", (aid,)) == 1
+    open_scan = store.query_one("SELECT id, finished_at FROM vuln_scans WHERE agent_id = %s", (aid,))
+    assert open_scan is not None and open_scan["finished_at"] is None
+
+    out = reports.report_vulns(store, settings, aid, {
+        "scanner": "trivy", "started_at": 1_800_000_000, "partial": False, "chunk": 2, "chunks": 2,
+        "total_findings": 2, "severity_counts": {"HIGH": 1, "MEDIUM": 1}, "findings": [f2],
+    })
+    assert out["findings"] == 2 and out["severity"]["MEDIUM"] == 1
+    open_vulns = store.query("SELECT cve_id FROM vulns WHERE agent_id = %s AND resolved_at IS NULL ORDER BY cve_id", (aid,))
+    assert [r["cve_id"] for r in open_vulns] == ["CVE-2026-1001", "CVE-2026-1002"]
+    scan = store.query_one("SELECT findings, high, medium FROM vuln_scans WHERE agent_id = %s", (aid,))
+    assert scan["findings"] == 2 and scan["high"] == 1 and scan["medium"] == 1
+
+
 def test_inventory_report(store, settings):
     aid = _agent(store, settings)
     out = reports.report_inventory(store, aid, {"packages": [
