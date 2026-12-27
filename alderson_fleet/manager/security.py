@@ -41,7 +41,7 @@ def verify_password(password: str, stored: str) -> bool:
 def password_policy_error(password: str) -> str:
     """PCI DSS v4.0 8.3.6-style rule: 12-64 chars, at least one letter and one digit."""
     if not isinstance(password, str) or not (12 <= len(password) <= 64):
-        return "password harus 12-64 karakter"
+        return "password must be 12-64 characters"
     if not re.search(r"[A-Za-z]", password) or not re.search(r"[0-9]", password):
         return "password must contain letters and numbers"
     if any(ord(ch) < 33 or ord(ch) > 126 for ch in password):

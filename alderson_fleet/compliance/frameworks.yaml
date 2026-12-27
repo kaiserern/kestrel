@@ -41,3 +41,59 @@ frameworks:
       "A.8.16": {title: "Monitoring activities", derived: ["agent_coverage"]}
       "A.8.17": {title: "Clock synchronization"}
       "A.8.20": {title: "Network security"}
+  gdpr:
+    title: "GDPR"
+    requirements:
+      "Art.5(1)(f)": {title: "Integrity and confidentiality of personal data",
+                      checks: ["*PERM-*", "*SVC-*"]}
+      "Art.32(1)(a)": {title: "Encryption of personal data",
+                       checks: ["*SSH-01", "*SSH-02", "*SSH-03", "*SSH-06"]}
+      "Art.32(1)(b)": {title: "Confidentiality, integrity and availability of systems",
+                       checks: ["*FW-*", "*MAC-*", "*KRN-01"]}
+      "Art.32(1)(d)": {title: "Regular testing of security measures",
+                       derived: ["sca_fresh", "vuln_fresh"]}
+      "Art.33": {title: "Ability to restore access to personal data after an incident",
+                 derived: ["backup_fresh"]}
+  hipaa:
+    title: "HIPAA Security Rule"
+    requirements:
+      "164.308(a)(1)(ii)(D)": {title: "Information system activity review",
+                               derived: ["audit_logging"]}
+      "164.308(a)(3)(ii)(B)": {title: "Workforce clearance procedure", checks: ["*ACC-*"]}
+      "164.308(a)(4)(ii)(B)": {title: "Access authorization", checks: ["*PWD-1*"]}
+      "164.308(a)(5)(ii)(B)": {title: "Protection from malicious software",
+                               checks: ["*PKG-*", "*SVC-*"]}
+      "164.308(a)(5)(ii)(C)": {title: "Log-in monitoring", checks: ["*SSH-*", "*ACC-01"]}
+      "164.308(a)(7)(ii)(A)": {title: "Data backup plan", derived: ["backup_fresh"]}
+      "164.312(a)(1)": {title: "Access control", checks: ["*ACC-*", "*SSH-01"]}
+      "164.312(b)": {title: "Audit controls", checks: ["*AUD-*"],
+                     derived: ["audit_logging", "sca_fresh"]}
+      "164.312(c)(1)": {title: "Integrity controls", derived: ["fim_fresh"]}
+      "164.312(e)(1)": {title: "Transmission security", checks: ["*SSH-01", "*SSH-02"]}
+  nist_800_53:
+    title: "NIST SP 800-53 r5"
+    requirements:
+      "AC-2": {title: "Account management", checks: ["*ACC-*", "*PWD-1*"]}
+      "AC-6": {title: "Least privilege", checks: ["*ACC-04", "*ACC-05", "*ACC-07", "*SVC-*"]}
+      "AU-2": {title: "Event logging", checks: ["*AUD-*"], derived: ["audit_logging"]}
+      "AU-12": {title: "Audit record generation", checks: ["*AUD-*"],
+                derived: ["event_retention_12m"]}
+      "CM-6": {title: "Configuration settings", checks: ["*KRN-*", "*SSH-04", "*SSH-06"]}
+      "RA-5": {title: "Vulnerability monitoring and scanning", derived: ["vuln_fresh"]}
+      "SC-8": {title: "Transmission confidentiality and integrity", checks: ["*SSH-01", "*SSH-02"]}
+      "SI-2": {title: "Flaw remediation", checks: ["*PKG-*"], derived: ["vuln_fresh"]}
+      "SI-4": {title: "System monitoring", derived: ["agent_coverage", "audit_logging"]}
+  tsc:
+    title: "Trust Services Criteria (SOC 2)"
+    requirements:
+      "CC6.1": {title: "Logical access security software, infrastructure and architectures",
+                checks: ["*ACC-*", "*SSH-*"]}
+      "CC6.2": {title: "Registration and authorization of new users", checks: ["*PWD-11", "*PWD-12"]}
+      "CC6.6": {title: "Protection against threats from outside the system boundary",
+                checks: ["*FW-*"]}
+      "CC6.8": {title: "Prevent or detect malicious software", checks: ["*PKG-*", "*SVC-*"],
+                derived: ["vuln_fresh"]}
+      "CC7.1": {title: "Configuration and vulnerability detection", derived: ["vuln_fresh", "sca_fresh"]}
+      "CC7.2": {title: "Monitoring of system components", derived: ["agent_coverage", "fim_fresh", "audit_logging"]}
+      "CC7.3": {title: "Evaluation of security events", derived: ["audit_logging"]}
+      "A1.2": {title: "Recovery of availability", derived: ["backup_fresh"]}

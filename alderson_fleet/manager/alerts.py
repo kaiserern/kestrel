@@ -39,82 +39,97 @@ def title_for(event: dict) -> str:
     return f"{label} on {entity}"
 
 
-def _attach_case(store: Store, agent_id: str, category: str, entity_id: str, severity: str, ts) -> int:
+def _attach_case(c, agent_id: str, category: str, entity_id: str, severity: str, ts) -> int:
     title = f"[{category}] {entity_id or '-'}"[:200]
-    row = store.query_one(
+    row = c.execute(
         "SELECT id FROM cases WHERE agent_id = %s AND title = %s AND status = 'open' ORDER BY id DESC LIMIT 1",
         (agent_id, title),
-    )
+    ).fetchone()
     if row:
         case_id = row["id"]
-        store.execute("UPDATE cases SET alert_count = alert_count + 1, updated_at = now() WHERE id = %s", (case_id,))
+        c.execute("UPDATE cases SET alert_count = alert_count + 1, updated_at = now() WHERE id = %s", (case_id,))
         return case_id
-    created = store.insert(
-        "INSERT INTO cases(ts, title, severity, status, agent_id, alert_count) VALUES (%s, %s, %s, 'open', %s, 1)",
+    created = c.execute(
+        "INSERT INTO cases(ts, title, severity, status, agent_id, alert_count) VALUES (%s, %s, %s, 'open', %s, 1) "
+        "RETURNING id",
         (ts, title, severity, agent_id),
-    )
+    ).fetchone()
     return created["id"]
 
 
 def create_alert(store: Store, settings: Settings, alert: dict) -> int | None:
-    """Insert one alert unless cooldown or the per-minute cap suppresses it."""
+    """Insert one alert unless cooldown or the per-minute cap suppresses it.
+
+    Runs in one transaction under a transaction-scoped advisory lock: dedupe
+    state, the per-minute count and the open-case lookup are read-then-write,
+    and several managers may ingest at once (HA). The lock is global for alert
+    creation because alert volume is capped at a few per minute; the HTTP
+    notification is sent after commit so a slow Telegram/Teams/SMTP call never
+    holds the lock.
+    """
     now = utcnow()
     dedupe_key = alert.get("dedupe_key") or ""
-    if dedupe_key:
-        state = store.query_one("SELECT last_alert_ts, suppressed FROM alert_state WHERE dedupe_key = %s", (dedupe_key,))
-        if state and (now - state["last_alert_ts"]).total_seconds() < settings.cooldown_sec:
-            store.execute(
-                "UPDATE alert_state SET suppressed = suppressed + 1 WHERE dedupe_key = %s", (dedupe_key,)
-            )
-            return None
-    recent = store.scalar("SELECT count(*) FROM alerts WHERE created_at > now() - interval '60 seconds'")
-    if int(recent or 0) >= settings.max_alerts_per_min:
-        if dedupe_key:
-            store.execute(
-                "INSERT INTO alert_state(dedupe_key, last_alert_ts, suppressed) VALUES (%s, now(), 1) "
-                "ON CONFLICT (dedupe_key) DO UPDATE SET suppressed = alert_state.suppressed + 1",
-                (dedupe_key,),
-            )
-        return None
-
     severity = alert.get("severity") or severity_for(alert.get("tier") or "incident_page")
     ts = alert.get("ts") or now
-    case_id = _attach_case(store, alert["agent_id"], alert["category"], alert.get("entity_id") or "", severity, ts)
-    if dedupe_key:
-        store.execute(
-            "INSERT INTO alert_state(dedupe_key, last_alert_ts) VALUES (%s, now()) "
-            "ON CONFLICT (dedupe_key) DO UPDATE SET last_alert_ts = now()",
-            (dedupe_key,),
+    alert_id: int | None = None
+    case_id: int | None = None
+    with store.conn() as c:
+        c.execute("SELECT pg_advisory_xact_lock(hashtext('alderson_fleet_alerts'))")
+        if dedupe_key:
+            state = c.execute(
+                "SELECT last_alert_ts, suppressed FROM alert_state WHERE dedupe_key = %s", (dedupe_key,)
+            ).fetchone()
+            if state and (now - state["last_alert_ts"]).total_seconds() < settings.cooldown_sec:
+                c.execute("UPDATE alert_state SET suppressed = suppressed + 1 WHERE dedupe_key = %s", (dedupe_key,))
+                c.commit()
+                return None
+        recent = c.execute("SELECT count(*) AS n FROM alerts WHERE created_at > now() - interval '60 seconds'").fetchone()
+        if int((recent or {}).get("n") or 0) >= settings.max_alerts_per_min:
+            if dedupe_key:
+                c.execute(
+                    "INSERT INTO alert_state(dedupe_key, last_alert_ts, suppressed) VALUES (%s, now(), 1) "
+                    "ON CONFLICT (dedupe_key) DO UPDATE SET suppressed = alert_state.suppressed + 1",
+                    (dedupe_key,),
+                )
+            c.commit()
+            return None
+        case_id = _attach_case(c, alert["agent_id"], alert["category"], alert.get("entity_id") or "", severity, ts)
+        if dedupe_key:
+            c.execute(
+                "INSERT INTO alert_state(dedupe_key, last_alert_ts) VALUES (%s, now()) "
+                "ON CONFLICT (dedupe_key) DO UPDATE SET last_alert_ts = now()",
+                (dedupe_key,),
+            )
+        row = c.execute(
+            "INSERT INTO alerts(ts, agent_id, tier, severity, category, source, surface, entity_id, template_key, "
+            "dedupe_key, title, description, syntax_evidence, event_score, entity_score, raw, status, case_id) "
+            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'new',%s) RETURNING id",
+            (
+                ts,
+                alert["agent_id"],
+                alert.get("tier") or "incident_page",
+                severity,
+                alert.get("category") or "",
+                alert.get("source") or "",
+                alert.get("surface") or "",
+                alert.get("entity_id") or "",
+                alert.get("template_key") or "",
+                dedupe_key,
+                alert.get("title") or title_for(alert),
+                alert.get("description") or "",
+                alert.get("syntax_evidence") or "",
+                alert.get("event_score"),
+                alert.get("entity_score"),
+                redact(str(alert.get("raw") or ""), maxlen=2000),
+                case_id,
+            ),
+        ).fetchone()
+        alert_id = row["id"]
+        c.execute(
+            "INSERT INTO case_alerts(case_id, alert_id) VALUES (%s, %s) ON CONFLICT DO NOTHING", (case_id, alert_id)
         )
-    row = store.insert(
-        "INSERT INTO alerts(ts, agent_id, tier, severity, category, source, surface, entity_id, template_key, "
-        "dedupe_key, title, description, syntax_evidence, event_score, entity_score, raw, status, case_id) "
-        "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'new',%s)",
-        (
-            ts,
-            alert["agent_id"],
-            alert.get("tier") or "incident_page",
-            severity,
-            alert.get("category") or "",
-            alert.get("source") or "",
-            alert.get("surface") or "",
-            alert.get("entity_id") or "",
-            alert.get("template_key") or "",
-            dedupe_key,
-            alert.get("title") or title_for(alert),
-            alert.get("description") or "",
-            alert.get("syntax_evidence") or "",
-            alert.get("event_score"),
-            alert.get("entity_score"),
-            redact(str(alert.get("raw") or ""), maxlen=2000),
-            case_id,
-        ),
-    )
-    alert_id = row["id"]
-    store.execute(
-        "INSERT INTO case_alerts(case_id, alert_id) VALUES (%s, %s) ON CONFLICT DO NOTHING", (case_id, alert_id)
-    )
-    if severity in ("HIGH", "CRITICAL"):
+        c.commit()
+    if alert_id is not None and severity in ("HIGH", "CRITICAL"):
         host_row = store.query_one("SELECT host FROM agents WHERE agent_id = %s", (alert["agent_id"],))
         notify.notify_alert(
             settings,

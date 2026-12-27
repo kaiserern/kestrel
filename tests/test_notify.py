@@ -56,7 +56,7 @@ def test_notify_alert_fans_out(monkeypatch):
     monkeypatch.setattr(notify, "post_telegram", lambda s, text: seen.setdefault("tg", text) and True)
     monkeypatch.setattr(notify, "post_teams", lambda s, payload: seen.setdefault("teams", payload) and True)
     out = notify.notify_alert(st, _alert(), "vm-office-01")
-    assert out == {"telegram": True, "teams": True}
+    assert out == {"telegram": True, "teams": True, "email": False}
     assert "vm-office-01" in seen["tg"]
     assert seen["teams"]["type"] == "message"
 
@@ -66,7 +66,7 @@ def test_notify_alert_skips_below_threshold(monkeypatch):
     called = []
     monkeypatch.setattr(notify, "post_telegram", lambda s, text: called.append(text) or True)
     out = notify.notify_alert(st, _alert(severity="LOW"), "vm-office-01")
-    assert out == {"telegram": False, "teams": False}
+    assert out == {"telegram": False, "teams": False, "email": False}
     assert not called
 
 

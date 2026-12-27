@@ -4,6 +4,7 @@ from __future__ import annotations
 import csv
 import gzip
 import io
+import asyncio
 import json
 from datetime import timedelta
 from pathlib import Path
@@ -37,13 +38,40 @@ def role_at_least(user: dict | None, role: str) -> bool:
 def create_app(settings: Settings | None = None, store: Store | None = None, sidecar: Sidecar | None = None) -> FastAPI:
     settings = settings or Settings.from_env()
     store = store or get_store()
-    sidecar = sidecar or Sidecar(settings.sidecar_url, tenant=settings.tenant)
+    sidecar = sidecar or Sidecar(urls=settings.sidecar_urls or [settings.sidecar_url], tenant=settings.tenant)
     agent_svc.ensure_default_group(store)
 
     app = FastAPI(title="Alderson Fleet", version=__version__, docs_url=None, redoc_url=None)
     app.state.settings = settings
     app.state.store = store
     app.state.sidecar = sidecar
+    from . import cluster as cluster_svc
+    from . import scheduler as scheduler_svc
+
+    @app.on_event("startup")
+    async def _start_background() -> None:
+        node_id = cluster_svc.node_identity(settings)
+        app.state.node_id = node_id
+        app.state.background_tasks = []
+        try:
+            cluster_svc.register_node(store, settings, node_id)
+        except Exception:  # noqa: BLE001 - a DB that is not migrated yet must not kill startup
+            pass
+        app.state.background_tasks.append(asyncio.create_task(cluster_svc.heartbeat_loop(store, settings, node_id)))
+        if settings.scheduler_enabled:
+            app.state.background_tasks.append(asyncio.create_task(scheduler_svc.scheduler_loop(store, settings, node_id)))
+
+    @app.on_event("shutdown")
+    async def _stop_background() -> None:
+        for task in getattr(app.state, "background_tasks", []):
+            task.cancel()
+        node_id = getattr(app.state, "node_id", "")
+        if node_id:
+            try:
+                cluster_svc.release_scheduler_lease(store, node_id)
+            except Exception:  # noqa: BLE001
+                pass
+
     templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
 
     def _fmt_ts(value):
@@ -155,7 +183,20 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
         except Exception as exc:  # noqa: BLE001
             return JSONResponse({"status": "error", "db": str(exc)[:200]}, status_code=503)
         sc = sidecar.health()
-        return JSONResponse({"status": "ok", "db": "ok", "sidecar": sc.get("status"), "sidecar_detail": sc})
+        try:
+            node_id = getattr(app.state, "node_id", "") or cluster_svc.node_identity(settings)
+            leader = cluster_svc.scheduler_leader(store)
+            online = sum(1 for n in cluster_svc.nodes(store, settings) if n["online"])
+            empty = False
+        except Exception:  # noqa: BLE001 - /readyz must still answer about db+sidecar
+            node_id, leader, online, empty = "", None, 0, True
+        cl = {"node_id": node_id, "leader": leader, "is_leader": bool(node_id) and leader == node_id,
+              "managers_online": online, "cluster_unavailable": empty}
+        return JSONResponse({
+            "status": "ok", "db": "ok", "sidecar": sc.get("status"), "sidecar_detail": sc,
+            "cluster": cl, "node_id": node_id, "leader": leader, "is_leader": cl["is_leader"],
+            "managers_online": online,
+        })
 
     @app.post("/v1/enroll")
     def enroll(payload: dict, request: Request):
@@ -698,6 +739,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
             "retention": store.get_meta("last_retention_ts"),
             "new_token": request.query_params.get("new_token", ""),
             "new_secret": request.query_params.get("new_secret", ""),
+            "last_digest": store.get_meta("last_digest_ts"),
         }
         manager_url = settings.dashboard_url or "https://manager.example.internal"
         install_cmd = (
@@ -717,6 +759,11 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
                 "state": state,
                 "roles": ROLES,
                 "install_cmd": install_cmd,
+                "schedule": scheduler_svc.schedule_config(store, settings),
+                "cluster": cluster_svc.nodes(store, settings),
+                "cluster_leader": cluster_svc.scheduler_leader(store),
+                "node_id": getattr(app.state, "node_id", "") or cluster_svc.node_identity(settings),
+                "wazuh_api_port": settings.wazuh_api_port,
             },
         )
 
@@ -757,7 +804,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
                 (username.strip().lower()[:64], security.hash_password(password), role),
             )
         except Exception:  # duplicate username
-            return RedirectResponse("/settings?error=username+sudah+ada", status_code=303)
+            return RedirectResponse("/settings?error=username+already+exists", status_code=303)
         log_action(store, "user.create", actor=user["username"], ip=client_ip(request), object=username, detail={"role": role})
         return RedirectResponse("/settings?notice=user+created", status_code=303)
 
@@ -814,6 +861,39 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
                        detail={"match": out["match"]})
             return RedirectResponse(f"/settings?notice=restore+drill+match={out['match']}", status_code=303)
         raise HTTPException(status_code=400, detail="unknown action")
+
+    @app.post("/settings/schedule")
+    def settings_schedule(request: Request, digest_enabled: str = Form("0"), digest_time: str = Form("08:00"),
+                          retention_enabled: str = Form("0"), retention_time: str = Form("03:00"),
+                          csrf: str = Form("")):
+        user = require_page_user(request)
+        check_csrf(request, user, csrf)
+        require_role(user, "admin")
+        try:
+            scheduler_svc.save_schedule(
+                store,
+                digest_enabled=digest_enabled in ("1", "on", "true", "yes"),
+                digest_time=digest_time,
+                retention_enabled=retention_enabled in ("1", "on", "true", "yes"),
+                retention_time=retention_time,
+                actor=user["username"],
+                ip=client_ip(request),
+            )
+        except Exception as exc:  # noqa: BLE001
+            return RedirectResponse(f"/settings?error={str(exc)[:120]}", status_code=303)
+        return RedirectResponse("/settings?notice=schedule+saved", status_code=303)
+
+    @app.post("/settings/digest")
+    def settings_digest(request: Request, csrf: str = Form("")):
+        user = require_page_user(request)
+        check_csrf(request, user, csrf)
+        require_role(user, "analyst")
+        from .maintenance import send_digest
+
+        out = send_digest(store, settings)
+        sent = ",".join(k for k, v in out["sent"].items() if v) or "none"
+        log_action(store, "digest.send", actor=user["username"], ip=client_ip(request), detail=out["sent"])
+        return RedirectResponse(f"/settings?notice=digest+sent+{sent}", status_code=303)
 
     # ------------------------------------------------------------------ host tasks / active response
     @app.post("/hosts/{agent_id}/task")
@@ -881,6 +961,21 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
     def api_agents(request: Request):
         require_page_user(request)
         return {"agents": _fleet_rows()}
+
+    @app.get("/api/managers")
+    def api_managers(request: Request):
+        require_page_user(request)
+        node_id = getattr(app.state, "node_id", "") or cluster_svc.node_identity(settings)
+        leader = cluster_svc.scheduler_leader(store)
+        rows = cluster_svc.nodes(store, settings)
+        return {
+            "node_id": node_id,
+            "leader": leader,
+            "is_leader": leader == node_id,
+            "managers": [
+                {**n, "is_leader": n["node_id"] == leader, "is_self": n["node_id"] == node_id} for n in rows
+            ],
+        }
 
     @app.get("/api/posture/{framework}")
     def api_posture(request: Request, framework: str):

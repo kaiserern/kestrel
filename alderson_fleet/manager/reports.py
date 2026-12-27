@@ -89,7 +89,7 @@ def report_sca(store: Store, settings: Settings, agent_id: str, body: dict) -> d
 def report_fim_baseline(store: Store, settings: Settings, agent_id: str, body: dict) -> dict:
     files = body.get("files") or []
     if not isinstance(files, list):
-        raise ValueError("files harus list")
+        raise ValueError("files must be a list")
     up = 0
     with store.conn() as c:
         for f in files[:200000]:
@@ -128,7 +128,7 @@ def _int_or_none(value):
 def report_fim_changes(store: Store, settings: Settings, agent_id: str, body: dict) -> dict:
     changes = body.get("changes") or []
     if not isinstance(changes, list):
-        raise ValueError("changes harus list")
+        raise ValueError("changes must be a list")
     created = 0
     alerts = 0
     with store.conn() as c:
@@ -191,7 +191,7 @@ def report_fim_changes(store: Store, settings: Settings, agent_id: str, body: di
 def report_inventory(store: Store, agent_id: str, body: dict) -> dict:
     packages = body.get("packages") or []
     if not isinstance(packages, list):
-        raise ValueError("packages harus list")
+        raise ValueError("packages must be a list")
     with store.conn() as c:
         for p in packages[:20000]:
             name = str(p.get("name") or "")[:200]
@@ -216,7 +216,7 @@ def report_vulns(store: Store, settings: Settings, agent_id: str, body: dict) ->
     """
     findings = body.get("findings") or []
     if not isinstance(findings, list):
-        raise ValueError("findings harus list")
+        raise ValueError("findings must be a list")
     partial = bool(body.get("partial"))
     chunk = int(body.get("chunk") or 0)
     scan_id = int(body.get("scan_id") or 0)

@@ -5,6 +5,7 @@
   vars:
     repo_src: "{{ playbook_dir }}/../.."
     required_python: "3.11"
+    aldfleet_src_archive: "/tmp/alderson-fleet-src.tgz"
   tasks:
     - name: Check python version
       ansible.builtin.command: "{{ aldfleet_python_bin }} -c 'import sys; assert sys.version_info[:2] >= (3,11)'"
@@ -16,15 +17,41 @@
           - python3-venv
           - postgresql-client
         state: present
-      failed_when: false   # paket nama bisa beda antara RHEL/Ubuntu; venv tetap dibuat di tugas berikut
+      failed_when: false   # package names differ between RHEL and Ubuntu; the venv step below still runs
 
-    - name: Copy source to prefix
+    - name: Create prefix directory
+      ansible.builtin.file:
+        path: "{{ aldfleet_prefix }}"
+        state: directory
+        mode: "0755"
+      when: aldfleet_prefix != repo_src
+
+    - name: Pack the source on the controller
+      ansible.builtin.command: >
+        tar --exclude=.venv --exclude=.git --exclude=__pycache__ --exclude=.pytest_cache
+        --exclude=.agents --exclude=.env.local -czf {{ aldfleet_src_archive }} -C {{ repo_src }} .
+      delegate_to: localhost
+      become: false
+      run_once: true
+      changed_when: true
+      when: aldfleet_prefix != repo_src
+
+    - name: Copy source archive to prefix
       ansible.builtin.copy:
-        src: "{{ repo_src }}/"
-        dest: "{{ aldfleet_prefix }}/"
-        mode: preserve
-        remote_src: false
+        src: "{{ aldfleet_src_archive }}"
+        dest: "{{ aldfleet_prefix }}/src.tgz"
+        mode: "0644"
       notify: restart manager
+      when: aldfleet_prefix != repo_src
+
+    - name: Unpack source on the manager
+      ansible.builtin.unarchive:
+        src: "{{ aldfleet_prefix }}/src.tgz"
+        dest: "{{ aldfleet_prefix }}/"
+        remote_src: true
+        creates: "{{ aldfleet_prefix }}/alderson_fleet/version.py"
+      notify: restart manager
+      when: aldfleet_prefix != repo_src
 
     - name: Create venv + install requirements
       ansible.builtin.shell: |
@@ -38,13 +65,13 @@
         state: directory
         mode: "0750"
       loop:
-        - /etc/alderson-fleet
-        - /var/backups/alderson-fleet
-        - /var/lib/alderson-fleet
+        - "{{ aldfleet_env_dir | default('/etc/alderson-fleet') }}"
+        - "{{ aldfleet_backup_dir | default('/var/backups/alderson-fleet') }}"
+        - "{{ aldfleet_state_dir | default('/var/lib/alderson-fleet') }}"
 
     - name: Write manager.env
       ansible.builtin.copy:
-        dest: /etc/alderson-fleet/manager.env
+        dest: "{{ aldfleet_env_dir | default('/etc/alderson-fleet') }}/manager.env"
         mode: "0600"
         content: |
           ALDFLEET_PG_DSN={{ aldfleet_pg_dsn }}
@@ -53,13 +80,13 @@
           ALDFLEET_TENANT={{ aldfleet_tenant }}
           ALDFLEET_EVENT_RETENTION_DAYS={{ aldfleet_event_retention_days | default(3) }}
           ALDFLEET_ALERT_RETENTION_DAYS={{ aldfleet_alert_retention_days | default(180) }}
-          ALDFLEET_BACKUP_DIR=/var/backups/alderson-fleet
+          ALDFLEET_BACKUP_DIR={{ aldfleet_backup_dir | default('/var/backups/alderson-fleet') }}
       no_log: true
 
     - name: Migrate schema and create admin
       ansible.builtin.shell: |
         set -e
-        set -a; . /etc/alderson-fleet/manager.env; set +a
+        set -a; . {{ aldfleet_env_dir | default('/etc/alderson-fleet') }}/manager.env; set +a
         cd {{ aldfleet_prefix }}
         ALDFLEET_ADMIN_PASSWORD="{{ aldfleet_admin_password }}" \
           .venv/bin/python -m alderson_fleet manager create-admin --username admin
@@ -68,13 +95,13 @@
     - name: Install systemd unit
       ansible.builtin.template:
         src: "{{ playbook_dir }}/alderson-fleet-manager.service.j2"
-        dest: /etc/systemd/system/alderson-fleet-manager.service
+        dest: "/etc/systemd/system/{{ aldfleet_unit_name | default('alderson-fleet-manager') }}.service"
         mode: "0644"
       notify: restart manager
 
     - name: Enable + start manager
       ansible.builtin.systemd:
-        name: alderson-fleet-manager
+        name: "{{ aldfleet_unit_name | default('alderson-fleet-manager') }}"
         enabled: true
         state: started
         daemon_reload: true
@@ -91,6 +118,6 @@
   handlers:
     - name: restart manager
       ansible.builtin.systemd:
-        name: alderson-fleet-manager
+        name: "{{ aldfleet_unit_name | default('alderson-fleet-manager') }}"
         state: restarted
         daemon_reload: true

@@ -34,6 +34,19 @@ def available_policies() -> list[str]:
     return sorted(p.stem for p in POLICY_DIR.glob("*.yaml"))
 
 
+def auto_policy_for(os_family: str) -> str:
+    """Pick the policy whose os_family matches the host (fallback: rhel9-cis-l1)."""
+    family = (os_family or "").lower()
+    for path in sorted(POLICY_DIR.glob("*.yaml")):
+        try:
+            data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        except Exception:  # noqa: BLE001 - a broken policy file must not stop the scan
+            continue
+        if str(data.get("os_family") or "").lower() == family:
+            return path.stem
+    return "rhel9-cis-l1"
+
+
 def _read(root: str, path: str) -> str | None:
     try:
         with open(os.path.join(root, path.lstrip("/")), "r", encoding="utf-8", errors="replace") as fh:
@@ -93,6 +106,13 @@ def evaluate(check: dict, root: str = "/", run=_cmd_runner) -> dict:
             match = re.search(check["pattern"], text)
             return {"result": "pass" if match else "fail",
                     "evidence": f"match: {match.group(0).strip()[:120]}" if match else f"no matching line in {check['path']}"}
+        if ctype == "file_not_regex":
+            text = _read(root, check["path"])
+            if text is None:
+                return {"result": "fail", "evidence": f"{check['path']} not readable"}
+            match = re.search(check["pattern"], text)
+            return {"result": "pass" if not match else "fail",
+                    "evidence": f"no match in {check['path']}" if not match else f"found: {match.group(0).strip()[:120]}"}
         if ctype == "file_glob_regex":
             for candidate in check.get("paths") or []:
                 for path in sorted(glob.glob(os.path.join(root, candidate.lstrip("/")))):
@@ -174,6 +194,16 @@ def evaluate(check: dict, root: str = "/", run=_cmd_runner) -> dict:
             mounts = {line.split()[1] for line in text.splitlines() if len(line.split()) > 1}
             ok = check["path"] in mounts
             return {"result": "pass" if ok else "fail", "evidence": f"mount point {check['path']}: {'present' if ok else 'missing'}"}
+        if ctype == "mount_option":
+            text = _read(root, "/proc/mounts") or ""
+            options: set[str] = set()
+            for line in text.splitlines():
+                parts = line.split()
+                if len(parts) > 3 and parts[1] == check["path"]:
+                    options.update(parts[3].split(","))
+            ok = check["option"] in options
+            return {"result": "pass" if ok else "fail",
+                    "evidence": f"{check['path']} options: {', '.join(sorted(options)) or '-'}"}
         if ctype == "dir_regex_any":
             base = os.path.join(root, check["dir"].lstrip("/"))
             found = ""
@@ -186,7 +216,7 @@ def evaluate(check: dict, root: str = "/", run=_cmd_runner) -> dict:
             return {"result": "pass" if found else "fail", "evidence": f"match in {check['dir']}/{found}" if found else f"no match in {check['dir']}"}
         return {"result": "fail", "evidence": f"unknown check type: {ctype}"}
     except Exception as exc:  # noqa: BLE001
-        return {"result": "fail", "evidence": f"error evaluasi: {type(exc).__name__}: {exc}"[:300]}
+        return {"result": "fail", "evidence": f"evaluation error: {type(exc).__name__}: {exc}"[:300]}
 
 
 def run_policy(policy: dict, root: str = "/", run=_cmd_runner) -> dict:

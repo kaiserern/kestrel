@@ -12,6 +12,7 @@ TABLES = [
     "agents", "events", "alerts", "cases", "case_alerts", "case_notes", "sca_scans", "sca_results", "sca_policies",
     "fim_baseline", "fim_changes", "inventory", "vuln_scans", "vulns", "agent_tasks", "response_actions",
     "audit_log", "sessions", "enroll_tokens", "alert_state", "groups", "settings", "meta", "users",
+    "manager_nodes", "cluster_lease",
 ]
 
 
@@ -21,7 +22,7 @@ def _read_dsn(key: str) -> str:
     for line in (ROOT / ".env.local").read_text().splitlines():
         if line.startswith(key + "="):
             return line.split("=", 1)[1].strip()
-    raise RuntimeError(f"{key} tidak ditemukan")
+    raise RuntimeError(f"{key} not found")
 
 
 @pytest.fixture(scope="session")

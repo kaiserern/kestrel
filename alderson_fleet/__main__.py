@@ -50,6 +50,20 @@ def cmd_agent(args) -> int:
     return agent.run()
 
 
+def _run_with_wazuh_api(uvicorn, host: str, port: int, wazuh_port: int, log_level: str) -> int:
+    """Dashboard/API and the Wazuh-compatible API in one process, on two ports."""
+    import asyncio
+
+    async def serve_both() -> None:
+        main = uvicorn.Server(uvicorn.Config("alderson_fleet.manager.app:app", host=host, port=port, log_level=log_level))
+        wazuh = uvicorn.Server(uvicorn.Config("alderson_fleet.manager.wazuh_api:make_wazuh_app", host=host,
+                                              port=wazuh_port, log_level=log_level, factory=True))
+        await asyncio.gather(main.serve(), wazuh.serve())
+
+    asyncio.run(serve_both())
+    return 0
+
+
 def cmd_manager(args) -> int:
     import uvicorn
 
@@ -57,8 +71,14 @@ def cmd_manager(args) -> int:
     from .store import get_store
 
     if args.subcommand == "run":
-        uvicorn.run("alderson_fleet.manager.app:app", host=args.host, port=args.port, log_level=args.log_level)
-        return 0
+        wazuh_port = int(getattr(args, "wazuh_port", 0) or Settings.from_env().wazuh_api_port or 0)
+        if not wazuh_port:
+            uvicorn.run("alderson_fleet.manager.app:app", host=args.host, port=args.port, log_level=args.log_level)
+            return 0
+        if wazuh_port == args.port:
+            print("--wazuh-port must differ from --port", file=sys.stderr)
+            return 2
+        return _run_with_wazuh_api(uvicorn, args.host, args.port, wazuh_port, args.log_level)
     settings = Settings.from_env()
     store = get_store(settings.dsn or None)
     store.migrate()
@@ -71,7 +91,7 @@ def cmd_manager(args) -> int:
             return 2
         err = security.password_policy_error(password)
         if err:
-            print(f"password ditolak: {err}", file=sys.stderr)
+            print(f"password rejected: {err}", file=sys.stderr)
             return 2
         row = store.insert(
             "INSERT INTO users(username, password_hash, role) VALUES (%s, %s, 'admin') "
@@ -111,13 +131,16 @@ def cmd_manager(args) -> int:
             "case_id": 0,
         }
         channel = getattr(args, "channel", "all")
-        out = {"telegram": False, "teams": False}
+        out = {"telegram": False, "teams": False, "email": False}
         if channel in ("all", "telegram") and settings.telegram_token and settings.telegram_chat:
             out["telegram"] = notify.post_telegram(
                 settings, notify.format_alert_telegram(sample, "alderson-test-host", settings)
             )
         if channel in ("all", "teams") and settings.teams_webhook:
             out["teams"] = notify.post_teams(settings, notify.build_teams_card(sample, "alderson-test-host", settings))
+        if channel in ("all", "email") and notify.email_ready(settings):
+            subject, body = notify.format_alert_email(sample, "alderson-test-host", settings)
+            out["email"] = notify.post_email(settings, subject, body)
         print(json.dumps({"channel": channel, "sent": out}))
         return 0 if any(out.values()) else 1
     if args.subcommand == "retention":
@@ -165,6 +188,8 @@ def main(argv: list[str] | None = None) -> int:
     p_mgr.add_argument("--host", default="127.0.0.1")
     p_mgr.add_argument("--port", type=int, default=8100)
     p_mgr.add_argument("--log-level", default="info")
+    p_mgr.add_argument("--wazuh-port", type=int, default=0,
+                       help="also serve the Wazuh-compatible API on this port (0 = ALDFLEET_WAZUH_API_PORT)")
     p_mgr.add_argument("--username", default="admin")
     p_mgr.add_argument("--password", default="")
     p_mgr.add_argument("--keep", type=int, default=7)

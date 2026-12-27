@@ -1,0 +1,74 @@
+# Decoders: turn one raw log line into named fields.
+#
+# A decoder is tried only when its `program` matches the syslog program name
+# (sshd, sudo, useradd, CRON, kernel, audit, http, ...) or when `program: "*"`.
+# `regex` uses Python named groups; the group names become fields for rules.
+#
+# These decoders are deliberately small and readable. They cover the services
+# a Linux server actually logs: SSH, sudo/su, account management, cron,
+# kernel, auditd execve, HTTP access lines, systemd and docker.
+
+decoders:
+  - name: sshd_failed
+    program: [sshd, ssh]
+    regex: 'Failed (?:password|publickey|keyboard-interactive/pam) for (?:invalid user )?(?P<user>\S+) from (?P<src_ip>[0-9a-fA-F:.]+) port (?P<port>\d+)'
+
+  - name: sshd_invalid_user
+    program: [sshd, ssh]
+    regex: 'Invalid user (?P<user>\S+) from (?P<src_ip>[0-9a-fA-F:.]+) port (?P<port>\d+)'
+
+  - name: sshd_accepted
+    program: [sshd, ssh]
+    regex: 'Accepted (?P<method>\S+) for (?P<user>\S+) from (?P<src_ip>[0-9a-fA-F:.]+) port (?P<port>\d+)'
+
+  - name: sshd_disconnect
+    program: [sshd, ssh]
+    regex: 'Disconnected from (?:authenticating )?user (?P<user>\S+) (?P<src_ip>[0-9a-fA-F:.]+) port (?P<port>\d+)'
+
+  - name: sudo_cmd
+    program: sudo
+    regex: '(?P<user>\S+)\s*:\s*.*?PWD=(?P<pwd>\S*)\s*;\s*(?:USER=(?P<runas>\S*)\s*;\s*)?COMMAND=(?P<command>.+)$'
+
+  - name: su_session
+    program: su
+    regex: '(?:Successful su for (?P<user>\S+) by (?P<actor>\S+)|pam_unix\(su(?:-l)?:session\): session opened for user (?P<user2>\S+))'
+
+  - name: useradd
+    program: useradd
+    regex: 'new user: name=(?P<user>[^,]+)'
+
+  - name: usermod
+    program: usermod
+    regex: "add '(?P<user>[^']+)' to group '(?P<group>[^']+)'"
+
+  - name: userdel
+    program: userdel
+    regex: 'delete user (?P<user>\S+)'
+
+  - name: passwd_change
+    program: passwd
+    regex: 'password changed for (?P<user>\S+)'
+
+  - name: cron_cmd
+    program: [cron, crond, CRON]
+    regex: '\((?P<user>[^)]+)\) CMD \((?P<command>.+)\)'
+
+  - name: kernel_module
+    program: [kernel, kern]
+    regex: '(?P<action>insmod|rmmod|module) (?P<module>\S+)'
+
+  - name: audit_execve
+    program: audit
+    regex: 'type=EXECVE.*?a0="(?P<exe>[^"]+)"(?P<args>.*)'
+
+  - name: http_access
+    program: [http, nginx, apache, apache2, haproxy, caddy]
+    regex: '"(?P<method>[A-Z]+) (?P<path>\S+) HTTP/[0-9.]+" (?P<status>\d{3})'
+
+  - name: systemd_unit
+    program: systemd
+    regex: '(?P<verb>Started|Stopped|Failed to start|Reloading) (?P<unit>\S+)'
+
+  - name: docker_event
+    program: [dockerd, docker, containerd]
+    regex: 'container (?P<action>create|start|die|kill|exec) (?P<container>[A-Za-z0-9_.-]+)'

@@ -229,6 +229,9 @@ textarea.input { width: 100%; resize: vertical; line-height: 1.45; }
 .seg-item.is-active { color: var(--paper); background: var(--raise); }
 .pager { display: flex; align-items: center; gap: 12px; margin-top: 14px; }
 .note-form { display: flex; flex-direction: column; gap: 8px; margin: 12px 0 14px; align-items: flex-start; }
+
+.check-item { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; color: var(--paper); cursor: pointer; }
+.check-item input[type="checkbox"] { width: 15px; height: 15px; accent-color: var(--volt); }
 .hint { margin: 10px 0 0; color: var(--faint); font-size: 12px; }
 .code-block { background: #0c1513; border: 1px solid var(--line); border-radius: 5px; padding: 11px 12px; overflow-x: auto; margin: 10px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--mono); font-size: 11.5px; color: var(--paper); max-height: 420px; }
 .config-details { margin-top: 10px; }
@@ -264,6 +267,10 @@ textarea.input { width: 100%; resize: vertical; line-height: 1.45; }
 @media (max-width: 700px) {
   .req-evidence { padding-left: 0; }
   .ev-row { grid-template-columns: 1fr; gap: 2px; }
+  .seg { display: flex; flex-wrap: wrap; border: 0; border-radius: 0; gap: 6px; overflow: visible; }
+  .seg-item { border: 1px solid var(--line-2); border-radius: 4px; padding: 5px 10px; font-size: 11px; }
+  .seg-item:last-child { border-right: 1px solid var(--line-2); }
+  .seg-item.is-active { border-color: var(--volt); }
 }
 
 /* ---------------------------------------------------------------- motion */

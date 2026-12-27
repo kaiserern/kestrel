@@ -8,8 +8,10 @@ from __future__ import annotations
 
 import html
 import json
+import smtplib
 import urllib.parse
 import urllib.request
+from email.message import EmailMessage
 
 from ..config import Settings
 
@@ -204,15 +206,57 @@ def post_teams(settings: Settings, payload: dict) -> bool:
         return False
 
 
+def email_ready(settings: Settings) -> bool:
+    return bool(settings.smtp_host and settings.smtp_to)
+
+
+def format_alert_email(alert: dict, host: str, settings: Settings) -> tuple[str, str]:
+    """Subject and plain-text body for one alert e-mail."""
+    severity = SEVERITY_WORD.get(str(alert.get("severity") or "").upper(), "Alert")
+    subject = f"[Alderson Fleet] {severity} · {alert.get('title') or 'New alert'} on {host or alert.get('agent_id') or 'unknown host'}"
+    return subject[:200], format_alert_text(alert, host, settings)
+
+
+def post_email(settings: Settings, subject: str, body: str) -> bool:
+    """Send one plain-text message over SMTP (STARTTLS or implicit SSL)."""
+    if not email_ready(settings):
+        return False
+    try:
+        msg = EmailMessage()
+        msg["From"] = settings.smtp_from or settings.smtp_user or "alderson-fleet@localhost"
+        msg["To"] = ", ".join(settings.smtp_to)
+        msg["Subject"] = subject
+        msg.set_content(body)
+        if settings.smtp_ssl:
+            server = smtplib.SMTP_SSL(settings.smtp_host, settings.smtp_port, timeout=10)
+        else:
+            server = smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=10)
+            if settings.smtp_starttls:
+                server.starttls()
+        if settings.smtp_user:
+            server.login(settings.smtp_user, settings.smtp_password)
+        server.send_message(msg)
+        try:
+            server.quit()
+        except Exception:  # noqa: BLE001 - close errors must not hide a sent message
+            pass
+        return True
+    except Exception:  # noqa: BLE001 - notification must never break ingest
+        return False
+
+
 def notify_alert(settings: Settings, alert: dict, host: str) -> dict:
     """Send one alert to every configured channel. Returns which channels accepted it."""
-    result = {"telegram": False, "teams": False}
+    result = {"telegram": False, "teams": False, "email": False}
     if not should_notify(settings, str(alert.get("severity") or "")):
         return result
     if settings.telegram_token and settings.telegram_chat:
         result["telegram"] = post_telegram(settings, format_alert_telegram(alert, host, settings))
     if settings.teams_webhook:
         result["teams"] = post_teams(settings, build_teams_card(alert, host, settings))
+    if email_ready(settings):
+        subject, body = format_alert_email(alert, host, settings)
+        result["email"] = post_email(settings, subject, body)
     return result
 
 
@@ -235,11 +279,13 @@ def build_digest_teams_card(text: str, settings: Settings) -> dict:
     return {"type": "message", "attachments": [{"contentType": "application/vnd.microsoft.card.adaptive", "content": card}]}
 
 
-def notify_digest(settings: Settings, text: str) -> dict:
-    """Send the daily digest to Telegram and Teams."""
-    result = {"telegram": False, "teams": False}
+def notify_digest(settings: Settings, text: str, subject: str = "Alderson Fleet · daily digest") -> dict:
+    """Send the digest to Telegram, Teams and e-mail."""
+    result = {"telegram": False, "teams": False, "email": False}
     if settings.telegram_token and settings.telegram_chat:
         result["telegram"] = post_telegram(settings, html.escape(text, quote=False).replace("\n", "\n")[:3900])
     if settings.teams_webhook:
         result["teams"] = post_teams(settings, build_digest_teams_card(text, settings))
+    if email_ready(settings):
+        result["email"] = post_email(settings, subject, text)
     return result

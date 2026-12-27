@@ -34,7 +34,7 @@ def test_sca_report_and_posture(store, settings):
     assert reqs["8.3.6"]["status"] == "fail"
     # 10.5.1 derived retention: 30 days < 365 -> fail
     assert reqs["10.5.1"]["status"] == "fail"
-    assert "30 hari" in reqs["10.5.1"]["derived"][0]["detail"]
+    assert "30 days" in reqs["10.5.1"]["derived"][0]["detail"]
     # 11.3.1 vuln_fresh: no vuln scans -> not verified
     assert reqs["11.3.1"]["status"] == "not_verified"
     assert post["summary"]["pass"] >= 1 and post["summary"]["fail"] >= 2

@@ -6,7 +6,8 @@ References:
 
 - **PCI DSS v4.0.1** — requirement 1, 2, 4, 8, 10, 11; titles in `frameworks.yaml` are taken from that document.
 - **ISO/IEC 27001:2022 Annex A** — controls A.5 / A.8 per the Annex A table.
-- SCA policy: `alderson_fleet/compliance/policies/rhel9-cis-l1.yaml`, version `1.0.0`; its sha256 is recorded on every scan (`sca_scans.policy_sha256`) and on every result row (`sca_results.policy_version`).
+- SCA policies: `alderson_fleet/compliance/policies/rhel9-cis-l1.yaml` (version `1.1.0`, 65 checks) and `ubuntu24-cis-l1.yaml` (version `1.0.0`, 59 checks). Group config `sca.policy: "auto"` picks the policy from the host OS (`ubuntu` → Ubuntu 24.04, otherwise RHEL 9). Each scan records `policy_id`, `policy_version` and the policy sha256.
+- Frameworks in `frameworks.yaml`: `pci_dss`, `iso_27001`, `gdpr`, `hipaa`, `nist_800_53`, `tsc`. PCI DSS and ISO use per-check `compliance:` tags; the four added frameworks map whole check-id families with a `checks:` glob list (e.g. `"*AUD-*"`) plus derived controls, so a new check of the same family is covered without retagging every scan.
 
 > Check ids (`RHEL9-*`) are **not** official CIS Benchmark numbers. They are an internal subset of RHEL 9 Level 1 hardening; do not call them "CIS certified" in an audit document.
 
@@ -22,6 +23,7 @@ References:
    - `fim_fresh` — FIM baseline ≤ 2 hours old.
    - `audit_logging` — the manager audit log has an entry in the last 24 hours.
    - `event_retention_12m` — `ALDFLEET_EVENT_RETENTION_DAYS >= 365`.
+   - `backup_fresh` — last `pg_dump` backup is newer than `backup_stale_hours` (26 h), from `meta.last_backup_ts`.
 
 Status aggregation (a requirement can have several pieces of evidence):
 
@@ -40,6 +42,7 @@ Status aggregation (a requirement can have several pieces of evidence):
 | `event_retention_12m` | PCI 10.5.1 | keep at least 12 months of logs (most recent 3 months available) |
 | `audit_logging` | ISO A.8.15 | operator activity on the manager is recorded |
 | `fim_fresh` | – (used in the host view) | the FIM baseline must be fresh |
+| `backup_fresh` | GDPR Art.33, HIPAA 164.308(a)(7)(ii)(A), TSC A1.2 | there must be a recent restore-able backup |
 
 ## SCA check map (rhel9-cis-l1 v1.0.0)
 
@@ -81,11 +84,11 @@ Status aggregation (a requirement can have several pieces of evidence):
 | RHEL9-BAN-01 | login banner present | – | A.8.5 |
 | RHEL9-LOG-01 | persistent journald | 10.2.2 | A.8.15 |
 
-35 checks in total; the policy file is the source of truth.
+The table lists the original 35 RHEL checks. `rhel9-cis-l1` v1.1.0 has 65 checks and `ubuntu24-cis-l1` v1.0.0 has 59 (SSH, password policy, PAM, accounts, auditd, firewall, services, kernel sysctl, SELinux, time, mounts, file permissions, packages, banners, logging, cron, sudo); the policy files are the source of truth.
 
 ## Known gaps (state them plainly)
 
 1. Retention defaults to 365 days, so `event_retention_12m` passes out of the box; lowering `ALDFLEET_EVENT_RETENTION_DAYS` turns it red on purpose. Plan the disk (see docs/install.md §8).
 2. No MFA for the manager dashboard yet (PCI 8.3.1 is only partly covered through SSH checks).
-3. SCA checks were exercised on an Ubuntu lab host, so several RHEL checks fail there because they do not apply; per-host `not_applicable` is not filled automatically.
+3. SCA results are real per OS: on the Ubuntu lab host `ubuntu24-cis-l1` reported 36 pass / 23 fail. A RHEL 9 policy run on Ubuntu still fails checks that do not apply, because per-host `not_applicable` is not filled automatically.
 4. No POJK / OJK mapping yet (waiting for phase 0 input).

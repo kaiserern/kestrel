@@ -1,0 +1,28 @@
+# Known-bad indicators (CDB-style lists).
+#
+# Entries here are matched against every incoming event: IPv4 addresses found in
+# the raw line or in a decoded field, domain names, and sha256 hashes.
+# A match raises a HIGH alert in category "ioc".
+#
+# Keep this file short and current. For a shared or generated feed, point
+# ALDFLEET_IOC_FILE at another YAML file with the same shape; it is merged with
+# this one on load (the extra file wins on duplicates).
+#
+# Example (uncomment and replace with a real, dated feed entry):
+#
+#   ips:
+#     - "203.0.113.10"        # seen scanning SSH on 2026-12-20
+#   domains:
+#     - "update-checker.example"
+#   hashes:
+#     - "9f2c...64-hex-sha256"
+#
+# Leave a list empty when you have no verified indicator — an empty list is
+# honest, a guessed one produces false alerts.
+
+version: 1
+updated: "2026-12-27"
+source: "manual"
+ips: []
+domains: []
+hashes: []

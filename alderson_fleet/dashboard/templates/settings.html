@@ -109,6 +109,59 @@
   <p class="hint">Saving raises the revision number. Agents pick up the new settings on their next heartbeat.</p>
 </section>
 
+<section class="section" id="managers" aria-label="Managers">
+  <div class="section-head">
+    <h2>Managers</h2>
+    <span class="section-meta">{{ cluster | selectattr('online') | list | length }} online · this node {{ node_id }}</span>
+  </div>
+  <p class="section-lead">Every manager that points at this database registers here. One manager holds the scheduler lease (leader) and runs the daily digest and retention jobs; the others serve agents and the dashboard, and take over when the leader stops reporting for {{ settings.node_stale_sec }} seconds.</p>
+  <ul class="row-list small" style="margin-top:10px">
+    {% for n in cluster %}
+    <li class="row-item">
+      <span class="dot {{ 'ok' if n.online else 'off' }}"></span>
+      <span class="grow mono">{{ n.node_id }}{% if n.node_id == node_id %} · this node{% endif %}</span>
+      <span class="mono">{{ n.hostname }}</span>
+      <span class="mono">{{ n.version }}</span>
+      <span class="res-chip {{ 'pass' if n.node_id == cluster_leader else ('not_verified' if n.online else 'fail') }}">{{ 'leader' if n.node_id == cluster_leader else ('online' if n.online else 'offline') }}</span>
+      <span class="hint" style="margin:0">{{ n.last_seen_at | ago }}</span>
+    </li>
+    {% else %}
+    <li class="row-item"><span class="grow">No manager has registered yet.</span></li>
+    {% endfor %}
+  </ul>
+  {% if wazuh_api_port %}
+  <p class="hint">Wazuh-compatible API on port <span class="mono">{{ wazuh_api_port }}</span>: authenticate, agents, agent groups and cluster nodes. Endpoint list in docs/wazuh-api-compatibility.md.</p>
+  {% endif %}
+</section>
+
+<section class="section" id="automation" aria-label="Automation and alerts">
+  <div class="section-head">
+    <h2>Automation and alerts</h2>
+    <span class="section-meta">last digest {{ state.last_digest | ago or 'never' }}</span>
+  </div>
+  <p class="section-lead">One alert goes out to every channel that is configured. The manager checks this schedule every 30 seconds and runs each job once a day, on the server's clock.</p>
+  <ul class="row-list small" style="margin-top:10px">
+    <li class="row-item"><span class="grow">Telegram</span><span class="mono">{{ 'configured' if settings.telegram_configured else 'not configured' }}</span></li>
+    <li class="row-item"><span class="grow">Microsoft Teams</span><span class="mono">{{ 'configured' if settings.teams_configured else 'not configured' }}</span></li>
+    <li class="row-item"><span class="grow">E-mail</span><span class="mono">{{ 'configured' if settings.email_configured else 'not configured' }}</span></li>
+  </ul>
+  <form method="post" action="/settings/schedule" class="inline-form wrap" style="margin-top:14px">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label class="check-item"><input type="checkbox" name="digest_enabled" value="1" {% if schedule.digest_enabled %}checked{% endif %}> Daily digest</label>
+    <label class="field-label" for="digest-time">at</label>
+    <input class="input input-sm" id="digest-time" name="digest_time" type="time" value="{{ schedule.digest_time }}" style="width:110px">
+    <label class="check-item"><input type="checkbox" name="retention_enabled" value="1" {% if schedule.retention_enabled %}checked{% endif %}> Retention clean-up</label>
+    <label class="field-label" for="retention-time">at</label>
+    <input class="input input-sm" id="retention-time" name="retention_time" type="time" value="{{ schedule.retention_time }}" style="width:110px">
+    <button class="btn btn-primary" type="submit">Save schedule</button>
+  </form>
+  <form method="post" action="/settings/digest" class="inline-form" style="margin-top:8px">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button class="btn btn-secondary" type="submit">Send digest now</button>
+  </form>
+  <p class="hint">Channel credentials live in the manager environment: <span class="mono">ALDFLEET_TELEGRAM_TOKEN_FILE</span>, <span class="mono">ALDFLEET_TEAMS_WEBHOOK</span>, <span class="mono">ALDFLEET_SMTP_HOST</span> / <span class="mono">ALDFLEET_SMTP_TO</span>.</p>
+</section>
+
 <section class="section two-col" aria-label="Retention and backups">
   <div>
     <div class="section-head"><h2>How long we keep data</h2><span class="section-meta">last run {{ state.retention | ago or 'never' }}</span></div>

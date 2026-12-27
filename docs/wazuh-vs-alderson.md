@@ -2,7 +2,7 @@
 
 This document compares Alderson Fleet with Wazuh (5.0 as the reference line, 4.x where noted). It is written for the person who has to pick one for an office of 20–150 Linux VMs and explain the choice to an auditor.
 
-**Short version.** Wazuh is a full security platform: big ruleset, many integrations, its own indexer and dashboard, Windows/macOS agents, large community. Alderson Fleet is a deliberately small watch desk: one FastAPI manager, one PostgreSQL database, a Python agent that opens no port, and a dashboard written for IT staff who are not security analysts. It is far lighter to run and much easier to read, and it covers the parts this office actually needs — file integrity, configuration checks, vulnerable packages, log collection with scoring, alerts to Telegram/Teams, and audit evidence. It is not a drop-in replacement for the Wazuh ruleset ecosystem.
+**Short version.** Wazuh is a full security platform: big ruleset, many integrations, its own indexer and dashboard, Windows/macOS agents, large community. Alderson Fleet is a deliberately small watch desk: one FastAPI manager, one PostgreSQL database, a Python agent that opens no port, and a dashboard written for IT staff who are not security analysts. It is far lighter to run and much easier to read, and it covers the parts this office actually needs — file integrity, per-OS configuration checks, vulnerable packages, log collection with scoring plus a small YAML detection ruleset, alerts to Telegram/Teams/e-mail, compliance evidence for six frameworks, and a two-manager setup on one PostgreSQL. It is not a drop-in replacement for the Wazuh ruleset ecosystem; a Wazuh-API-compatible endpoint (subset) lets existing Wazuh API scripts read agents and the cluster view.
 
 ---
 
@@ -10,10 +10,10 @@ This document compares Alderson Fleet with Wazuh (5.0 as the reference line, 4.x
 
 | | **Alderson Fleet** | **Wazuh 5.0** |
 |---|---|---|
-| Components | agent · manager (FastAPI) · PostgreSQL · optional ONNX scoring sidecar | agent · manager · indexer (OpenSearch-based) · dashboard (OpenSearch Dashboards) · content (CTI) |
+| Components | agent · manager (FastAPI, 1 or 2 processes) · PostgreSQL · optional ONNX scoring sidecar pool | agent · manager · indexer (OpenSearch-based) · dashboard (OpenSearch Dashboards) · content (CTI) |
 | Agent → manager | HTTPS `POST /v1/ingest`, `/v1/report/*`, `/v1/heartbeat` (443) | HTTPS on 1517 (1514 for 4.x agents) |
 | Manager → storage | direct PostgreSQL writes | manager writes to the indexer directly (Filebeat removed in 5.0) |
-| Detection | SCA YAML policies + manager-side classification/correlation + ML sidecar scores | engine + Sigma-like analytics inside the indexer, ruleset/decoders, IoC and CVE feeds |
+| Detection | SCA YAML policies per OS + YAML decoders/rules/IoC list + manager-side correlation + ML sidecar scores | engine + Sigma-like analytics inside the indexer, ruleset/decoders, IoC and CVE feeds |
 | Config paths | `/etc/alderson-fleet/`, `/opt/alderson-fleet*` | `/etc/wazuh-manager`, `/var/wazuh-manager` (5.0) |
 | Message format | JSON (gzip batch), idempotent per `(agent_id, seq)` | Wazuh event JSON |
 | Dashboard | server-rendered Jinja + one CSS file, no JS build | OpenSearch Dashboards + Wazuh plugin |
@@ -32,7 +32,7 @@ This document compares Alderson Fleet with Wazuh (5.0 as the reference line, 4.x
 | Database | PostgreSQL (the one you already run) | indexer cluster (JVM) |
 | Services per host | manager: 1 systemd unit; agent: 1 unit | manager: several units + indexer + dashboard |
 
-**Measured in the lab** (this repo, `scripts/bench_fleet.py`): with the bundled 2-thread ONNX sidecar, 10 synthetic agents at 1 EPS gave **8.6 EPS** end-to-end, manager p50 ≈ 0.9 s and p95 ≈ 1.7 s. That ceiling is the sidecar, not the manager; 70–150 agents need more sidecar workers (or the sidecar moved off the manager host). The numbers are recorded in the repo rather than promised in a README.
+**Measured in the lab** (this repo, `scripts/bench_fleet.py`, manager + PostgreSQL + sidecars on one 6 vCPU VM): one 2-thread sidecar gave **8.6 EPS** with 10 agents sending one event per request (p50 ≈ 0.9 s). A pool of **4 sidecar workers** gave **41.9 EPS** with 10 agents × 5 events/request (p50 0.77 s) and **84.8 EPS** with 10 agents × 10 events/request (p50 0.92 s, 0 errors); the sidecars themselves reported ~305 EPS. One-event requests stay overhead-bound (~12 EPS at 40 agents × 1 EPS) because every request pays the scoring call and a few alert/correlation queries. Agents batch from their spool, so the batch rows are the realistic shape. The numbers are recorded in the repo rather than promised in a README.
 
 ---
 
@@ -43,18 +43,20 @@ This document compares Alderson Fleet with Wazuh (5.0 as the reference line, 4.x
 | Linux agent, no inbound port | ✅ | ✅ |
 | Windows / macOS agents | ❌ (Linux only today) | ✅ |
 | File integrity monitoring | ✅ sha256 baseline + inotify real-time + periodic full scan | ✅ (Syscheck) |
-| Configuration assessment (SCA) | ✅ YAML policies, per-check evidence, 4-state result | ✅ CIS/STIG policies shipped |
+| Configuration assessment (SCA) | ✅ YAML policies per OS (`rhel9-cis-l1` 65 checks, `ubuntu24-cis-l1` 59 checks, `auto` by host OS), per-check evidence, 4-state result | ✅ CIS/STIG policies shipped |
 | Vulnerability detection | ✅ Trivy OS-package scan, per-CVE findings, auto-resolve | ✅ CVE feed + inventory-based detection |
 | Log collection | ✅ journald units, files, docker json logs | ✅ many sources, decoders |
-| Rules / detection content | small: built-in classification + your YAML + ML sidecar | ✅ very large ruleset, decoders, CDB lists, IoCs |
-| Alerting to chat | ✅ Telegram (HTML) + Microsoft Teams (Adaptive Card), human wording, daily digest | via integrations (Slack, PagerDuty, email, custom scripts) |
+| Rules / detection content | bundled YAML: 16 decoders, 25 rules (SSH root login, sudo abuse, reverse shell, cron/authorized_keys tampering, firewall/audit tampering, …), IoC list (IP/domain/sha256) + your own files via `ALDFLEET_IOC_FILE`, plus ML sidecar | ✅ very large ruleset, decoders, CDB lists, IoCs |
+| Alerting | ✅ Telegram (HTML) + Microsoft Teams (Adaptive Card) + e-mail over SMTP, human wording, daily digest; in-process scheduler with Settings UI | via integrations (Slack, PagerDuty, email, custom scripts); digest needs cron |
+| Scheduling | ✅ in-process daily digest + retention with per-day dedupe and Settings UI; a 90 s lease keeps exactly one manager running them | indexer/manager job scheduler, cron |
 | Correlation | ✅ brute-then-success, probe-then-success, FIM-then-exec | ✅ rule-based correlation, Active Response |
 | Active response | ✅ temporary nftables IP block with TTL, off by default | ✅ broader (firewall-drop, host-deny, custom scripts) |
-| Compliance mapping | ✅ PCI DSS v4.0 + ISO/IEC 27001, CSV/JSON evidence export | ✅ PCI DSS, GDPR, HIPAA, NIST 800-53, TSC modules |
+| Compliance mapping | ✅ PCI DSS v4.0, ISO/IEC 27001, GDPR, HIPAA Security Rule, NIST SP 800-53 r5, TSC (SOC 2), CSV/JSON evidence export | ✅ PCI DSS, GDPR, HIPAA, NIST 800-53, TSC modules |
+| Wazuh API compatibility | ◐ subset on port 55000: JWT auth, agents, summaries, groups, manager info, cluster status/nodes/health (docs/wazuh-api-compatibility.md) | ✅ full Wazuh API |
 | Dashboard | ✅ plain-language, 6 pages, mobile-friendly, no JS framework | ✅ OpenSearch Dashboards (powerful, heavier) |
 | RBAC | ✅ viewer / analyst / admin | ✅ roles + RBAC |
 | API | ✅ small JSON API + agent API | ✅ Wazuh API |
-| HA / clustering | ❌ single manager (Postgres can be external) | ✅ indexer cluster + multiple managers |
+| HA / clustering | ◐ 2+ active/active managers on one PostgreSQL behind a load balancer; scheduler leader lease, advisory-locked alert writes, locked migrations (verified failover in the lab). No DB replication or automatic DB failover | ✅ indexer cluster + multiple managers |
 | Air-gapped install | ✅ offline wheels + `--wheels` flags, no feed needed | ✅ with offline content snapshots |
 | Upgrade | re-run `install-agent.sh` / `install-manager.sh` | package manager + content updates |
 | Licence | Apache-2.0 | GPLv2 (manager/agent) + AGPLv3 (engine) |
@@ -98,10 +100,11 @@ The retention difference matters for audits: PCI DSS 10.5.1 asks for **12 months
 - Linux only; no Windows/macOS agent.
 - No Wazuh-API compatibility and no Sigma engine.
 - Single manager (no clustering); the scoring sidecar is the throughput ceiling until scaled.
-- SCA policy covers a CIS-style RHEL 9 subset (18 checks) — an internal subset, not a certified CIS benchmark; the mapping needs control-owner review.
-- No email/SMS channel (Telegram and Teams webhooks only).
-- No built-in scheduler UI: scans run on the agent's interval from the group config; digests are sent with `alderson-fleet manager digest --send` from cron/systemd timer.
-- Ansible playbook is an example and has not been run against a target host; the shell installers are the tested path.
+- SCA policies are internal CIS-style subsets (RHEL 9: 65 checks, Ubuntu 24.04: 59 checks), not certified CIS benchmarks; the compliance mapping needs control-owner review.
+- No SMS channel (Telegram, Teams and e-mail only).
+- The Wazuh-compatible API is a read-only subset (identity, agents, groups, cluster). No rules/decoders, active-response or `syscollector` endpoints.
+- HA is two-or-more managers on one PostgreSQL: no indexer-style cluster, no built-in database replication/failover, and the scheduler lease TTL means up to ~90 s before a standby takes over scheduled jobs.
+- Ansible playbook (`deploy/ansible/site.yml`) is tested only against localhost with a disposable prefix/unit/port; no remote target has been exercised.
 
 ## 8. Running both (recommended for the pilot)
 

@@ -9,6 +9,7 @@ from ..config import Settings
 from ..store import Store, ts_to_dt, utcnow
 from .alerts import alert_from_event, create_alert
 from .correlation import correlate
+from .detection import detect_event
 from .scoring import Sidecar
 
 MAX_EVENTS_PER_BATCH = 2000
@@ -139,6 +140,9 @@ def ingest_events(store: Store, settings: Settings, sidecar: Sidecar, agent_id: 
             alerts_created += 1
         for corr in correlate(store, {**item, "agent_id": agent_id}):
             if create_alert(store, settings, {**corr, "agent_id": agent_id, "ts": item["ts"], "tier": "correlation"}) is not None:
+                alerts_created += 1
+        for hit in detect_event(settings, agent_id, {**item, "agent_id": agent_id}):
+            if create_alert(store, settings, hit) is not None:
                 alerts_created += 1
 
     store.execute("UPDATE agents SET last_seen_at = now() WHERE agent_id = %s", (agent_id,))

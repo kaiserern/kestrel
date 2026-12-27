@@ -4,7 +4,7 @@
 # are NOT a certified reproduction of a CIS Benchmark; the control owner must
 # review the mapping before it is used as audit evidence.
 id: rhel9-cis-l1
-version: "1.0.0"
+version: "1.1.0"
 os_family: rhel
 title: "RHEL 9 hardening baseline (CIS L1 subset)"
 checks:
@@ -272,4 +272,246 @@ checks:
     type: file_glob_regex
     paths: ["/etc/systemd/journald.conf", "/etc/systemd/journald.conf.d/*.conf"]
     pattern: '(?im)^\s*Storage\s*=\s*(persistent|auto)\b'
-    remediation: "Set Storage=persistent di journald.conf."
+    remediation: "Set Storage=persistent in journald.conf."
+
+  # ------------------------------------------------------ added in 1.1.0
+  - id: RHEL9-SSH-06
+    title: "SSH empty passwords are refused"
+    severity: high
+    compliance: ["pci_dss:8.2.1", "iso_27001:A.8.5"]
+    type: file_glob_regex
+    paths: ["/etc/ssh/sshd_config", "/etc/ssh/sshd_config.d/*.conf"]
+    pattern: '(?im)^\s*PermitEmptyPasswords\s+no\b'
+    remediation: "Set PermitEmptyPasswords no."
+  - id: RHEL9-SSH-07
+    title: "SSH idle sessions time out"
+    severity: medium
+    compliance: ["pci_dss:8.2.8", "iso_27001:A.8.5"]
+    type: file_glob_regex
+    paths: ["/etc/ssh/sshd_config", "/etc/ssh/sshd_config.d/*.conf"]
+    pattern: '(?im)^\s*ClientAliveInterval\s+([1-9]\d{0,2}|900)\b'
+    remediation: "Set ClientAliveInterval 900 and ClientAliveCountMax 1."
+  - id: RHEL9-SSH-08
+    title: "SSH logs verbose authentication detail"
+    severity: low
+    compliance: ["pci_dss:10.2.1", "iso_27001:A.8.15"]
+    type: file_glob_regex
+    paths: ["/etc/ssh/sshd_config", "/etc/ssh/sshd_config.d/*.conf"]
+    pattern: '(?im)^\s*LogLevel\s+(VERBOSE|INFO)\b'
+    remediation: "Set LogLevel VERBOSE."
+  - id: RHEL9-SSH-09
+    title: "SSH TCP forwarding is disabled"
+    severity: medium
+    compliance: ["pci_dss:2.2.4", "iso_27001:A.8.20"]
+    type: file_glob_regex
+    paths: ["/etc/ssh/sshd_config", "/etc/ssh/sshd_config.d/*.conf"]
+    pattern: '(?im)^\s*AllowTcpForwarding\s+no\b'
+    remediation: "Set AllowTcpForwarding no unless tunnels are a documented need."
+  - id: RHEL9-SSH-10
+    title: "SSH refuses user environment files"
+    severity: medium
+    compliance: ["pci_dss:2.2.1", "iso_27001:A.8.9"]
+    type: file_glob_regex
+    paths: ["/etc/ssh/sshd_config", "/etc/ssh/sshd_config.d/*.conf"]
+    pattern: '(?im)^\s*PermitUserEnvironment\s+no\b'
+    remediation: "Set PermitUserEnvironment no."
+  - id: RHEL9-SSH-11
+    title: "SSH shows a login banner"
+    severity: low
+    compliance: ["pci_dss:2.2.1", "iso_27001:A.8.9"]
+    type: file_glob_regex
+    paths: ["/etc/ssh/sshd_config", "/etc/ssh/sshd_config.d/*.conf"]
+    pattern: '(?im)^\s*Banner\s+/etc/issue\.net\b'
+    remediation: "Set Banner /etc/issue.net and put the warning text in /etc/issue.net."
+  - id: RHEL9-PWD-05
+    title: "Password minimum length is 12 (pwquality)"
+    severity: medium
+    compliance: ["pci_dss:8.3.6", "iso_27001:A.8.5"]
+    type: file_regex
+    path: /etc/security/pwquality.conf
+    pattern: '(?m)^\s*minlen\s*=\s*(1[2-9]|[2-9]\d)\b'
+    remediation: "Set minlen = 12 in /etc/security/pwquality.conf."
+  - id: RHEL9-PWD-06
+    title: "Password complexity requires 3 character classes"
+    severity: medium
+    compliance: ["pci_dss:8.3.6", "iso_27001:A.8.5"]
+    type: file_regex
+    path: /etc/security/pwquality.conf
+    pattern: '(?m)^\s*minclass\s*=\s*[3-4]\b'
+    remediation: "Set minclass = 3 in /etc/security/pwquality.conf."
+  - id: RHEL9-PWD-07
+    title: "pam_pwquality is active in PAM"
+    severity: high
+    compliance: ["pci_dss:8.3.6", "iso_27001:A.8.5"]
+    type: pam_contains
+    files: [password-auth, system-auth]
+    pattern: '^\s*password\s+requisite\s+pam_pwquality\.so'
+    remediation: "Enable pam_pwquality.so in /etc/pam.d/system-auth and password-auth."
+  - id: RHEL9-PWD-08
+    title: "Password history remembers 5 passwords"
+    severity: medium
+    compliance: ["pci_dss:8.3.6", "iso_27001:A.8.5"]
+    type: pam_contains
+    files: [password-auth, system-auth]
+    pattern: 'pam_pwhistory\.so.*remember=[5-9]|pam_pwhistory\.so.*remember=1\d+'
+    remediation: "Enable pam_pwhistory.so remember=5 in system-auth and password-auth."
+  - id: RHEL9-PWD-09
+    title: "Inactive accounts are disabled within 30 days"
+    severity: medium
+    compliance: ["pci_dss:8.2.6", "iso_27001:A.5.18"]
+    type: file_regex
+    path: /etc/login.defs
+    pattern: '(?m)^\s*INACTIVE\s+([1-9]|[12]\d|30)\b'
+    remediation: "Set INACTIVE 30 in /etc/login.defs."
+  - id: RHEL9-PWD-10
+    title: "Password expiry warns at least 7 days ahead"
+    severity: low
+    compliance: ["pci_dss:8.3.6", "iso_27001:A.8.5"]
+    type: file_regex
+    path: /etc/login.defs
+    pattern: '(?m)^\s*PASS_WARN_AGE\s+([7-9]|[1-9]\d+)\b'
+    remediation: "Set PASS_WARN_AGE 7."
+  - id: RHEL9-ACC-04
+    title: "/etc/sudoers permissions are at most 0440"
+    severity: high
+    compliance: ["pci_dss:2.2.7", "iso_27001:A.8.2"]
+    type: file_mode
+    path: /etc/sudoers
+    max_mode: "0440"
+    owner: root
+    remediation: "chmod 0440 /etc/sudoers; chown root:root /etc/sudoers"
+  - id: RHEL9-ACC-05
+    title: "sudo requires a pseudo-terminal (use_pty)"
+    severity: medium
+    compliance: ["pci_dss:8.2.1", "iso_27001:A.8.2"]
+    type: file_regex
+    path: /etc/sudoers
+    pattern: '(?m)^\s*Defaults\s+.*use_pty\b'
+    remediation: "Add 'Defaults use_pty' to /etc/sudoers."
+  - id: RHEL9-ACC-06
+    title: "sudo keeps its own log file"
+    severity: medium
+    compliance: ["pci_dss:10.2.1", "iso_27001:A.8.15"]
+    type: file_regex
+    path: /etc/sudoers
+    pattern: '(?m)^\s*Defaults\s+.*logfile\s*='
+    remediation: "Add 'Defaults logfile=\"/var/log/sudo.log\"' to /etc/sudoers."
+  - id: RHEL9-ACC-07
+    title: "No legacy '+' entries in /etc/passwd"
+    severity: medium
+    compliance: ["pci_dss:8.2.1", "iso_27001:A.5.16"]
+    type: file_not_regex
+    path: /etc/passwd
+    pattern: '(?m)^\+:'
+    remediation: "Remove any legacy '+' entry from /etc/passwd."
+  - id: RHEL9-AUD-04
+    title: "rsyslog is installed"
+    severity: medium
+    compliance: ["pci_dss:10.2.1", "iso_27001:A.8.15"]
+    type: package_installed
+    package: rsyslog
+    remediation: "dnf install rsyslog"
+  - id: RHEL9-AUD-05
+    title: "rsyslog is running"
+    severity: medium
+    compliance: ["pci_dss:10.2.1", "iso_27001:A.8.15"]
+    type: service_active
+    unit: rsyslog
+    remediation: "systemctl enable --now rsyslog"
+  - id: RHEL9-KRN-06
+    title: "Kernel pointer addresses are restricted"
+    severity: medium
+    compliance: ["pci_dss:2.2.1", "iso_27001:A.8.9"]
+    type: sysctl
+    key: kernel.kptr_restrict
+    value: "1"
+    remediation: "Set kernel.kptr_restrict = 1."
+  - id: RHEL9-KRN-07
+    title: "dmesg is restricted to root"
+    severity: low
+    compliance: ["pci_dss:2.2.1", "iso_27001:A.8.9"]
+    type: sysctl
+    key: kernel.dmesg_restrict
+    value: "1"
+    remediation: "Set kernel.dmesg_restrict = 1."
+  - id: RHEL9-KRN-08
+    title: "ptrace is restricted to privileged processes"
+    severity: medium
+    compliance: ["pci_dss:2.2.1", "iso_27001:A.8.9"]
+    type: sysctl
+    key: kernel.yama.ptrace_scope
+    value: "1"
+    remediation: "Set kernel.yama.ptrace_scope = 1."
+  - id: RHEL9-KRN-09
+    title: "Unprivileged BPF is disabled"
+    severity: medium
+    compliance: ["pci_dss:2.2.1", "iso_27001:A.8.9"]
+    type: sysctl
+    key: kernel.unprivileged_bpf_disabled
+    value: "1"
+    remediation: "Set kernel.unprivileged_bpf_disabled = 1."
+  - id: RHEL9-FS-03
+    title: "/tmp is mounted nosuid"
+    severity: medium
+    compliance: ["pci_dss:2.2.4", "iso_27001:A.8.9"]
+    type: mount_option
+    path: /tmp
+    option: nosuid
+    remediation: "Mount /tmp with nosuid."
+  - id: RHEL9-FS-04
+    title: "/dev/shm is mounted noexec"
+    severity: medium
+    compliance: ["pci_dss:2.2.4", "iso_27001:A.8.9"]
+    type: mount_option
+    path: /dev/shm
+    option: noexec
+    remediation: "Mount /dev/shm with noexec,nosuid,nodev."
+  - id: RHEL9-PERM-04
+    title: "/etc/crontab permissions are at most 0600"
+    severity: medium
+    compliance: ["pci_dss:2.2.7", "iso_27001:A.8.9"]
+    type: file_mode
+    path: /etc/crontab
+    max_mode: "0600"
+    owner: root
+    remediation: "chmod 0600 /etc/crontab"
+  - id: RHEL9-PERM-05
+    title: "/etc/ssh/sshd_config permissions are at most 0600"
+    severity: medium
+    compliance: ["pci_dss:2.2.7", "iso_27001:A.8.9"]
+    type: file_mode
+    path: /etc/ssh/sshd_config
+    max_mode: "0600"
+    owner: root
+    remediation: "chmod 0600 /etc/ssh/sshd_config"
+  - id: RHEL9-PERM-06
+    title: "/etc/issue permissions are at most 0644"
+    severity: low
+    compliance: ["pci_dss:2.2.7", "iso_27001:A.8.9"]
+    type: file_mode
+    path: /etc/issue
+    max_mode: "0644"
+    owner: root
+    remediation: "chmod 0644 /etc/issue"
+  - id: RHEL9-PKG-02
+    title: "Every dnf repository checks package signatures"
+    severity: high
+    compliance: ["pci_dss:6.3.2", "iso_27001:A.8.9"]
+    type: file_glob_regex
+    paths: ["/etc/yum.repos.d/*.repo"]
+    pattern: '(?im)^\s*gpgcheck\s*=\s*1\b'
+    remediation: "Set gpgcheck=1 in every /etc/yum.repos.d/*.repo file."
+  - id: RHEL9-SVC-04
+    title: "rpcbind is not installed"
+    severity: medium
+    compliance: ["pci_dss:2.2.4", "iso_27001:A.8.20"]
+    type: package_not_installed
+    package: rpcbind
+    remediation: "dnf remove rpcbind"
+  - id: RHEL9-SVC-05
+    title: "tftp server is not installed"
+    severity: medium
+    compliance: ["pci_dss:2.2.4", "iso_27001:A.8.20"]
+    type: package_not_installed
+    package: tftp-server
+    remediation: "dnf remove tftp-server"

@@ -1,0 +1,491 @@
+# Alderson Fleet SCA policy: Ubuntu 24.04 LTS CIS Level 1 (internal subset).
+#
+# Check IDs are internal. They follow common Ubuntu 24.04 hardening items but
+# are NOT a certified reproduction of a CIS Benchmark; the control owner must
+# review the mapping before it is used as audit evidence.
+id: ubuntu24-cis-l1
+version: "1.0.0"
+os_family: ubuntu
+title: "Ubuntu 24.04 LTS hardening baseline (CIS L1 subset)"
+checks:
+  # ------------------------------------------------------------------ SSH
+  - id: UB24-SSH-01
+    title: "SSH root login is disabled"
+    severity: high
+    compliance: ["pci_dss:2.2.7", "pci_dss:8.2.1", "iso_27001:A.8.5"]
+    type: file_glob_regex
+    paths: ["/etc/ssh/sshd_config", "/etc/ssh/sshd_config.d/*.conf"]
+    pattern: '(?im)^\s*PermitRootLogin\s+(no|prohibit-password)\b'
+    remediation: "Set PermitRootLogin no in /etc/ssh/sshd_config (or a file in sshd_config.d), then reload sshd."
+  - id: UB24-SSH-02
+    title: "SSH password authentication is disabled"
+    severity: high
+    compliance: ["pci_dss:8.3.1", "pci_dss:8.5.1", "iso_27001:A.8.5"]
+    type: file_glob_regex
+    paths: ["/etc/ssh/sshd_config", "/etc/ssh/sshd_config.d/*.conf"]
+    pattern: '(?im)^\s*PasswordAuthentication\s+no\b'
+    remediation: "Set PasswordAuthentication no; use key-based authentication."
+  - id: UB24-SSH-03
+    title: "SSH empty passwords are refused"
+    severity: high
+    compliance: ["pci_dss:8.2.1", "iso_27001:A.8.5"]
+    type: file_glob_regex
+    paths: ["/etc/ssh/sshd_config", "/etc/ssh/sshd_config.d/*.conf"]
+    pattern: '(?im)^\s*PermitEmptyPasswords\s+no\b'
+    remediation: "Set PermitEmptyPasswords no."
+  - id: UB24-SSH-04
+    title: "SSH MaxAuthTries is 4 or less"
+    severity: medium
+    compliance: ["pci_dss:8.3.1", "iso_27001:A.8.5"]
+    type: file_glob_regex
+    paths: ["/etc/ssh/sshd_config", "/etc/ssh/sshd_config.d/*.conf"]
+    pattern: '(?im)^\s*MaxAuthTries\s+[1-4]\b'
+    remediation: "Set MaxAuthTries 4."
+  - id: UB24-SSH-05
+    title: "SSH X11 forwarding is disabled"
+    severity: medium
+    compliance: ["pci_dss:2.2.4", "iso_27001:A.8.9"]
+    type: file_glob_regex
+    paths: ["/etc/ssh/sshd_config", "/etc/ssh/sshd_config.d/*.conf"]
+    pattern: '(?im)^\s*X11Forwarding\s+no\b'
+    remediation: "Set X11Forwarding no."
+  - id: UB24-SSH-06
+    title: "SSH LoginGraceTime is 60 seconds or less"
+    severity: medium
+    compliance: ["pci_dss:2.2.4", "iso_27001:A.8.9"]
+    type: file_glob_regex
+    paths: ["/etc/ssh/sshd_config", "/etc/ssh/sshd_config.d/*.conf"]
+    pattern: '(?im)^\s*LoginGraceTime\s+([1-9]|[1-5]\d|60)\b'
+    remediation: "Set LoginGraceTime 60."
+  - id: UB24-SSH-07
+    title: "SSH idle sessions time out"
+    severity: medium
+    compliance: ["pci_dss:8.2.8", "iso_27001:A.8.5"]
+    type: file_glob_regex
+    paths: ["/etc/ssh/sshd_config", "/etc/ssh/sshd_config.d/*.conf"]
+    pattern: '(?im)^\s*ClientAliveInterval\s+([1-9]\d{0,2}|900)\b'
+    remediation: "Set ClientAliveInterval 900 and ClientAliveCountMax 1."
+  - id: UB24-SSH-08
+    title: "SSH logs verbose authentication detail"
+    severity: low
+    compliance: ["pci_dss:10.2.1", "iso_27001:A.8.15"]
+    type: file_glob_regex
+    paths: ["/etc/ssh/sshd_config", "/etc/ssh/sshd_config.d/*.conf"]
+    pattern: '(?im)^\s*LogLevel\s+(VERBOSE|INFO)\b'
+    remediation: "Set LogLevel VERBOSE."
+  - id: UB24-SSH-09
+    title: "SSH TCP forwarding is disabled"
+    severity: medium
+    compliance: ["pci_dss:2.2.4", "iso_27001:A.8.20"]
+    type: file_glob_regex
+    paths: ["/etc/ssh/sshd_config", "/etc/ssh/sshd_config.d/*.conf"]
+    pattern: '(?im)^\s*AllowTcpForwarding\s+no\b'
+    remediation: "Set AllowTcpForwarding no unless tunnels are a documented need."
+  - id: UB24-SSH-10
+    title: "SSH refuses user environment files"
+    severity: medium
+    compliance: ["pci_dss:2.2.1", "iso_27001:A.8.9"]
+    type: file_glob_regex
+    paths: ["/etc/ssh/sshd_config", "/etc/ssh/sshd_config.d/*.conf"]
+    pattern: '(?im)^\s*PermitUserEnvironment\s+no\b'
+    remediation: "Set PermitUserEnvironment no."
+  - id: UB24-SSH-11
+    title: "SSH shows a login banner"
+    severity: low
+    compliance: ["pci_dss:2.2.1", "iso_27001:A.8.9"]
+    type: file_glob_regex
+    paths: ["/etc/ssh/sshd_config", "/etc/ssh/sshd_config.d/*.conf"]
+    pattern: '(?im)^\s*Banner\s+/etc/issue\.net\b'
+    remediation: "Set Banner /etc/issue.net and put the warning text in /etc/issue.net."
+
+  # ------------------------------------------------------- passwords / PAM
+  - id: UB24-PWD-01
+    title: "Password lifetime is at most 365 days"
+    severity: medium
+    compliance: ["pci_dss:8.3.6", "iso_27001:A.8.5"]
+    type: file_regex
+    path: /etc/login.defs
+    pattern: '(?m)^\s*PASS_MAX_DAYS\s+([1-9]\d{0,1}|[1-3]\d{2}|365)\b'
+    remediation: "Set PASS_MAX_DAYS 365 (or lower, e.g. 90) in /etc/login.defs."
+  - id: UB24-PWD-02
+    title: "Password change requires at least 1 day"
+    severity: low
+    compliance: ["pci_dss:8.3.6", "iso_27001:A.8.5"]
+    type: file_regex
+    path: /etc/login.defs
+    pattern: '(?m)^\s*PASS_MIN_DAYS\s+[1-9]\d*\b'
+    remediation: "Set PASS_MIN_DAYS 1."
+  - id: UB24-PWD-03
+    title: "Password expiry warns at least 7 days ahead"
+    severity: low
+    compliance: ["pci_dss:8.3.6", "iso_27001:A.8.5"]
+    type: file_regex
+    path: /etc/login.defs
+    pattern: '(?m)^\s*PASS_WARN_AGE\s+([7-9]|[1-9]\d+)\b'
+    remediation: "Set PASS_WARN_AGE 7."
+  - id: UB24-PWD-04
+    title: "Password minimum length is 8 (login.defs)"
+    severity: medium
+    compliance: ["pci_dss:8.3.6", "iso_27001:A.8.5"]
+    type: file_regex
+    path: /etc/login.defs
+    pattern: '(?m)^\s*PASS_MIN_LEN\s+([89]|[1-9]\d+)\b'
+    remediation: "Set PASS_MIN_LEN 8 or higher."
+  - id: UB24-PWD-05
+    title: "Password minimum length is 12 (pwquality)"
+    severity: medium
+    compliance: ["pci_dss:8.3.6", "iso_27001:A.8.5"]
+    type: file_regex
+    path: /etc/security/pwquality.conf
+    pattern: '(?m)^\s*minlen\s*=\s*(1[2-9]|[2-9]\d)\b'
+    remediation: "Set minlen = 12 in /etc/security/pwquality.conf."
+  - id: UB24-PWD-06
+    title: "Password complexity requires 3 character classes"
+    severity: medium
+    compliance: ["pci_dss:8.3.6", "iso_27001:A.8.5"]
+    type: file_regex
+    path: /etc/security/pwquality.conf
+    pattern: '(?m)^\s*minclass\s*=\s*[3-4]\b'
+    remediation: "Set minclass = 3 in /etc/security/pwquality.conf."
+  - id: UB24-PWD-07
+    title: "pam_pwquality is active in PAM"
+    severity: high
+    compliance: ["pci_dss:8.3.6", "iso_27001:A.8.5"]
+    type: pam_contains
+    files: [common-password]
+    pattern: '^\s*password\s+requisite\s+pam_pwquality\.so'
+    remediation: "Enable pam_pwquality.so in /etc/pam.d/common-password."
+  - id: UB24-PWD-08
+    title: "Password history remembers 5 passwords"
+    severity: medium
+    compliance: ["pci_dss:8.3.6", "iso_27001:A.8.5"]
+    type: pam_contains
+    files: [common-password]
+    pattern: 'pam_pwhistory\.so.*remember=[5-9]|pam_pwhistory\.so.*remember=1\d+'
+    remediation: "Enable pam_pwhistory.so remember=5 in /etc/pam.d/common-password."
+  - id: UB24-PWD-09
+    title: "Inactive accounts are disabled within 30 days"
+    severity: medium
+    compliance: ["pci_dss:8.2.6", "iso_27001:A.5.18"]
+    type: file_regex
+    path: /etc/login.defs
+    pattern: '(?m)^\s*INACTIVE\s+([1-9]|[12]\d|30)\b'
+    remediation: "Set INACTIVE 30 in /etc/login.defs."
+  - id: UB24-PWD-10
+    title: "No legacy '+' entries in /etc/passwd"
+    severity: medium
+    compliance: ["pci_dss:8.2.1", "iso_27001:A.5.16"]
+    type: file_not_regex
+    path: /etc/passwd
+    pattern: '(?m)^\+:'
+    remediation: "Remove any legacy '+' entry from /etc/passwd (and /etc/shadow, /etc/group)."
+  - id: UB24-PWD-11
+    title: "Only root has UID 0"
+    severity: high
+    compliance: ["pci_dss:8.2.1", "iso_27001:A.5.18"]
+    type: passwd_uid0_unique
+    remediation: "Remove any other account with UID 0."
+  - id: UB24-PWD-12
+    title: "No account has an empty password field in /etc/shadow"
+    severity: critical
+    compliance: ["pci_dss:8.2.1", "iso_27001:A.8.5"]
+    type: shadow_no_empty
+    remediation: "Lock accounts that have no password hash: usermod -L <user>."
+  - id: UB24-PWD-13
+    title: "/etc/shadow permissions are at most 0640 (owner root)"
+    severity: high
+    compliance: ["pci_dss:2.2.7", "iso_27001:A.8.9"]
+    type: file_mode
+    path: /etc/shadow
+    max_mode: "0640"
+    owner: root
+    remediation: "chmod 0640 /etc/shadow; chown root:shadow /etc/shadow"
+
+  # ------------------------------------------------------------ accounts
+  - id: UB24-ACC-01
+    title: "pam_faillock is active in PAM"
+    severity: high
+    compliance: ["pci_dss:8.3.4", "iso_27001:A.8.5"]
+    type: pam_contains
+    files: [common-auth]
+    pattern: 'pam_faillock\.so'
+    remediation: "Enable pam_faillock in /etc/pam.d/common-auth (and common-account)."
+  - id: UB24-ACC-02
+    title: "sudo is installed"
+    severity: low
+    compliance: ["pci_dss:2.2.4", "iso_27001:A.8.2"]
+    type: package_installed
+    package: sudo
+    remediation: "apt install sudo"
+  - id: UB24-ACC-03
+    title: "/etc/sudoers permissions are at most 0440"
+    severity: high
+    compliance: ["pci_dss:2.2.7", "iso_27001:A.8.2"]
+    type: file_mode
+    path: /etc/sudoers
+    max_mode: "0440"
+    owner: root
+    remediation: "chmod 0440 /etc/sudoers; chown root:root /etc/sudoers"
+  - id: UB24-ACC-04
+    title: "sudo requires a pseudo-terminal (use_pty)"
+    severity: medium
+    compliance: ["pci_dss:8.2.1", "iso_27001:A.8.2"]
+    type: file_regex
+    path: /etc/sudoers
+    pattern: '(?m)^\s*Defaults\s+.*use_pty\b'
+    remediation: "Add 'Defaults use_pty' to /etc/sudoers."
+  - id: UB24-ACC-05
+    title: "sudo keeps its own log file"
+    severity: medium
+    compliance: ["pci_dss:10.2.1", "iso_27001:A.8.15"]
+    type: file_regex
+    path: /etc/sudoers
+    pattern: '(?m)^\s*Defaults\s+.*logfile\s*='
+    remediation: "Add 'Defaults logfile=\"/var/log/sudo.log\"' to /etc/sudoers."
+
+  # ------------------------------------------------------- audit / logging
+  - id: UB24-AUD-01
+    title: "auditd is installed"
+    severity: high
+    compliance: ["pci_dss:10.2.1", "iso_27001:A.8.15"]
+    type: package_installed
+    package: auditd
+    remediation: "apt install auditd"
+  - id: UB24-AUD-02
+    title: "auditd is running"
+    severity: high
+    compliance: ["pci_dss:10.2.1", "iso_27001:A.8.15"]
+    type: service_active
+    unit: auditd
+    remediation: "systemctl enable --now auditd"
+  - id: UB24-AUD-03
+    title: "Audit rules watch identity and execution"
+    severity: medium
+    compliance: ["pci_dss:10.2.1", "iso_27001:A.8.15"]
+    type: dir_regex_any
+    dir: /etc/audit/rules.d
+    pattern: '(-w\s+/etc/passwd|-a\s+always,exit.*execve)'
+    remediation: "Add audit rules for /etc/passwd and execve in /etc/audit/rules.d."
+  - id: UB24-AUD-04
+    title: "rsyslog is installed"
+    severity: medium
+    compliance: ["pci_dss:10.2.1", "iso_27001:A.8.15"]
+    type: package_installed
+    package: rsyslog
+    remediation: "apt install rsyslog"
+  - id: UB24-AUD-05
+    title: "rsyslog is running"
+    severity: medium
+    compliance: ["pci_dss:10.2.1", "iso_27001:A.8.15"]
+    type: service_active
+    unit: rsyslog
+    remediation: "systemctl enable --now rsyslog"
+  - id: UB24-AUD-06
+    title: "systemd-journald keeps logs across reboots"
+    severity: medium
+    compliance: ["pci_dss:10.5.1", "iso_27001:A.8.15"]
+    type: file_regex
+    path: /etc/systemd/journald.conf
+    pattern: '(?m)^\s*Storage\s*=\s*persistent\b'
+    remediation: "Set Storage=persistent in journald.conf and restart systemd-journald."
+
+  # ------------------------------------------------------------- firewall
+  - id: UB24-FW-01
+    title: "ufw is installed"
+    severity: high
+    compliance: ["pci_dss:1.2.1", "iso_27001:A.8.20"]
+    type: package_installed
+    package: ufw
+    remediation: "apt install ufw"
+  - id: UB24-FW-02
+    title: "ufw is active"
+    severity: high
+    compliance: ["pci_dss:1.2.1", "iso_27001:A.8.20"]
+    type: service_active
+    unit: ufw
+    remediation: "ufw enable"
+  - id: UB24-FW-03
+    title: "ufw is enabled in its configuration"
+    severity: medium
+    compliance: ["pci_dss:1.2.1", "iso_27001:A.8.20"]
+    type: file_regex
+    path: /etc/ufw/ufw.conf
+    pattern: '(?m)^\s*ENABLED\s*=\s*"?yes"?'
+    remediation: "Set ENABLED=yes in /etc/ufw/ufw.conf."
+
+  # -------------------------------------------------------------- kernel
+  - id: UB24-KRN-01
+    title: "IP forwarding is disabled"
+    severity: medium
+    compliance: ["pci_dss:1.2.1", "iso_27001:A.8.20"]
+    type: sysctl
+    key: net.ipv4.ip_forward
+    value: "0"
+    remediation: "Set net.ipv4.ip_forward = 0 in /etc/sysctl.d/."
+  - id: UB24-KRN-02
+    title: "ICMP redirects are not accepted"
+    severity: medium
+    compliance: ["pci_dss:1.2.1", "iso_27001:A.8.20"]
+    type: sysctl
+    key: net.ipv4.conf.all.accept_redirects
+    value: "0"
+    remediation: "Set net.ipv4.conf.all.accept_redirects = 0."
+  - id: UB24-KRN-03
+    title: "Source routing is not accepted"
+    severity: medium
+    compliance: ["pci_dss:1.2.1", "iso_27001:A.8.20"]
+    type: sysctl
+    key: net.ipv4.conf.all.accept_source_route
+    value: "0"
+    remediation: "Set net.ipv4.conf.all.accept_source_route = 0."
+  - id: UB24-KRN-04
+    title: "Martian packet logging is enabled"
+    severity: low
+    compliance: ["pci_dss:10.2.1", "iso_27001:A.8.16"]
+    type: sysctl
+    key: net.ipv4.conf.all.log_martians
+    value: "1"
+    remediation: "Set net.ipv4.conf.all.log_martians = 1."
+  - id: UB24-KRN-05
+    title: "Randomize virtual address space is enabled"
+    severity: medium
+    compliance: ["pci_dss:2.2.1", "iso_27001:A.8.9"]
+    type: sysctl
+    key: kernel.randomize_va_space
+    value: "2"
+    remediation: "Set kernel.randomize_va_space = 2."
+  - id: UB24-KRN-06
+    title: "Kernel pointer addresses are restricted"
+    severity: medium
+    compliance: ["pci_dss:2.2.1", "iso_27001:A.8.9"]
+    type: sysctl
+    key: kernel.kptr_restrict
+    value: "1"
+    remediation: "Set kernel.kptr_restrict = 1."
+  - id: UB24-KRN-07
+    title: "dmesg is restricted to root"
+    severity: low
+    compliance: ["pci_dss:2.2.1", "iso_27001:A.8.9"]
+    type: sysctl
+    key: kernel.dmesg_restrict
+    value: "1"
+    remediation: "Set kernel.dmesg_restrict = 1."
+  - id: UB24-KRN-08
+    title: "ptrace is restricted to privileged processes"
+    severity: medium
+    compliance: ["pci_dss:2.2.1", "iso_27001:A.8.9"]
+    type: sysctl
+    key: kernel.yama.ptrace_scope
+    value: "1"
+    remediation: "Set kernel.yama.ptrace_scope = 1."
+
+  # ------------------------------------------------------- AppArmor / pkg
+  - id: UB24-MAC-01
+    title: "AppArmor is running"
+    severity: high
+    compliance: ["pci_dss:2.2.1", "iso_27001:A.8.9"]
+    type: service_active
+    unit: apparmor
+    remediation: "systemctl enable --now apparmor"
+  - id: UB24-MAC-02
+    title: "AppArmor is enabled in the kernel"
+    severity: high
+    compliance: ["pci_dss:2.2.1", "iso_27001:A.8.9"]
+    type: file_regex
+    path: /sys/module/apparmor/parameters/enabled
+    pattern: 'Y'
+    remediation: "Boot with apparmor=1 security=apparmor."
+  - id: UB24-PKG-01
+    title: "Unattended security upgrades are installed"
+    severity: medium
+    compliance: ["pci_dss:6.3.3", "iso_27001:A.8.8"]
+    type: package_installed
+    package: unattended-upgrades
+    remediation: "apt install unattended-upgrades"
+  - id: UB24-PKG-02
+    title: "Unattended upgrades are enabled"
+    severity: medium
+    compliance: ["pci_dss:6.3.3", "iso_27001:A.8.8"]
+    type: dir_regex_any
+    dir: /etc/apt/apt.conf.d
+    pattern: 'Unattended-Upgrade\s+"1"'
+    remediation: "Run dpkg-reconfigure -plow unattended-upgrades or add 20auto-upgrades."
+  - id: UB24-PKG-03
+    title: "APT refuses unauthenticated packages"
+    severity: high
+    compliance: ["pci_dss:6.3.2", "iso_27001:A.8.9"]
+    type: file_glob_regex
+    paths: ["/etc/apt/apt.conf.d/*"]
+    pattern: '(?im)^\s*APT::Get::AllowUnauthenticated\s+"(false|0)"'
+    remediation: "Add APT::Get::AllowUnauthenticated \"false\"; to /etc/apt/apt.conf.d/."
+
+  # ------------------------------------------------------------ files/mounts
+  - id: UB24-PERM-01
+    title: "/etc/passwd permissions are at most 0644"
+    severity: medium
+    compliance: ["pci_dss:2.2.7", "iso_27001:A.8.9"]
+    type: file_mode
+    path: /etc/passwd
+    max_mode: "0644"
+    owner: root
+    remediation: "chmod 0644 /etc/passwd"
+  - id: UB24-PERM-02
+    title: "/etc/group permissions are at most 0644"
+    severity: medium
+    compliance: ["pci_dss:2.2.7", "iso_27001:A.8.9"]
+    type: file_mode
+    path: /etc/group
+    max_mode: "0644"
+    owner: root
+    remediation: "chmod 0644 /etc/group"
+  - id: UB24-PERM-03
+    title: "/etc/crontab permissions are at most 0600"
+    severity: medium
+    compliance: ["pci_dss:2.2.7", "iso_27001:A.8.9"]
+    type: file_mode
+    path: /etc/crontab
+    max_mode: "0600"
+    owner: root
+    remediation: "chmod 0600 /etc/crontab"
+  - id: UB24-PERM-04
+    title: "/etc/ssh/sshd_config permissions are at most 0600"
+    severity: medium
+    compliance: ["pci_dss:2.2.7", "iso_27001:A.8.9"]
+    type: file_mode
+    path: /etc/ssh/sshd_config
+    max_mode: "0600"
+    owner: root
+    remediation: "chmod 0600 /etc/ssh/sshd_config"
+  - id: UB24-PERM-05
+    title: "/etc/issue permissions are at most 0644"
+    severity: low
+    compliance: ["pci_dss:2.2.7", "iso_27001:A.8.9"]
+    type: file_mode
+    path: /etc/issue
+    max_mode: "0644"
+    owner: root
+    remediation: "chmod 0644 /etc/issue"
+  - id: UB24-MNT-01
+    title: "/tmp is mounted nosuid"
+    severity: medium
+    compliance: ["pci_dss:2.2.4", "iso_27001:A.8.9"]
+    type: mount_option
+    path: /tmp
+    option: nosuid
+    remediation: "Mount /tmp with nosuid (or as a dedicated tmpfs with nosuid,nodev)."
+  - id: UB24-MNT-02
+    title: "/tmp is mounted nodev"
+    severity: medium
+    compliance: ["pci_dss:2.2.4", "iso_27001:A.8.9"]
+    type: mount_option
+    path: /tmp
+    option: nodev
+    remediation: "Mount /tmp with nodev."
+  - id: UB24-MNT-03
+    title: "/dev/shm is mounted noexec"
+    severity: medium
+    compliance: ["pci_dss:2.2.4", "iso_27001:A.8.9"]
+    type: mount_option
+    path: /dev/shm
+    option: noexec
+    remediation: "Mount /dev/shm with noexec,nosuid,nodev."

@@ -370,7 +370,10 @@ class Agent:
     # ---------------------------------------------------------------- SCA / inventory / vuln
     def run_sca(self) -> dict:
         cfg = self.group_cfg("sca")
-        policy_name = cfg.get("policy") or "rhel9-cis-l1"
+        policy_name = cfg.get("policy") or "auto"
+        if policy_name == "auto":
+            family, _ = os_release()
+            policy_name = sca.auto_policy_for(family)
         policy = sca.load_policy(policy_name)
         result = sca.run_policy(policy)
         self.spool.enqueue("sca", result)

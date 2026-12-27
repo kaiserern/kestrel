@@ -1,6 +1,6 @@
 # Install and operate Alderson Fleet
 
-Two components: **manager** (one host: FastAPI + PostgreSQL + optional ONNX sidecar) and **agent** (one per server). Keep the manager off the public internet except through a TLS reverse proxy.
+Two components: **manager** (FastAPI + PostgreSQL + optional ONNX sidecar) and **agent** (one per server). The manager can run as a single process or as a pair sharing one PostgreSQL database behind a load balancer (see §2.3). Keep the manager off the public internet except through a TLS reverse proxy.
 
 Requirements are summarised in the [README](../README.md#requirements). Quick recap:
 
@@ -48,7 +48,9 @@ curl -s http://127.0.0.1:8100/readyz | jq '{status, db, sidecar}'
 | Variable | Default | Meaning |
 |---|---|---|
 | `ALDFLEET_PG_DSN` | – | required; `postgresql://user:***@host:port/db` |
-| `ALDFLEET_SIDECAR_URL` | `http://127.0.0.1:8097` | ONNX scoring sidecar |
+| `ALDFLEET_SIDECAR_URL` | `http://127.0.0.1:8097` | ONNX scoring sidecar (single worker) |
+| `ALDFLEET_SIDECAR_URLS` | = `ALDFLEET_SIDECAR_URL` | comma list of sidecar workers; batches are split across them (§2.2) |
+| `ALDFLEET_IOC_FILE` | – | extra IoC YAML (same shape as `alderson_fleet/detection/iocs.yaml`) |
 | `ALDFLEET_SITE` / `ALDFLEET_TENANT` | `office` / `fleet` | labels shown in the dashboard |
 | `ALDFLEET_AGENT_STALE_SEC` | 180 | heartbeat older than this marks the server silent |
 | `ALDFLEET_EVENT_RETENTION_DAYS` | 365 | raw events kept |
@@ -57,11 +59,22 @@ curl -s http://127.0.0.1:8100/readyz | jq '{status, db, sidecar}'
 | `ALDFLEET_SCAN_RETENTION_DAYS` | 365 | SCA and vulnerability scans kept |
 | `ALDFLEET_AUDIT_RETENTION_DAYS` | 365 | operator audit log kept |
 | `ALDFLEET_BACKUP_DIR` | `/var/backups/alderson-fleet` | `pg_dump` destination |
+| `ALDFLEET_STATE_DIR` | `/var/lib/alderson-fleet` | manager state; holds the generated `node_id` |
 | `ALDFLEET_COOKIE_SECURE` | 0 | set to 1 when the dashboard is behind HTTPS |
 | `ALDFLEET_DASHBOARD_URL` | – | base URL used for links inside notifications |
 | `ALDFLEET_TELEGRAM_TOKEN_FILE` | – | file with `TELEGRAM_BOT_TOKEN=` and `TELEGRAM_CHAT_ID=` |
 | `ALDFLEET_TEAMS_WEBHOOK` | – | Microsoft Teams Incoming Webhook URL |
-| `ALDFLEET_NOTIFY_MIN_SEVERITY` | `HIGH` | lowest severity pushed to chat |
+| `ALDFLEET_SMTP_HOST` / `ALDFLEET_SMTP_PORT` | – / 587 | e-mail channel (STARTTLS on 587, `ALDFLEET_SMTP_SSL=1` for 465) |
+| `ALDFLEET_SMTP_USER` / `ALDFLEET_SMTP_PASSWORD_FILE` | – | SMTP login; password read from a file (or `ALDFLEET_SMTP_PASSWORD`) |
+| `ALDFLEET_SMTP_FROM` / `ALDFLEET_SMTP_TO` | = USER / – | sender and comma-separated recipients |
+| `ALDFLEET_SMTP_STARTTLS` | 1 | set 0 only for a relay that forbids STARTTLS |
+| `ALDFLEET_NOTIFY_MIN_SEVERITY` | `HIGH` | lowest severity pushed to chat/e-mail |
+| `ALDFLEET_DIGEST_ENABLED` / `ALDFLEET_DIGEST_TIME` | 1 / `08:00` | daily digest default (editable in Settings) |
+| `ALDFLEET_RETENTION_SCHEDULE` / `ALDFLEET_RETENTION_TIME` | 1 / `03:00` | daily retention default (editable in Settings) |
+| `ALDFLEET_SCHEDULER` | 1 | set 0 to disable the in-process scheduler |
+| `ALDFLEET_WAZUH_API_PORT` | 0 (off) | also serve the Wazuh-compatible API on this port, usually 55000 (§2.4) |
+| `ALDFLEET_NODE_ID` / `ALDFLEET_NODE_URL` | generated / – | cluster identity and the URL peers show for this manager (§2.3) |
+| `ALDFLEET_FRAMEWORKS` | `pci_dss,iso_27001` | default framework tab |
 
 The default of 365 days satisfies the PCI DSS 10.5.1 one-year audit-log requirement; if you lower it, the compliance check `event_retention_12m` turns red on purpose. Size the disk for your event rate: the collector keeps security-relevant journald units and log files, not every line of every service.
 
@@ -88,6 +101,70 @@ server {
 ```
 
 Set `ALDFLEET_COOKIE_SECURE=1` and restart the manager.
+
+### 2.2 Scoring sidecar pool
+
+The bundled sidecar (`alderson-serve`) is single-process with 2 worker threads. For a fleet, run several sidecar processes and list them in `ALDFLEET_SIDECAR_URLS`: the manager splits every batch across the workers, keeps the decision order, fails over to another worker when one does not answer, and adds their throughput on `/readyz` (`sidecar_detail.workers`, `worker_ok`, `avg_events_per_sec`).
+
+`deploy/alderson-serve@.service` is a systemd template whose instance name is the port:
+
+```bash
+sudo cp deploy/alderson-serve@.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now alderson-serve@8093 alderson-serve@8094 alderson-serve@8095
+# manager.env
+ALDFLEET_SIDECAR_URLS=http://127.0.0.1:8097,http://127.0.0.1:8093,http://127.0.0.1:8094,http://127.0.0.1:8095
+sudo systemctl restart alderson-fleet-manager
+curl -s http://127.0.0.1:8100/readyz | jq '.sidecar_detail | {worker_ok, worker_count, avg_events_per_sec}'
+```
+
+Pick ports that are free on the manager host (`ss -ltn`), and size the pool to the CPU: in the lab 4 workers × 2 threads on 6 vCPU served ~300 EPS from the sidecars. The end-to-end ceiling also depends on the request shape — see §8.
+
+### 2.3 Two managers behind a load balancer (HA)
+
+Two (or more) manager processes can share one PostgreSQL database behind nginx/HAProxy. The HTTP and agent paths are stateless: sessions live in the database, agent ingest is idempotent per `(agent_id, seq)`, alert creation takes a transaction-scoped advisory lock, and migrations take a session advisory lock so only one manager applies them.
+
+The only single-runner job is the daily scheduler: managers register in `manager_nodes` (heartbeat every 15 s), and exactly one holds the `scheduler` lease in `cluster_lease` (90 s TTL, renewed every 30 s). If the leader stops, its lease is released on shutdown or expires, and a standby takes over on its next check.
+
+Setup on the second host:
+
+1. Install the manager normally against the **same** `ALDFLEET_PG_DSN` (`ALDFLEET_SCHEDULER` can stay 1 — the lease decides).
+2. Give it its own identity when both managers share `/var/lib/alderson-fleet` (or use a different `ALDFLEET_STATE_DIR`): `ALDFLEET_NODE_ID=mgr-02`, `ALDFLEET_NODE_URL=https://mgr-02.office.internal:8100`.
+3. Put both behind the load balancer; session cookies are in the database, so a login on one manager works on the other.
+
+```nginx
+upstream aldfleet {
+  server 10.20.0.11:8100 max_fails=2 fail_timeout=10s;
+  server 10.20.0.12:8100 backup;     # or both active; health check /healthz
+}
+server {
+  listen 8443 ssl;
+  server_name fleet.office.internal;
+  location / { proxy_pass http://aldfleet; proxy_set_header Host $host;
+               proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+               proxy_set_header X-Forwarded-Proto https; client_max_body_size 8m; }
+}
+```
+
+Agents can keep one manager URL (the load balancer) or be split across managers — both work. What to check:
+
+```bash
+curl -s http://127.0.0.1:8100/readyz | jq '{node_id, leader, is_leader, managers_online}'
+curl -s http://127.0.0.1:8101/readyz | jq '{node_id, leader, is_leader, managers_online}'
+```
+
+Settings → **Managers** lists every node with online/offline and the leader; `/api/managers` returns the same JSON. The sidecar pool is per manager host; the load balancer does not share sidecars.
+
+Verified in the lab: with the primary stopped, the standby held the lease 4 s later; when the primary came back it stayed a non-leader (no split brain); when the standby was stopped the primary retook the lease on its next check. Limits: both managers write to one PostgreSQL (no read replicas or automatic failover of the database itself), and a standby takes over the scheduler only after the lease expires (≤ 90 s).
+
+### 2.4 Wazuh-compatible API (subset)
+
+Set `ALDFLEET_WAZUH_API_PORT=55000` (or `--wazuh-port 55000`) and the manager also serves a Wazuh-style REST API on that port: `POST /security/user/authenticate` (HTTP Basic with a dashboard user, returns an HS256 JWT), `GET /agents` (limit/offset/status/group/search/sort), `GET /agents/{id}`, `/agents/summary/status`, `/agents/summary/os`, `/agents/outdated`, `/agents/groups`, `/manager/info`, `/cluster/status`, `/cluster/nodes`, `/cluster/health`. The `data.affected_items` envelope and error shape follow the Wazuh API conventions. It is a subset — see docs/wazuh-api-compatibility.md for the exact list and what is not implemented.
+
+```bash
+TOKEN=$(curl -s -u admin:"$ADMIN_PASS" -X POST http://127.0.0.1:55000/security/user/authenticate | jq -r .data.token)
+curl -s -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:55000/agents?status=active" | jq '.data.total_affected_items'
+```
 
 ## 3. Agent
 
@@ -124,7 +201,7 @@ Collection settings (`collect.*`, `fim.*`, `sca.*`, `vuln.*`, `active_response.*
 - `collect.journald_units`: units to tail (e.g. `["sshd","sudo","auditd"]`).
 - `collect.files`: log globs (e.g. `["/var/log/secure","/var/log/audit/*.log"]`).
 - `fim.paths`, `fim.exclude`, `fim.max_file_bytes`, `fim.interval_sec`, `fim.realtime`.
-- `sca.policy`: file name in `alderson_fleet/compliance/policies/` (without `.yaml`) or an absolute path.
+- `sca.policy`: file name in `alderson_fleet/compliance/policies/` (without `.yaml`), an absolute path, or `auto` — the agent picks `ubuntu24-cis-l1` for Ubuntu and `rhel9-cis-l1` for RHEL-family (65 checks RHEL 9, 59 checks Ubuntu 24.04).
 - `vuln.enabled`: needs `trivy` on the agent host; `vuln.target` defaults to `/`; `vuln.skip_dirs` defaults to `/proc,/sys,/dev,/run,/tmp,/boot,/var/lib/docker,/var/lib/containerd,/var/cache,/var/log,/root/.cache,/root/.hermes,/home`. Scans use `--pkg-types os`, `--offline-scan`, and the same timeout as `vuln.timeout_sec` (default 900 s). Keep `ReadWritePaths=/root/.cache/trivy` in the unit so the DB cache is writable. A full `/` scan on a data-heavy host can take minutes; for a fast smoke test point `vuln.target` at a small rootfs copy (`/etc/os-release` + `/var/lib/dpkg/status`).
 - `active_response.enabled` + `max_ttl_sec`: must be switched on deliberately per group before `block_ip` tasks are accepted; default `false`.
 
@@ -147,9 +224,20 @@ alderson-fleet manager restore-drill       # restore into a scratch DB, compare 
 
 ```bash
 cd /opt/alderson-fleet
-.venv/bin/python -m pytest tests -q          # needs ALDFLEET_PG_TEST_DSN (see tests/conftest.py)
-ALDFLEET_PG_DSN=... .venv/bin/python scripts/bench_fleet.py --agents 10 --eps 1 --seconds 20
+.venv/bin/python -m pytest tests -q          # needs ALDFLEET_PG_TEST_DSN (see tests/conftest.py); 60 tests
+ALDFLEET_PG_DSN=... .venv/bin/python scripts/bench_fleet.py --agents 10 --eps 5 --seconds 20
 ```
+
+The bench script enrols N synthetic agents, sends batches of `--eps` events per request, and prints accepted/errors/p50/p95/effective EPS plus the sidecar counters. Measured in the lab (4 sidecar workers, same VM as manager + PostgreSQL):
+
+| Request shape | Demand | Effective EPS | Ingest p50 |
+|---|---|---|---|
+| 10 agents × 1 event/request | 10 EPS | 8.6 (1 worker) | 0.9 s |
+| 40 agents × 1 event/request | 40 EPS | 12.0 | 3.1 s |
+| 10 agents × 5 events/request | 50 EPS | 41.9 | 0.8 s |
+| 10 agents × 10 events/request | 100 EPS | 84.8 | 0.9 s |
+
+One-event requests are dominated by per-request overhead (scoring call + alert/correlation queries per event), so the sidecar pool shows up in batches. Agents batch events on the spool, so the batch rows are the realistic shape.
 
 ## 6. Upgrade / uninstall
 
@@ -171,6 +259,6 @@ ALDFLEET_PG_DSN=... .venv/bin/python scripts/bench_fleet.py --agents 10 --eps 1 
 
 ## 8. Sizing notes
 
-- Manager: 2 vCPU / 4 GB handles a small fleet (≤ 30 agents at low event rates) comfortably. The scoring sidecar is the throughput ceiling — in the lab, a 2-thread sidecar handled 10 synthetic agents at 1 EPS (8.6 EPS effective, p50 0.9 s). For 70–150 agents, raise sidecar workers or move it to its own host before the rollout.
+- Manager: 2 vCPU / 4 GB handles a small fleet (≤ 30 agents at low event rates) comfortably. The scoring sidecar is the throughput ceiling: one 2-thread sidecar ≈ 9 EPS in one-event requests; a pool of 4 workers (one per ~1.5 vCPU, ~450 MB RSS each) measured 85 EPS end-to-end with batched events on a 6 vCPU VM. For 70–150 agents, scale the sidecar pool (§2.2) and re-run `scripts/bench_fleet.py` with your own batch shape; beyond the single database, add the second manager (§2.3) only when the load balancer or one process is the bottleneck — the database is still the single writer.
 - Disk: budget from the event rate, not the agent count. 365 days of events for a quiet office fleet is a few GB; a chatty web server can multiply that. Watch `pg_total_relation_size('events')` and adjust `ALDFLEET_EVENT_RETENTION_DAYS` only with the auditor in the room.
 - Agent: 512 MB RAM idle is generous; FIM of `/etc` + `/usr/bin` on a typical server is a few thousand files.

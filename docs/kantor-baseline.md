@@ -19,15 +19,22 @@ Status: **not filled in yet**. Numbers marked "lab" come from the development VM
 
 ## 2. Lab numbers (27 Dec 2026, this development VM — reference only)
 
-- Sidecar `alderson-serve` at 127.0.0.1:8097: 2 threads, RSS ~510 MB, 8.7 ev/s, p50 67.6 ms, p99 433.8 ms; 785,003 events scored (`GET /readyz`).
-- `alderson-fleet` benchmark, 10 synthetic agents × 1 EPS for 20 s (real manager + real sidecar on this VM): 179 events sent, 179 accepted, 0 errors, ingest HTTP p50 939 ms, p95 1,681 ms, 8.6 EPS effective. **Ceiling ≈ 8–9 EPS** with a 2-thread sidecar.
-- SCA policy `rhel9-cis-l1` on the Ubuntu lab host: 18 pass / 17 fail (score 51%) — several fail because Ubuntu has no rpm/firewalld/SELinux; real RHEL numbers only exist once the agent runs on an office VM.
+- Scoring sidecar pool: 4 workers (`alderson-serve`, 2 threads each, ports 8097 + 8093–8095), aggregate ~305 ev/s, sidecar p50 ~50 ms, p99 ~230 ms, ~867k events scored; ~450 MB RSS per worker.
+- `alderson-fleet` benchmark on this VM (real manager + PostgreSQL + the pool):
+  - 10 agents × 1 event/request (single worker at the time): 8.6 EPS, ingest p50 0.9 s.
+  - 40 agents × 1 event/request: 12.0 EPS, p50 3.1 s — one-event requests are overhead-bound.
+  - 10 agents × 5 events/request: 41.9 EPS, p50 0.77 s.
+  - 10 agents × 10 events/request: 84.8 EPS, p50 0.92 s, 0 errors.
+- SCA on the Ubuntu lab host: policy `ubuntu24-cis-l1` 59 checks → 36 pass / 23 fail, score 61 (auto-selected by OS). The RHEL 9 policy (65 checks) reports 33/32 on the same host because RHEL-only checks do not apply there.
+- Detection rules: synthetic `sshd` root-login and `sudo useradd` events sent through `/v1/ingest` produced 3 alerts from the YAML rules (CRITICAL root login by password, HIGH root login, HIGH sudo account change) without using the ML sidecar. The test events/alerts were removed afterwards.
+- Multi-manager: second manager process on the same PostgreSQL + same VM; standby took the scheduler lease 4 s after the primary stopped, the returning primary stayed a non-leader, and the primary retook the lease after the standby stopped. `/readyz` on both reported `managers_online: 2`.
+- Wazuh-compatible API on 127.0.0.1:55000: token login + `/agents`, `/agents/summary/status`, `/agents/groups`, `/manager/info`, `/cluster/nodes` returned the live data above.
 - Vulnerability scan on the lab host: 52,662 open findings (759 critical, 10,961 high), uploaded in 27 chunks and stored as one scan row.
 - Backup + restore drill (`pg_dump` of the lab DB): all 10 tables `match: true`.
 
 ## 3. Sizing consequences from the lab numbers
 
-- 8–9 EPS = one agent at 8 EPS, or ~150 agents only if the average stays below 0.06 EPS (not realistic for SSH/auth logs). **The sidecar must be tuned or replaced with a multi-worker setup before 70–150 agents.** Options: raise `--threads`/workers, larger batches, or several sidecar processes behind a queue. Re-measure with `scripts/bench_fleet.py`.
+- One 2-thread sidecar ≈ 9 EPS on one-event requests; the 4-worker pool measured 85 EPS with 10-event batches on 6 vCPU. 150 agents at an average 0.1 EPS = 15 EPS sits well inside that pool, but re-measure with `scripts/bench_fleet.py --agents N --eps K` using the office batch shape, and check the sidecar `avg_events_per_sec` on `/readyz` during the pilot.
 - Retention default is now **365 days** for events, alerts, scans and the audit log (PCI DSS 10.5.1). Rough sizing: 150 agents × 1 EPS × 1 KB × 86,400 = 12.9 GB/day → 365 days ≈ 4.7 TB before compression. If the office only wants 30–90 days, agree the number and the disk now — the compliance check will fail by design when retention is below 365 days.
 
 ## 4. Questions to answer before the pilot

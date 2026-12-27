@@ -41,12 +41,59 @@ class Settings:
     cookie_secure: bool = False
     enrollment_ttl_hours: int = 24
     frameworks: list[str] = field(default_factory=lambda: ["pci_dss", "iso_27001"])
+    ioc_file: str = ""
+    sidecar_urls: list[str] = field(default_factory=list)
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_password: str = ""
+    smtp_from: str = ""
+    smtp_to: list[str] = field(default_factory=list)
+    smtp_starttls: bool = True
+    smtp_ssl: bool = False
+    digest_enabled: bool = True
+    digest_time: str = "08:00"
+    retention_schedule_enabled: bool = True
+    retention_schedule_time: str = "03:00"
+    scheduler_enabled: bool = True
+    node_id: str = ""
+    node_url: str = ""
+    state_dir: str = "/var/lib/alderson-fleet"
+    node_stale_sec: int = 45
+    wazuh_api_port: int = 0
+    wazuh_jwt_secret: str = ""
 
     @classmethod
     def from_env(cls) -> "Settings":
         cfg = cls()
         cfg.dsn = _env("ALDFLEET_PG_DSN", "")
         cfg.sidecar_url = _env("ALDFLEET_SIDECAR_URL", cfg.sidecar_url).rstrip("/")
+        urls = _env("ALDFLEET_SIDECAR_URLS", "")
+        cfg.sidecar_urls = [u.strip().rstrip("/") for u in urls.split(",") if u.strip()] or [cfg.sidecar_url]
+        cfg.ioc_file = _env("ALDFLEET_IOC_FILE", "")
+        cfg.smtp_host = _env("ALDFLEET_SMTP_HOST", "")
+        cfg.smtp_port = int(_env("ALDFLEET_SMTP_PORT", cfg.smtp_port))
+        cfg.smtp_user = _env("ALDFLEET_SMTP_USER", "")
+        smtp_pw = _env("ALDFLEET_SMTP_PASSWORD", "")
+        smtp_pw_file = _env("ALDFLEET_SMTP_PASSWORD_FILE", "")
+        if not smtp_pw and smtp_pw_file and Path(smtp_pw_file).exists():
+            smtp_pw = Path(smtp_pw_file).read_text(encoding="utf-8").strip()
+        cfg.smtp_password = smtp_pw
+        cfg.smtp_from = _env("ALDFLEET_SMTP_FROM", cfg.smtp_user)
+        cfg.smtp_to = [x.strip() for x in (_env("ALDFLEET_SMTP_TO", "") or "").split(",") if x.strip()]
+        cfg.smtp_starttls = _env("ALDFLEET_SMTP_STARTTLS", "1") in ("1", "true", "yes")
+        cfg.smtp_ssl = _env("ALDFLEET_SMTP_SSL", "0") in ("1", "true", "yes")
+        cfg.digest_enabled = _env("ALDFLEET_DIGEST_ENABLED", "1") in ("1", "true", "yes")
+        cfg.digest_time = _env("ALDFLEET_DIGEST_TIME", cfg.digest_time)
+        cfg.retention_schedule_enabled = _env("ALDFLEET_RETENTION_SCHEDULE", "1") in ("1", "true", "yes")
+        cfg.retention_schedule_time = _env("ALDFLEET_RETENTION_TIME", cfg.retention_schedule_time)
+        cfg.scheduler_enabled = _env("ALDFLEET_SCHEDULER", "1") in ("1", "true", "yes")
+        cfg.node_id = _env("ALDFLEET_NODE_ID", "")
+        cfg.node_url = _env("ALDFLEET_NODE_URL", "")
+        cfg.state_dir = _env("ALDFLEET_STATE_DIR", cfg.state_dir)
+        cfg.node_stale_sec = int(_env("ALDFLEET_NODE_STALE_SEC", cfg.node_stale_sec))
+        cfg.wazuh_api_port = int(_env("ALDFLEET_WAZUH_API_PORT", cfg.wazuh_api_port))
+        cfg.wazuh_jwt_secret = _env("ALDFLEET_WAZUH_JWT_SECRET", "")
         cfg.site = _env("ALDFLEET_SITE", cfg.site)
         cfg.tenant = _env("ALDFLEET_TENANT", cfg.tenant)
         cfg.agent_stale_sec = int(_env("ALDFLEET_AGENT_STALE_SEC", cfg.agent_stale_sec))
@@ -84,4 +131,5 @@ class Settings:
             "agent_stale_sec": self.agent_stale_sec,
             "telegram_configured": bool(self.telegram_token and self.telegram_chat),
             "teams_configured": bool(self.teams_webhook),
+            "email_configured": bool(self.smtp_host and self.smtp_to),
         }

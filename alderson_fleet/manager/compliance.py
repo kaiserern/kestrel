@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import csv
+import fnmatch
 import io
 import json
+import time
 from pathlib import Path
 
 import yaml
@@ -69,7 +71,7 @@ def _freshness(store: Store, settings: Settings, *, table: str, columns: str, ke
         else:
             fresh += 1
     if not stale:
-        return {"name": key, "status": "pass", "detail": f"{fresh}/{len(agents)} host punya data {label} segar"}
+        return {"name": key, "status": "pass", "detail": f"{fresh}/{len(agents)} hosts have fresh {label} data"}
     return {
         "name": key,
         "status": "not_verified",
@@ -80,18 +82,35 @@ def _freshness(store: Store, settings: Settings, *, table: str, columns: str, ke
 def _audit_logging(store: Store, settings: Settings) -> dict:
     n = int(store.scalar("SELECT count(*) FROM audit_log WHERE ts > now() - interval '24 hours'") or 0)
     if n > 0:
-        return {"name": "audit_logging", "status": "pass", "detail": f"{n} entri audit 24 jam terakhir"}
+        return {"name": "audit_logging", "status": "pass", "detail": f"{n} audit entries in the last 24 hours"}
     return {"name": "audit_logging", "status": "not_verified", "detail": "no audit entry in the last 24 hours"}
 
 
 def _event_retention_12m(store: Store, settings: Settings) -> dict:
     days = int(settings.event_retention_days)
     if days >= 365:
-        return {"name": "event_retention_12m", "status": "pass", "detail": f"retensi event {days} hari"}
+        return {"name": "event_retention_12m", "status": "pass", "detail": f"event retention {days} days"}
     return {
         "name": "event_retention_12m",
         "status": "fail",
-        "detail": f"retensi event {days} hari; PCI DSS 10.5.1 minta 12 bulan (3 bulan terbaru tersedia)",
+        "detail": f"event retention {days} days; PCI DSS 10.5.1 asks for 12 months (most recent 3 months available)",
+    }
+
+
+def _backup_fresh(store: Store, settings: Settings) -> dict:
+    raw = store.get_meta("last_backup_ts")
+    if not raw:
+        return {"name": "backup_fresh", "status": "not_verified", "detail": "no backup yet"}
+    try:
+        age_h = (time.time() - float(raw)) / 3600
+    except (TypeError, ValueError):
+        return {"name": "backup_fresh", "status": "not_verified", "detail": "backup timestamp unreadable"}
+    if age_h <= settings.backup_stale_hours:
+        return {"name": "backup_fresh", "status": "pass", "detail": f"last backup {age_h:.1f} hours ago"}
+    return {
+        "name": "backup_fresh",
+        "status": "fail",
+        "detail": f"last backup {age_h:.1f} hours ago (older than {settings.backup_stale_hours} hours)",
     }
 
 
@@ -102,6 +121,7 @@ DERIVED = {
     "fim_fresh": lambda s, cfg: _freshness(s, cfg, table="fim_baseline", columns="last_seen", key="fim_fresh", hours=cfg.fim_stale_hours, label="FIM"),
     "audit_logging": _audit_logging,
     "event_retention_12m": _event_retention_12m,
+    "backup_fresh": _backup_fresh,
 }
 
 
@@ -173,7 +193,12 @@ def posture(store: Store, settings: Settings, framework: str | None = None) -> d
         spec = frameworks.get(fw) or {"title": fw, "requirements": {}}
         reqs: dict[str, dict] = {}
         for req_id, meta in (spec.get("requirements") or {}).items():
-            reqs[str(req_id)] = {"id": str(req_id), "title": (meta or {}).get("title") or req_id, "derived": list((meta or {}).get("derived") or [])}
+            reqs[str(req_id)] = {
+                "id": str(req_id),
+                "title": (meta or {}).get("title") or req_id,
+                "derived": list((meta or {}).get("derived") or []),
+                "checks": list((meta or {}).get("checks") or []),
+            }
         for row in rows:
             for tag in _json_list(row.get("compliance")):
                 if ":" not in tag:
@@ -186,9 +211,11 @@ def posture(store: Store, settings: Settings, framework: str | None = None) -> d
         result_reqs = []
         for req_id in sorted(reqs, key=_req_sort_key):
             req = reqs[req_id]
+            globs = req.get("checks") or []
             matched = [
                 r for r in rows
                 if f"{fw}:{req_id}" in _json_list(r.get("compliance"))
+                or any(fnmatch.fnmatchcase(str(r["check_id"]), pat) for pat in globs)
             ]
             states = []
             evidence = []

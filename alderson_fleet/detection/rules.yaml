@@ -1,0 +1,290 @@
+# Detection rules. Plain YAML, no engine to learn.
+#
+# A rule fires when its decoder matched and every condition is true.
+# Fields come from the decoder plus four pseudo-fields: raw, program, category, source.
+#
+#   equals:   {field: exact value}          (case-insensitive)
+#   in:       {field: [value, value]}       (case-insensitive)
+#   not_in:   {field: [value, value]}
+#   regex:    {field: 'pattern'}            (case-insensitive search)
+#
+# `entity_field` picks which field becomes the alert's "where" (src_ip, user, path).
+# `title` may reference fields with {name}. `tags` are free labels (MITRE ATT&CK ids
+# are used where one fits). `severity` is LOW, MEDIUM, HIGH or CRITICAL.
+
+rules:
+  - id: sshd_root_login
+    title: "Root signed in over SSH from {src_ip}"
+    description: "A successful SSH login as root was accepted from {src_ip}."
+    severity: HIGH
+    category: auth
+    decoder: sshd_accepted
+    match:
+      equals: {user: root}
+    entity_field: src_ip
+    tags: [T1078, T1021.004]
+
+  - id: sshd_root_login_password
+    title: "Root signed in with a password from {src_ip}"
+    description: "Password authentication was used for root over SSH — key-based auth is the baseline."
+    severity: CRITICAL
+    category: auth
+    decoder: sshd_accepted
+    match:
+      equals: {user: root, method: password}
+    entity_field: src_ip
+    tags: [T1078, T1110]
+
+  - id: sshd_invalid_user
+    title: "SSH login attempt for unknown user {user} from {src_ip}"
+    description: "Someone tried to log in as a user that does not exist on this server."
+    severity: MEDIUM
+    category: auth
+    decoder: sshd_invalid_user
+    entity_field: src_ip
+    tags: [T1110.001]
+
+  - id: sudo_root_shell
+    title: "{user} opened a root shell with sudo"
+    description: "sudo ran a shell as root: {command}"
+    severity: MEDIUM
+    category: auth
+    decoder: sudo_cmd
+    match:
+      regex: {command: '(^|/)(bash|sh|zsh|dash|ksh|su)(\s|$)'}
+    entity_field: user
+    tags: [T1548.003]
+
+  - id: sudo_account_change
+    title: "{user} changed accounts or privileges with sudo"
+    description: "Privileged account command: {command}"
+    severity: HIGH
+    category: auth
+    decoder: sudo_cmd
+    match:
+      regex: {command: '\b(useradd|usermod|userdel|groupadd|groupmod|gpasswd|passwd|chpasswd|visudo|chage)\b'}
+    entity_field: user
+    tags: [T1548.003, T1098]
+
+  - id: sudo_rule_change
+    title: "{user} edited firewall, audit or boot configuration"
+    description: "Privileged system command: {command}"
+    severity: HIGH
+    category: auth
+    decoder: sudo_cmd
+    match:
+      regex: {command: '\b(iptables|nft|ufw|auditctl|systemctl\s+(stop|disable|mask)|crontab|mount|modprobe|insmod)\b'}
+    entity_field: user
+    tags: [T1562]
+
+  - id: user_created
+    title: "New local account created: {user}"
+    description: "useradd created a new account."
+    severity: MEDIUM
+    category: audit
+    decoder: useradd
+    entity_field: user
+    tags: [T1136.001]
+
+  - id: user_added_to_privileged_group
+    title: "{user} was added to the privileged group {group}"
+    description: "usermod added an account to a group that grants root-equivalent access."
+    severity: HIGH
+    category: audit
+    decoder: usermod
+    match:
+      in: {group: [sudo, wheel, admin, root, docker, adm, lxd, disk, shadow]}
+    entity_field: user
+    tags: [T1098, T1548]
+
+  - id: user_deleted
+    title: "Local account deleted: {user}"
+    description: "userdel removed an account."
+    severity: LOW
+    category: audit
+    decoder: userdel
+    entity_field: user
+    tags: [T1531]
+
+  - id: password_changed
+    title: "Password changed for {user}"
+    description: "passwd reported a password change."
+    severity: LOW
+    category: audit
+    decoder: passwd_change
+    entity_field: user
+    tags: [T1098]
+
+  - id: reverse_shell
+    title: "Reverse shell command line on {host}"
+    description: "A command line contains a reverse-shell pattern: {raw}"
+    severity: CRITICAL
+    category: runtime
+    decoder: "*"
+    match:
+      regex:
+        raw: '(bash\s+-i\s+>&\s*/dev/tcp/|/dev/tcp/[0-9a-z.]+/\d+|nc\s+(-e|--exec)\s|ncat\s+.*-e\s|socat\s+.*exec:|mkfifo\s+.*\|\s*(nc|ncat|telnet)|python[0-9.]*\s+-c\s+.*socket.*SOCK_STREAM)'
+    entity_field: ""
+    tags: [T1059.004, T1071]
+
+  - id: download_and_execute
+    title: "Downloaded script piped straight into a shell"
+    description: "curl/wget output was piped to a shell: {raw}"
+    severity: HIGH
+    category: runtime
+    decoder: "*"
+    match:
+      regex:
+        raw: '\b(curl|wget)\b[^|;]*\|\s*(sudo\s+)?(ba|z|k|da)?sh\b'
+    entity_field: ""
+    tags: [T1105, T1059.004]
+
+  - id: encoded_command
+    title: "Base64-decoded command executed"
+    description: "An encoded payload was decoded and executed: {raw}"
+    severity: HIGH
+    category: runtime
+    decoder: "*"
+    match:
+      regex:
+        raw: '(base64\s+(-d|-D|--decode)[^|]*\|\s*(sudo\s+)?(ba|z)?sh|eval\s*\(.*base64|echo\s+[A-Za-z0-9+/=]{40,}\s*\|\s*base64)'
+    entity_field: ""
+    tags: [T1140, T1059.004]
+
+  - id: chmod_world_writable
+    title: "World-writable permission set"
+    description: "chmod 777 makes a file writable by every local user: {raw}"
+    severity: MEDIUM
+    category: audit
+    decoder: "*"
+    match:
+      regex:
+        raw: '\bchmod\s+(-R\s+)?(0?777|a\+rwx|o\+w)\b'
+    entity_field: ""
+    tags: [T1222.002]
+
+  - id: setuid_bit_set
+    title: "SUID/SGID bit set on a file"
+    description: "A setuid or setgid permission was applied: {raw}"
+    severity: HIGH
+    category: audit
+    decoder: "*"
+    match:
+      regex:
+        raw: '\bchmod\s+(u\+s|g\+s|[2467][0-7]{3})\b'
+    entity_field: ""
+    tags: [T1548.001]
+
+  - id: shadow_file_read
+    title: "Password hash file was read"
+    description: "A command tried to read /etc/shadow: {raw}"
+    severity: HIGH
+    category: audit
+    decoder: "*"
+    match:
+      regex:
+        raw: '\b(cat|less|more|head|tail|strings|cp|base64|xxd|od)\b[^|;]*/etc/shadow'
+    entity_field: ""
+    tags: [T1003.008]
+
+  - id: ssh_authorized_keys_change
+    title: "SSH authorized_keys was modified"
+    description: "A key was written into an authorized_keys file: {raw}"
+    severity: HIGH
+    category: audit
+    decoder: "*"
+    match:
+      regex:
+        raw: '(>>?|tee|cp|mv|sed\s+-i)[^|;]*authorized_keys'
+    entity_field: ""
+    tags: [T1098.004]
+
+  - id: firewall_flush
+    title: "Firewall rules were flushed or disabled"
+    description: "A command removed firewall protection: {raw}"
+    severity: HIGH
+    category: firewall
+    decoder: "*"
+    match:
+      regex:
+        raw: '(\biptables\s+(-F|-X|--flush)|\bnft\s+flush\s+ruleset|\bufw\s+(disable|reset)|\bsystemctl\s+(stop|disable)\s+(firewalld|ufw|nftables))'
+    entity_field: ""
+    tags: [T1562.004]
+
+  - id: audit_tamper
+    title: "Audit trail was tampered with"
+    description: "Audit rules or the audit daemon were changed: {raw}"
+    severity: HIGH
+    category: audit
+    decoder: "*"
+    match:
+      regex:
+        raw: '(\bauditctl\s+(-D|-e\s*0)|systemctl\s+(stop|disable|mask)\s+auditd|>\s*/etc/audit/rules\.d|rm\s+[^|;]*/etc/audit)'
+    entity_field: ""
+    tags: [T1562.001]
+
+  - id: log_tamper
+    title: "Log file was removed or truncated"
+    description: "A log file was deleted or emptied: {raw}"
+    severity: HIGH
+    category: audit
+    decoder: "*"
+    match:
+      regex:
+        raw: '(\brm\s+[^|;]*/var/log/|\btruncate\s+[^|;]*-s\s*0\s+[^|;]*/var/log/|:?\s*>\s*/var/log/[a-z0-9._/-]+|shred\s+[^|;]*/var/log/)'
+    entity_field: ""
+    tags: [T1070.002]
+
+  - id: kernel_module_loaded
+    title: "Kernel module {module} {action}"
+    description: "A kernel module was loaded or removed."
+    severity: MEDIUM
+    category: kernel
+    decoder: kernel_module
+    entity_field: module
+    tags: [T1547.006]
+
+  - id: cron_download
+    title: "Cron job downloads or executes code"
+    description: "A scheduled job for {user} runs: {command}"
+    severity: HIGH
+    category: audit
+    decoder: cron_cmd
+    match:
+      regex: {command: '(curl|wget|base64|/tmp/|/dev/shm/|bash\s+-c|sh\s+-c|python|perl|nc\s)'}
+    entity_field: user
+    tags: [T1053.003]
+
+  - id: http_sensitive_path
+    title: "Web request for a sensitive path: {path}"
+    description: "An HTTP client asked for a path that usually only an attacker probes."
+    severity: MEDIUM
+    category: http
+    decoder: http_access
+    match:
+      regex: {path: '(\.env($|\?)|/\.git/|/wp-admin|/wp-login\.php|/phpmyadmin|/pma/|/etc/passwd|\.\./|/actuator|/cgi-bin/|/admin\.php|/xmlrpc\.php|/\.aws/|/\.ssh/)'}
+    entity_field: ""
+    tags: [T1190, T1595.003]
+
+  - id: docker_privileged
+    title: "Privileged container started"
+    description: "A container was run with --privileged or the host root filesystem mounted: {raw}"
+    severity: MEDIUM
+    category: docker
+    decoder: "*"
+    match:
+      regex:
+        raw: '(--privileged\b|-v\s+/:/|-v\s+/etc:/|--pid=host|--net=host.*--cap-add)'
+    entity_field: ""
+    tags: [T1611]
+
+  - id: audit_sensitive_exec
+    title: "Sensitive command executed: {exe}"
+    description: "auditd recorded an execve of a security-sensitive binary: {raw}"
+    severity: MEDIUM
+    category: audit
+    decoder: audit_execve
+    match:
+      regex: {exe: '(/(usr/)?(s)?bin/)?(nc|ncat|socat|tcpdump|nmap|masscan|hydra|john|hashcat|mimikatz)$'}
+    entity_field: exe
+    tags: [T1046, T1040]

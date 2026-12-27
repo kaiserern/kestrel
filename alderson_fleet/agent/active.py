@@ -26,7 +26,7 @@ def validate_target(ip: str, ttl_sec: int, max_ttl: int = 900) -> str | None:
     if addr.version != 4 or not addr.is_global:
         return "only public IPv4 addresses can be blocked"
     if not (30 <= int(ttl_sec) <= max_ttl):
-        return f"TTL harus 30-{max_ttl} detik"
+        return f"TTL must be 30-{max_ttl} seconds"
     return None
 
 

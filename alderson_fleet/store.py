@@ -72,20 +72,27 @@ class Store:
     def migrate(self) -> list[str]:
         applied: list[str] = []
         with self.conn() as c:
-            c.execute(
-                "CREATE TABLE IF NOT EXISTS schema_migrations ("
-                "version text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())"
-            )
-            c.commit()
-            done = {r["version"] for r in c.execute("SELECT version FROM schema_migrations").fetchall()}
-            for path in sorted(MIGRATIONS_DIR.glob("*.sql")):
-                if path.name in done:
-                    continue
-                sql = path.read_text(encoding="utf-8")
-                c.execute(sql)
-                c.execute("INSERT INTO schema_migrations(version) VALUES (%s)", (path.name,))
+            # Two managers can start at the same time against one database; the
+            # session advisory lock makes only one of them apply the migrations.
+            c.execute("SELECT pg_advisory_lock(hashtext('alderson_fleet_migrate'))")
+            try:
+                c.execute(
+                    "CREATE TABLE IF NOT EXISTS schema_migrations ("
+                    "version text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())"
+                )
                 c.commit()
-                applied.append(path.name)
+                done = {r["version"] for r in c.execute("SELECT version FROM schema_migrations").fetchall()}
+                for path in sorted(MIGRATIONS_DIR.glob("*.sql")):
+                    if path.name in done:
+                        continue
+                    sql = path.read_text(encoding="utf-8")
+                    c.execute(sql)
+                    c.execute("INSERT INTO schema_migrations(version) VALUES (%s)", (path.name,))
+                    c.commit()
+                    applied.append(path.name)
+            finally:
+                c.execute("SELECT pg_advisory_unlock(hashtext('alderson_fleet_migrate'))")
+                c.commit()
         return applied
 
     # -- small helpers ------------------------------------------------------
