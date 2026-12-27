@@ -30,14 +30,14 @@
   </div>
   <div class="swipe" aria-hidden="true">geser tabel →</div>
   <div class="table-wrap">
-    <table class="table">
+    <table class="table table-stack">
       <thead><tr><th>Requirement</th><th>Judul</th><th>Status</th><th>Bukti</th></tr></thead>
       <tbody>
         {% for r in post.requirements %}
         <tr>
           <td class="mono small nowrap">{{ r.id }}</td>
-          <td class="small">{{ r.title }}</td>
-          <td><span class="res-chip {{ r.status }}">{{ r.status }}</span></td>
+          <td class="small title-cell"><span class="res-chip {{ r.status }} res-inline">{{ r.status }}</span> {{ r.title }}</td>
+          <td class="dup-status"><span class="res-chip {{ r.status }}">{{ r.status }}</span></td>
           <td class="small evidence-cell">
             {% for c in r.checks %}
               <div class="ev-row">

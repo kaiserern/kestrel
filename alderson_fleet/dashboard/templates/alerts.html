@@ -37,7 +37,7 @@
   {% else %}
   <div class="swipe" aria-hidden="true">geser tabel →</div>
   <div class="table-wrap">
-    <table class="table">
+    <table class="table alerts-stack">
       <thead>
         <tr><th>Waktu</th><th>Severity</th><th>Alert</th><th>Host</th><th>Entity</th><th>Status</th><th>Aksi</th></tr>
       </thead>
@@ -50,8 +50,8 @@
             <div class="alert-title">{{ a.title }}</div>
             <div class="mono muted small">{{ a.category }} · tier {{ a.tier }}{% if a.case_id %} · <a class="link" href="/cases/{{ a.case_id }}">case #{{ a.case_id }}</a>{% endif %}</div>
           </td>
-          <td><a class="link mono small" href="/hosts/{{ a.agent_id }}">{{ a.agent_id }}</a></td>
-          <td class="mono small">{{ a.entity_id }}</td>
+          <td class="cell-host"><a class="link mono small" href="/hosts/{{ a.agent_id }}">{{ a.agent_id }}</a></td>
+          <td class="mono small cell-entity">{{ a.entity_id }}</td>
           <td><span class="status-txt mono small">{{ a.status }}</span></td>
           <td>
             <form method="post" action="/alerts/{{ a.id }}/action" class="inline-form">
