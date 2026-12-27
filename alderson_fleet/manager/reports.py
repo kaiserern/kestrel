@@ -17,7 +17,7 @@ def report_sca(store: Store, settings: Settings, agent_id: str, body: dict) -> d
     policy_version = str(body.get("policy_version") or "")[:40]
     checks = body.get("checks") or []
     if not policy_id or not policy_version or not isinstance(checks, list):
-        raise ValueError("laporan SCA tidak lengkap")
+        raise ValueError("incomplete SCA report")
     started = ts_to_dt(body.get("started_at")) or utcnow()
     finished = ts_to_dt(body.get("finished_at")) or utcnow()
     passed = failed = not_applicable = 0
@@ -308,8 +308,8 @@ def report_vulns(store: Store, settings: Settings, agent_id: str, body: dict) ->
             "entity_id": f"host:{agent_id}",
             "template_key": f"vuln:{critical}",
             "dedupe_key": f"{agent_id}|vulnerability|critical-high",
-            "title": f"Vulnerabilitas CRITICAL/HIGH: {critical} temuan di {agent_id}",
-            "description": "Scan kerentanan menemukan paket dengan CVE CRITICAL atau HIGH.",
+            "title": f"Critical/high vulnerabilities: {critical:,} findings on {agent_id}",
+            "description": "The vulnerability scan found packages with CRITICAL or HIGH CVEs.",
             "raw": json.dumps(sev_count),
         }
         create_alert(store, settings, payload)

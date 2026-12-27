@@ -1,64 +1,67 @@
 {% extends "base.html" %}
-{% block title %}Fleet · Alderson Fleet{% endblock %}
-{% block heading %}Fleet{% endblock %}
-{% block subheading %}Semua host terdaftar, status heartbeat, dan ringkasan temuan 24 jam terakhir.{% endblock %}
+{% block title %}Today · Alderson Fleet{% endblock %}
+{% block heading %}{{ voice }}{% endblock %}
+{% block note %}<p class="note">{{ voice_note }}</p>{% endblock %}
+
+{% block tools %}
+<a class="btn btn-primary" href="/settings#connect">Add a server</a>
+{% endblock %}
 
 {% block content %}
-<section class="strip" aria-label="Ringkasan fleet">
-  <div class="metric">
-    <span class="metric-label">Agent online</span>
-    <span class="metric-value mono">{{ summary.online }}<span class="metric-of">/{{ summary.total }}</span></span>
+{% if needs %}
+<section class="section" aria-label="Needs you">
+  <div class="section-head">
+    <h2>Needs you</h2>
+    <span class="section-meta">{{ needs | length }} waiting</span>
   </div>
-  <div class="metric">
-    <span class="metric-label">Alert baru</span>
-    <span class="metric-value mono">{{ summary.alerts_new }}</span>
-  </div>
-  <div class="metric">
-    <span class="metric-label">Alert 24 jam</span>
-    <span class="metric-value mono">{{ summary.alerts_24h }}</span>
-  </div>
-  <div class="metric">
-    <span class="metric-label">Vuln open</span>
-    <span class="metric-value mono">{{ summary.vulns_open }}{% if summary.vulns_critical_high %} <span class="metric-warn mono">critical/high {{ summary.vulns_critical_high }}</span>{% endif %}</span>
-  </div>
+  <ul class="needs">
+    {% for n in needs %}
+    <li class="need">
+      <span class="need-mark {{ n.tone }}" aria-hidden="true">{{ n.marker }}</span>
+      <div class="need-body">
+        <div class="need-text">{{ n.text }}</div>
+        <div class="need-meta">{{ n.meta }}</div>
+      </div>
+      <a class="need-action" href="{{ n.href }}">{{ n.action }}</a>
+    </li>
+    {% endfor %}
+  </ul>
 </section>
+{% endif %}
 
-<section class="card">
-  <div class="card-head">
-    <h2>Host</h2>
-    <span class="muted mono">{{ summary.total }} agent</span>
+<section class="section" aria-label="Servers">
+  <div class="section-head">
+    <h2>Servers</h2>
+    <span class="section-meta">{{ summary.online }} reporting · {{ summary.offline }} silent · {{ summary.total }} total</span>
   </div>
   {% if not agents %}
-    <div class="empty">Belum ada agent. Buat enrollment token di Settings, pasang agent di VM, lalu host akan muncul di sini.</div>
+    <div class="empty">No servers yet. <a class="link" href="/settings#connect">Create an enrollment token</a> and run the installer on the VM you want to watch.</div>
   {% else %}
-  <div class="swipe" aria-hidden="true">geser tabel →</div>
+  <div class="swipe" aria-hidden="true">swipe the table →</div>
   <div class="table-wrap">
-    <table class="table">
+    <table class="ledger-table">
       <thead>
         <tr>
-          <th>Status</th><th>Host</th><th>OS</th><th>Group</th><th>Last seen</th>
-          <th class="num">Alert</th><th>SCA score</th><th class="num">Vuln</th><th>FIM terakhir</th>
+          <th>Server</th><th>Status</th><th>Last check</th><th class="num">Alerts</th>
+          <th>Checks passed</th><th class="num">Software issues</th>
         </tr>
       </thead>
       <tbody>
         {% for a in agents %}
-        <tr>
-          <td>
-            <span class="status {{ a.derived_status }}">
-              <span class="dot {{ 'ok' if a.derived_status == 'online' else ('faint' if a.derived_status == 'offline' else 'off') }}" aria-hidden="true"></span>
-              {{ a.derived_status }}
-            </span>
-          </td>
-          <td>
-            <a class="link host-link" href="/hosts/{{ a.agent_id }}">
+        <tr class="{{ 'is-quiet' if a.derived_status != 'online' }}">
+          <td class="cell-server">
+            <a href="/hosts/{{ a.agent_id }}">
               <span class="host-name">{{ a.host }}</span>
-              <span class="mono muted small">{{ a.agent_id }}</span>
+              <span class="host-id">{{ a.agent_id }}</span>
             </a>
           </td>
-          <td class="mono small">{{ a.os_family }}{% if a.os_version %} {{ a.os_version }}{% endif %}</td>
-          <td class="mono small">{{ a.group_name }}</td>
+          <td>
+            <span class="status">
+              <span class="dot {{ 'ok' if a.derived_status == 'online' else ('faint' if a.derived_status == 'offline' else 'off') }}" aria-hidden="true"></span>{{ 'reporting' if a.derived_status == 'online' else ('silent' if a.derived_status == 'offline' else 'removed') }}
+            </span>
+          </td>
           <td class="mono small">{{ a.last_seen_at | ago }}</td>
-          <td class="num mono">{% if a.alerts_new %}<span class="chip hot">{{ a.alerts_new }}</span>{% else %}0{% endif %}</td>
+          <td class="num mono">{% if a.alerts_new %}<span class="text-warn">{{ a.alerts_new }}</span>{% else %}0{% endif %}</td>
           <td>
             {% if a.sca_score is not none %}
               <div class="score">
@@ -66,11 +69,10 @@
                 <span class="mono small">{{ a.sca_score }}%</span>
               </div>
             {% else %}
-              <span class="muted small">belum ada scan</span>
+              <span class="muted small">no scan yet</span>
             {% endif %}
           </td>
-          <td class="num mono">{% if a.vulns_open %}{{ a.vulns_open }}{% if a.vulns_critical_high %} <span class="text-bad">({{ a.vulns_critical_high }})</span>{% endif %}{% else %}0{% endif %}</td>
-          <td class="mono small">{{ a.fim_last | ago or '-' }}</td>
+          <td class="num mono">{% if a.vulns_open %}{{ a.vulns_open | num }}{% if a.vulns_critical_high %} <span class="text-bad">({{ a.vulns_critical_high | num }} urgent)</span>{% endif %}{% else %}0{% endif %}</td>
         </tr>
         {% endfor %}
       </tbody>
@@ -79,16 +81,40 @@
   {% endif %}
 </section>
 
-{% if rollup %}
-<section class="card">
-  <div class="card-head"><h2>Kategori alert 24 jam</h2></div>
-  <div class="rollup">
+{% if proof %}
+<section class="section" aria-label="Proof for auditors">
+  <div class="section-head">
+    <h2>Proof for auditors</h2>
+    <a class="section-meta" href="/compliance">Open compliance →</a>
+  </div>
+  <div class="proof">
+    {% for p in proof %}
+    <div class="proof-row">
+      <span class="proof-name"><a class="link" href="/compliance?framework={{ p.id }}">{{ p.title }}</a></span>
+      <span class="proof-counts">
+        <span class="text-good">{{ p.summary.pass }} pass</span>
+        <span class="text-bad">{{ p.summary.fail }} fail</span>
+        <span class="text-warn">{{ p.summary.not_verified }} waiting</span>
+      </span>
+    </div>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
+
+{% if rollup and rollup | length > 1 %}
+<section class="section" aria-label="Last 24 hours">
+  <div class="section-head">
+    <h2>Last 24 hours</h2>
+    <span class="section-meta">{{ summary.alerts_24h }} alert{{ '' if summary.alerts_24h == 1 else 's' }}</span>
+  </div>
+  <div class="bars">
     {% for r in rollup %}
-      <div class="rollup-row">
-        <span class="mono">{{ r.surface or 'unknown' }}</span>
-        <span class="rollup-bar"><span style="width: {{ (100 * r.n / rollup[0].n) | round(1) }}%"></span></span>
-        <span class="mono small">{{ r.n }}</span>
-      </div>
+    <div class="bar-row">
+      <span class="bar-label">{{ r.surface | surface_label }}</span>
+      <span class="bar-track"><span style="width: {{ (100 * r.n / rollup[0].n) | round(1) }}%"></span></span>
+      <span class="bar-num">{{ r.n }}</span>
+    </div>
     {% endfor %}
   </div>
 </section>

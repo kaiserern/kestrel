@@ -1,31 +1,10 @@
-"""Alert creation: tier gate, dedupe/cooldown, rate limit, case attach, Telegram."""
+"""Alert creation: tier gate, dedupe/cooldown, rate limit, case attach, notifications."""
 from __future__ import annotations
-
-import json
-import time
-import urllib.parse
-import urllib.request
-from datetime import timedelta
 
 from ..common import SECURITY_CATEGORIES, redact
 from ..config import Settings
 from ..store import Store, utcnow
-
-CATEGORY_LABELS = {
-    "auth": "Autentikasi",
-    "http": "HTTP / web",
-    "integrity": "Integritas file",
-    "fim": "Integritas file",
-    "vulnerability": "Vulnerabilitas",
-    "audit": "Audit sistem",
-    "firewall": "Firewall",
-    "kernel": "Kernel",
-    "docker": "Docker",
-    "ids": "Network IDS",
-    "runtime": "Proses runtime",
-    "correlation": "Korelasi",
-    "service": "Service",
-}
+from . import notify
 
 
 def severity_for(tier: str, syntax_hit: bool = False) -> str:
@@ -45,30 +24,19 @@ def alert_eligible(event: dict, settings: Settings) -> bool:
 
 
 def title_for(event: dict) -> str:
-    label = CATEGORY_LABELS.get(event.get("category") or "", event.get("category") or "Event")
+    label = notify.category_label(event.get("category") or "")
     entity = event.get("entity_id") or "-"
     evidence = (event.get("syntax_evidence") or "").strip()
     if event.get("category") == "correlation" and event.get("title"):
         return event["title"]
     if evidence:
-        return f"{label}: {evidence[:80]} (entitas {entity})"
+        if (event.get("category") or "") in ("fim", "integrity"):
+            return f"File change: {evidence[:80]}"
+        return f"{label}: {evidence[:80]}"
     template = (event.get("template_key") or "").strip()
     if template:
-        return f"{label}: {template[:90]} (entitas {entity})"
-    return f"{label} pada {entity}"
-
-
-def _telegram(settings: Settings, text: str) -> None:
-    if not (settings.telegram_token and settings.telegram_chat):
-        return
-    try:
-        data = urllib.parse.urlencode({"chat_id": settings.telegram_chat, "text": text[:3900]}).encode()
-        req = urllib.request.Request(
-            f"https://api.telegram.org/bot{settings.telegram_token}/sendMessage", data=data, method="POST"
-        )
-        urllib.request.urlopen(req, timeout=5).read()
-    except Exception:
-        pass
+        return f"{label}: {template[:90]}"
+    return f"{label} on {entity}"
 
 
 def _attach_case(store: Store, agent_id: str, category: str, entity_id: str, severity: str, ts) -> int:
@@ -147,9 +115,20 @@ def create_alert(store: Store, settings: Settings, alert: dict) -> int | None:
         "INSERT INTO case_alerts(case_id, alert_id) VALUES (%s, %s) ON CONFLICT DO NOTHING", (case_id, alert_id)
     )
     if severity in ("HIGH", "CRITICAL"):
-        _telegram(
+        host_row = store.query_one("SELECT host FROM agents WHERE agent_id = %s", (alert["agent_id"],))
+        notify.notify_alert(
             settings,
-            f"[{severity}] {alert.get('title') or title_for(alert)}\nhost: {alert['agent_id']}\n{redact(str(alert.get('raw') or ''), 400)}",
+            {
+                "id": alert_id,
+                "ts": ts,
+                "severity": severity,
+                "category": alert.get("category") or "",
+                "title": alert.get("title") or title_for(alert),
+                "entity_id": alert.get("entity_id") or "",
+                "agent_id": alert["agent_id"],
+                "case_id": case_id,
+            },
+            (host_row or {}).get("host") or alert["agent_id"],
         )
     return alert_id
 

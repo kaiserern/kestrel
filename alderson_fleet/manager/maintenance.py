@@ -51,7 +51,7 @@ def _pg_bin(name: str) -> str:
         return found
     for candidate in Path("/usr/lib/postgresql").glob(f"*/bin/{name}"):
         return str(candidate)
-    raise RuntimeError(f"{name} tidak ditemukan")
+    raise RuntimeError(f"{name} not found")
 
 
 def backup_now(settings: Settings, keep: int = 7) -> dict:
@@ -111,7 +111,7 @@ def restore_drill(settings: Settings, dump_path: str | None = None) -> dict:
     if not dump_path:
         dump_path = store.get_meta("last_backup_file") or ""
     if not dump_path or not Path(dump_path).exists():
-        raise RuntimeError("dump backup tidak ditemukan")
+        raise RuntimeError("backup dump not found")
     scratch = f"alderson_fleet_restore_{int(time.time())}"
     parsed = urlparse(settings.dsn)
     admin_dsn = urlunparse(parsed._replace(path="/postgres"))
@@ -146,6 +146,7 @@ def restore_drill(settings: Settings, dump_path: str | None = None) -> dict:
 
 
 def daily_digest(store: Store, settings: Settings) -> str:
+    """Plain-language summary of the last 24 hours (printed by CLI and sent to chat)."""
     since = "now() - interval '24 hours'"
     events = int(store.scalar(f"SELECT count(*) FROM events WHERE ts > {since}") or 0)
     alerts = int(store.scalar(f"SELECT count(*) FROM alerts WHERE ts > {since}") or 0)
@@ -161,21 +162,40 @@ def daily_digest(store: Store, settings: Settings) -> str:
         f"SELECT category, count(*) AS n FROM alerts WHERE ts > {since} GROUP BY category ORDER BY n DESC LIMIT 5"
     )
     from .compliance import posture
+    from .notify import category_label
 
     lines = [
-        "[ALDERSON FLEET DAILY DIGEST]",
-        f"site: {settings.site}  waktu: {utcnow().strftime('%Y-%m-%d %H:%M UTC')}",
-        f"agent online: {agents['online']}/{agents['total']}",
-        f"events 24 jam: {events}  alerts: {alerts} (CRITICAL {critical}, HIGH {high})  kasus open: {cases_open}",
-        "top kategori alert: " + (", ".join(f"{r['category']} {r['n']}" for r in top) or "-"),
+        f"Alderson Fleet · daily digest · {utcnow().strftime('%d %b %Y, %H:%M UTC')}",
+        f"{settings.site} / {settings.tenant}",
+        "",
+        f"Servers reporting in: {agents['online']} of {agents['total']}",
+        f"Alerts in the last 24 hours: {alerts} ({critical} critical, {high} high)",
+        f"Open cases waiting for a decision: {cases_open}",
+        f"Events collected: {events}",
     ]
+    if top:
+        lines.append("What raised alerts: " + ", ".join(f"{category_label(r['category'])} {r['n']}" for r in top))
+    lines.append("")
+    lines.append("Audit readiness")
     all_fw = posture(store, settings)
     for fw in all_fw["frameworks"]:
         s = fw["summary"]
-        lines.append(f"posture {fw['framework']}: pass {s.get('pass', 0)} fail {s.get('fail', 0)} belum terverifikasi {s.get('not_verified', 0)}")
+        lines.append(
+            f"  {fw['title']}: {s.get('pass', 0)} pass, {s.get('fail', 0)} fail, "
+            f"{s.get('not_verified', 0)} waiting for data"
+        )
     last_backup = store.get_meta("last_backup_ts")
     if last_backup:
         age_h = (time.time() - float(last_backup)) / 3600
-        lines.append(f"backup terakhir: {age_h:.1f} jam lalu")
-    lines.append(f"retensi event: {settings.event_retention_days} hari")
+        lines.append(f"Last backup: {age_h:.1f} hours ago")
+    lines.append(f"Keeping events for {settings.event_retention_days} days.")
     return "\n".join(lines)
+
+
+def send_digest(store: Store, settings: Settings) -> dict:
+    """Send the digest to every configured chat channel."""
+    from .notify import notify_digest
+
+    text = daily_digest(store, settings)
+    sent = notify_digest(settings, text)
+    return {"text": text, "sent": sent}

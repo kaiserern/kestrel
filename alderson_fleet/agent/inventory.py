@@ -114,7 +114,7 @@ def run_trivy_scan(target: str = "/", timeout: int = 900, cache_dir: str = "", s
         "error": "",
     }
     if not shutil.which("trivy"):
-        result["error"] = "trivy tidak terinstal"
+        result["error"] = "trivy not installed"
         return result
     skipped = [d for d in (skip_dirs if skip_dirs is not None else DEFAULT_SKIP_DIRS) if d]
     # Trivy's own default --timeout is 5 minutes; a full rootfs scan needs more.
@@ -137,7 +137,7 @@ def run_trivy_scan(target: str = "/", timeout: int = 900, cache_dir: str = "", s
     try:
         report = json.loads(proc.stdout or "{}")
     except Exception as exc:  # noqa: BLE001
-        result["error"] = f"json trivy tidak valid: {exc}"[:300]
+        result["error"] = f"invalid trivy json: {exc}"[:300]
         return result
     result["findings"] = parse_trivy_report(report)
     result["finished_at"] = time.time()

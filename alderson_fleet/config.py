@@ -26,14 +26,17 @@ class Settings:
     vuln_stale_hours: int = 49
     fim_stale_hours: int = 2
     backup_stale_hours: int = 26
-    event_retention_days: int = 3
-    fim_change_retention_days: int = 30
-    alert_retention_days: int = 180
-    scan_retention_days: int = 120
+    event_retention_days: int = 365
+    fim_change_retention_days: int = 365
+    alert_retention_days: int = 365
+    scan_retention_days: int = 365
     audit_retention_days: int = 365
     backup_dir: str = "/var/backups/alderson-fleet"
     telegram_token: str = ""
     telegram_chat: str = ""
+    teams_webhook: str = ""
+    dashboard_url: str = ""
+    notify_min_severity: str = "HIGH"
     session_cookie: str = "alfleet_session"
     cookie_secure: bool = False
     enrollment_ttl_hours: int = 24
@@ -48,7 +51,10 @@ class Settings:
         cfg.tenant = _env("ALDFLEET_TENANT", cfg.tenant)
         cfg.agent_stale_sec = int(_env("ALDFLEET_AGENT_STALE_SEC", cfg.agent_stale_sec))
         cfg.event_retention_days = int(_env("ALDFLEET_EVENT_RETENTION_DAYS", cfg.event_retention_days))
+        cfg.fim_change_retention_days = int(_env("ALDFLEET_FIM_RETENTION_DAYS", cfg.fim_change_retention_days))
         cfg.alert_retention_days = int(_env("ALDFLEET_ALERT_RETENTION_DAYS", cfg.alert_retention_days))
+        cfg.scan_retention_days = int(_env("ALDFLEET_SCAN_RETENTION_DAYS", cfg.scan_retention_days))
+        cfg.audit_retention_days = int(_env("ALDFLEET_AUDIT_RETENTION_DAYS", cfg.audit_retention_days))
         cfg.backup_dir = _env("ALDFLEET_BACKUP_DIR", cfg.backup_dir)
         token_file = _env("ALDFLEET_TELEGRAM_TOKEN_FILE", "")
         if token_file and Path(token_file).exists():
@@ -59,6 +65,9 @@ class Settings:
                     cfg.telegram_chat = line.split("=", 1)[1].strip().strip('"').strip("'")
         cfg.telegram_token = _env("ALDFLEET_TELEGRAM_TOKEN", cfg.telegram_token)
         cfg.telegram_chat = _env("ALDFLEET_TELEGRAM_CHAT", cfg.telegram_chat)
+        cfg.teams_webhook = _env("ALDFLEET_TEAMS_WEBHOOK", cfg.teams_webhook)
+        cfg.dashboard_url = _env("ALDFLEET_DASHBOARD_URL", cfg.dashboard_url)
+        cfg.notify_min_severity = (_env("ALDFLEET_NOTIFY_MIN_SEVERITY", cfg.notify_min_severity) or "HIGH").upper()
         cfg.cookie_secure = _env("ALDFLEET_COOKIE_SECURE", "0") in ("1", "true", "yes")
         frameworks = _env("ALDFLEET_FRAMEWORKS")
         if frameworks:
@@ -74,4 +83,5 @@ class Settings:
             "alert_retention_days": self.alert_retention_days,
             "agent_stale_sec": self.agent_stale_sec,
             "telegram_configured": bool(self.telegram_token and self.telegram_chat),
+            "teams_configured": bool(self.teams_webhook),
         }

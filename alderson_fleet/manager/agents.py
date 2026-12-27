@@ -70,13 +70,13 @@ def enroll(store: Store, body: dict, settings: Settings, ip: str = "") -> dict:
     raw_token = str(body.get("token") or "")
     host = str(body.get("host") or "").strip()
     if not HOST_RE.match(host):
-        raise ValueError("host tidak valid")
+        raise ValueError("invalid host name")
     site = str(body.get("site") or settings.site)[:64]
     row = store.query_one(
         "SELECT id, group_name, expires_at, used_at FROM enroll_tokens WHERE token_hash = %s", (token_hash(raw_token),)
     )
     if not row or row["used_at"] is not None or row["expires_at"] <= utcnow():
-        raise PermissionError("enrollment token tidak valid atau kedaluwarsa")
+        raise PermissionError("enrollment token is invalid or expired")
     agent_id = f"{_slug(host)}-{secrets.token_hex(3)}"
     secret = token(32)
     created = store.insert(
@@ -99,7 +99,7 @@ def enroll(store: Store, body: dict, settings: Settings, ip: str = "") -> dict:
     )
     if used != 1:
         store.execute("DELETE FROM agents WHERE agent_id = %s", (agent_id,))
-        raise PermissionError("enrollment token sudah dipakai")
+        raise PermissionError("enrollment token has already been used")
     log_action(store, "agent.enroll", actor=agent_id, ip=ip, object=agent_id, detail={"host": host, "group": row["group_name"]})
     return {
         "agent_id": agent_id,
@@ -216,7 +216,7 @@ def rotate_secret(store: Store, agent_id: str, actor: str = "", ip: str = "") ->
     secret = token(32)
     count = store.execute("UPDATE agents SET secret_hash = %s WHERE agent_id = %s", (token_hash(secret), agent_id))
     if not count:
-        raise ValueError("agent tidak ditemukan")
+        raise ValueError("agent not found")
     log_action(store, "agent.rotate_secret", actor=actor, ip=ip, object=agent_id)
     return secret
 

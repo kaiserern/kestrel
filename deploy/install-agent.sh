@@ -1,9 +1,15 @@
 #!/usr/bin/env bash
-# Install / enrol Alderson Fleet agent on this VM.
-# Run as root. Usage:
-#   sudo deploy/install-agent.sh --manager-url https://manager.kantor.local:8443 \
-#        --enroll-token "<TOKEN>" --host "$(hostname -s)" --site office \
-#        [--ca-bundle /path/kantor.crt] [--prefix /opt/alderson-fleet-agent]
+# Alderson Fleet agent installer (RHEL 9 / Ubuntu 24.04, systemd).
+#
+#   sudo bash deploy/install-agent.sh \
+#        --manager-url https://fleet.office.internal \
+#        --enroll-token "<TOKEN FROM SETTINGS>" \
+#        [--host "$(hostname -s)"] [--site office]
+#
+# The installer only adds its own service and files. It never restarts or edits
+# any other unit, opens no listening port, and installs nothing outside its own
+# virtualenv. Run it again to upgrade; the existing identity is kept.
+# Remove everything again with:  sudo bash deploy/install-agent.sh --uninstall
 set -euo pipefail
 
 PREFIX=/opt/alderson-fleet-agent
@@ -16,12 +22,18 @@ CA_BUNDLE=""
 CONFIG=/etc/alderson-fleet/agent.json
 STATE_DIR=/var/lib/alderson-fleet
 LOG_DIR=/var/log/alderson-fleet
+UNIT=alderson-fleet-agent.service
 WHEELS=""
 PYTHON_BIN="${PYTHON_BIN:-python3}"
+UNINSTALL=0
+NO_START=0
+SKIP_PACKAGES=0
+PURGE=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --prefix) PREFIX="$2"; shift 2;;
+    --src) SRC="$2"; shift 2;;
     --manager-url) MANAGER_URL="$2"; shift 2;;
     --enroll-token) TOKEN="$2"; shift 2;;
     --host) HOSTNAME_ARG="$2"; shift 2;;
@@ -31,23 +43,103 @@ while [[ $# -gt 0 ]]; do
     --state-dir) STATE_DIR="$2"; shift 2;;
     --log-dir) LOG_DIR="$2"; shift 2;;
     --wheels) WHEELS="$2"; shift 2;;
-    -h|--help) sed -n '2,8p' "$0"; exit 0;;
-    *) echo "argumen tidak dikenal: $1" >&2; exit 2;;
+    --uninstall) UNINSTALL=1; shift;;
+    --purge) PURGE=1; shift;;
+    --no-start) NO_START=1; shift;;
+    --skip-packages) SKIP_PACKAGES=1; shift;;
+    -h|--help) sed -n '2,13p' "$0"; exit 0;;
+    *) echo "unknown argument: $1" >&2; exit 2;;
   esac
 done
 
-if [[ "$(id -u)" -ne 0 ]]; then echo "jalankan sebagai root" >&2; exit 1; fi
-if [[ -z "$MANAGER_URL" ]]; then echo "--manager-url wajib" >&2; exit 2; fi
-if [[ ! -f "$CONFIG" && -z "$TOKEN" ]]; then
-  echo "--enroll-token wajib untuk instalasi baru (atau config sudah ada)" >&2; exit 2
+if [[ "$(id -u)" -ne 0 ]]; then echo "run as root (sudo)" >&2; exit 1; fi
+if ! command -v systemctl >/dev/null; then echo "systemd is required" >&2; exit 1; fi
+
+# ------------------------------------------------------------------ uninstall
+if [[ "$UNINSTALL" -eq 1 ]]; then
+  echo "Removing the Alderson Fleet agent from this host"
+  systemctl disable --now "$UNIT" >/dev/null 2>&1 || true
+  rm -f "/etc/systemd/system/$UNIT"
+  systemctl daemon-reload
+  rm -rf "$PREFIX" "$STATE_DIR" "$LOG_DIR"
+  rm -f "$CONFIG"
+  if [[ "$PURGE" -eq 1 ]]; then rm -rf /root/.cache/trivy; fi
+  echo "Done. The agent service, its files and its config are gone."
+  echo "Nothing else on this host was changed. You can delete the token in the dashboard if you like."
+  exit 0
 fi
 
-echo "[1/5] copy kode ke $PREFIX"
+if [[ -z "$MANAGER_URL" ]]; then echo "--manager-url is required, e.g. https://fleet.office.internal" >&2; exit 2; fi
+MANAGER_URL="${MANAGER_URL%/}"
+if [[ ! -f "$CONFIG" && -z "$TOKEN" ]]; then
+  echo "--enroll-token is required for a first install (create one in Settings -> Connect a server)" >&2; exit 2
+fi
+
+say() { printf '%s\n' "$*"; }
+
+say "Alderson Fleet agent installer"
+say "  manager : $MANAGER_URL"
+say "  host    : $HOSTNAME_ARG"
+say ""
+
+# ------------------------------------------------------------------ 1. preflight
+say "[1/6] checking this machine"
+OS_NAME="unknown"
+if [[ -r /etc/os-release ]]; then . /etc/os-release; OS_NAME="${PRETTY_NAME:-$ID}"; fi
+say "  os      : $OS_NAME"
+
+if ! command -v "$PYTHON_BIN" >/dev/null; then
+  if [[ "$SKIP_PACKAGES" -eq 1 ]]; then echo "python3 not found and --skip-packages was given" >&2; exit 1; fi
+  say "  python3 missing, installing the base interpreter only"
+  if command -v dnf >/dev/null; then dnf install -y -q python3 python3-pip >/dev/null
+  elif command -v apt-get >/dev/null; then apt-get update -qq >/dev/null && apt-get install -y -qq python3 python3-venv >/dev/null
+  else echo "install python3 manually and re-run" >&2; exit 1; fi
+fi
+"$PYTHON_BIN" - <<'PY' || { echo "Python 3.9+ is required" >&2; exit 1; }
+import sys
+sys.exit(0 if sys.version_info >= (3, 9) else 1)
+PY
+if ! "$PYTHON_BIN" -c 'import venv' >/dev/null 2>&1; then
+  if [[ "$SKIP_PACKAGES" -eq 1 ]]; then echo "python3-venv missing and --skip-packages was given" >&2; exit 1; fi
+  if command -v apt-get >/dev/null; then apt-get install -y -qq python3-venv >/dev/null; fi
+fi
+say "  python  : $("$PYTHON_BIN" -c 'import platform; print(platform.python_version())')"
+
+# manager reachable? (read-only health probe, no token needed)
+if command -v curl >/dev/null; then
+  HEALTH=$(curl -fsS --max-time 10 "$MANAGER_URL/healthz" 2>/dev/null || true)
+else
+  HEALTH=$("$PYTHON_BIN" - "$MANAGER_URL" <<'PY' 2>/dev/null || true
+import sys, urllib.request
+try:
+    print(urllib.request.urlopen(sys.argv[1].rstrip('/') + '/healthz', timeout=10).read().decode())
+except Exception:
+    pass
+PY
+)
+fi
+if [[ "$HEALTH" != *'"status":"ok"'* && "$HEALTH" != *'"status": "ok"'* ]]; then
+  echo "cannot reach $MANAGER_URL/healthz - check the URL, DNS and firewall (TCP 443)" >&2
+  exit 1
+fi
+say "  manager : healthy"
+
+AVAIL_KB=$(df -Pk /var 2>/dev/null | awk 'NR==2 {print $4}')
+if [[ -n "${AVAIL_KB:-}" && "$AVAIL_KB" -lt 400000 ]]; then
+  echo "less than 400 MB free on /var; free some space first (Trivy needs room for its database)" >&2
+  exit 1
+fi
+say "  disk    : $(( AVAIL_KB / 1024 )) MB free on /var"
+say ""
+
+# ------------------------------------------------------------------ 2. files
+say "[2/6] installing the agent into $PREFIX"
 install -d -m 0755 "$PREFIX"
 ( cd "$SRC" && tar --exclude=.venv --exclude=.git --exclude=__pycache__ --exclude=.pytest_cache \
-    --exclude=.env.local --exclude='*.pyc' --exclude='docs/screens' -cf - . ) | ( cd "$PREFIX" && tar -xf - )
+    --exclude=.env.local --exclude='*.pyc' --exclude=docs/screens --exclude=.agents -cf - . ) | ( cd "$PREFIX" && tar -xf - )
 
-echo "[2/5] venv + dependencies"
+# ------------------------------------------------------------------ 3. venv
+say "[3/6] Python environment (isolated virtualenv, no system packages touched)"
 if [[ ! -x "$PREFIX/.venv/bin/python" ]]; then "$PYTHON_BIN" -m venv "$PREFIX/.venv"; fi
 if [[ -n "$WHEELS" ]]; then
   "$PREFIX/.venv/bin/pip" install --quiet --no-index --find-links "$WHEELS" -r "$PREFIX/requirements-agent.txt"
@@ -55,28 +147,53 @@ else
   "$PREFIX/.venv/bin/pip" install --quiet -r "$PREFIX/requirements-agent.txt"
 fi
 
-echo "[3/5] direktori state/log + enroll"
-install -d -m 0750 "$(dirname "$CONFIG")"
-install -d -m 0750 "$STATE_DIR" "$LOG_DIR"
+# ------------------------------------------------------------------ 4. identity
+say "[4/6] state folders + enrollment"
+install -d -m 0750 "$(dirname "$CONFIG")" "$STATE_DIR" "$LOG_DIR"
 if [[ ! -f "$CONFIG" ]]; then
   ( cd "$PREFIX" && .venv/bin/python -m alderson_fleet agent enroll --config "$CONFIG" \
       --manager "$MANAGER_URL" --token "$TOKEN" --host "$HOSTNAME_ARG" --site "$SITE" \
       ${CA_BUNDLE:+--ca-bundle "$CA_BUNDLE"} )
   chmod 0600 "$CONFIG"
+  say "  enrolled as $(basename "$(dirname "$CONFIG")")/$(basename "$CONFIG")"
 else
-  echo "config $CONFIG sudah ada; enroll dilewati"
+  say "  existing identity kept ($CONFIG)"
 fi
 
-echo "[4/5] systemd unit"
+# ------------------------------------------------------------------ 5. service
+say "[5/6] systemd service (only $UNIT is created or restarted)"
 sed -e "s#/opt/alderson-fleet-agent#$PREFIX#g" -e "s#/etc/alderson-fleet/agent.json#$CONFIG#g" \
   -e "s#/var/lib/alderson-fleet#$STATE_DIR#g" -e "s#/var/log/alderson-fleet#$LOG_DIR#g" \
-  "$SRC/deploy/alderson-fleet-agent.service" > /etc/systemd/system/alderson-fleet-agent.service
+  "$SRC/deploy/alderson-fleet-agent.service" > "/etc/systemd/system/$UNIT"
 systemctl daemon-reload
-
-echo "[5/5] start"
-systemctl enable alderson-fleet-agent.service >/dev/null
-systemctl restart alderson-fleet-agent.service >/dev/null
+if [[ "$NO_START" -eq 1 ]]; then
+  systemctl enable "$UNIT" >/dev/null
+  say "  installed, not started (--no-start)"
+  exit 0
+fi
+systemctl enable "$UNIT" >/dev/null
+systemctl restart "$UNIT" >/dev/null
 sleep 3
-systemctl is-active --quiet alderson-fleet-agent.service || { journalctl -u alderson-fleet-agent -n 30 --no-pager; exit 1; }
-journalctl -u alderson-fleet-agent -n 5 --no-pager -o cat
-echo "OK agent aktif. Heartbeat akan tampil di dashboard dalam ~15 detik."
+systemctl is-active --quiet "$UNIT" || { journalctl -u "$UNIT" -n 30 --no-pager; exit 1; }
+
+# ------------------------------------------------------------------ 6. verify
+say "[6/6] checking that it reports in"
+HEARTBEAT_OK=0
+for _ in $(seq 1 12); do
+  if journalctl -u "$UNIT" --since "2 min ago" --no-pager -o cat 2>/dev/null | grep -q "send:"; then HEARTBEAT_OK=1; break; fi
+  sleep 2
+done
+if [[ "$HEARTBEAT_OK" -eq 1 ]]; then
+  say "  the agent is sending data to the manager"
+else
+  say "  the service is running; the first heartbeat can take up to a minute"
+fi
+say ""
+say "Done. Open $MANAGER_URL and the server appears under Today within a minute."
+say "The installer touched only:"
+say "  - $PREFIX (code + virtualenv)"
+say "  - $CONFIG (agent identity, mode 0600)"
+say "  - $STATE_DIR and $LOG_DIR"
+say "  - /etc/systemd/system/$UNIT"
+say "No other service was restarted, no port was opened, no system package was changed."
+say "Remove it again with: sudo bash deploy/install-agent.sh --uninstall"

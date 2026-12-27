@@ -43,7 +43,7 @@ def password_policy_error(password: str) -> str:
     if not isinstance(password, str) or not (12 <= len(password) <= 64):
         return "password harus 12-64 karakter"
     if not re.search(r"[A-Za-z]", password) or not re.search(r"[0-9]", password):
-        return "password harus memuat huruf dan angka"
+        return "password must contain letters and numbers"
     if any(ord(ch) < 33 or ord(ch) > 126 for ch in password):
         return "password hanya printable ASCII tanpa spasi"
     return ""

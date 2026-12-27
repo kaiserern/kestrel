@@ -39,21 +39,21 @@ def _agent_coverage(store: Store, settings: Settings) -> dict:
     agents = _online_agents(store, settings)
     online = [a for a in agents if _is_online(a, settings)]
     if not agents:
-        return {"name": "agent_coverage", "status": "fail", "detail": "belum ada agent terdaftar"}
+        return {"name": "agent_coverage", "status": "fail", "detail": "no agent registered yet"}
     if len(online) == len(agents):
         return {"name": "agent_coverage", "status": "pass", "detail": f"{len(online)}/{len(agents)} agent online"}
     missing = [a["host"] for a in agents if not _is_online(a, settings)]
     return {
         "name": "agent_coverage",
         "status": "not_verified",
-        "detail": f"{len(online)}/{len(agents)} agent online; belum terverifikasi: {', '.join(missing[:5])}",
+        "detail": f"{len(online)}/{len(agents)} agents online; not verified: {', '.join(missing[:5])}",
     }
 
 
 def _freshness(store: Store, settings: Settings, *, table: str, columns: str, key: str, hours: int, label: str) -> dict:
     agents = _online_agents(store, settings)
     if not agents:
-        return {"name": key, "status": "fail", "detail": "belum ada agent"}
+        return {"name": key, "status": "fail", "detail": "no agent yet"}
     stale = []
     fresh = 0
     for a in agents:
@@ -73,7 +73,7 @@ def _freshness(store: Store, settings: Settings, *, table: str, columns: str, ke
     return {
         "name": key,
         "status": "not_verified",
-        "detail": f"{fresh}/{len(agents)} host segar; belum terverifikasi: {', '.join(stale[:5])}",
+        "detail": f"{fresh}/{len(agents)} hosts fresh; not verified: {', '.join(stale[:5])}",
     }
 
 
@@ -81,7 +81,7 @@ def _audit_logging(store: Store, settings: Settings) -> dict:
     n = int(store.scalar("SELECT count(*) FROM audit_log WHERE ts > now() - interval '24 hours'") or 0)
     if n > 0:
         return {"name": "audit_logging", "status": "pass", "detail": f"{n} entri audit 24 jam terakhir"}
-    return {"name": "audit_logging", "status": "not_verified", "detail": "belum ada entri audit 24 jam terakhir"}
+    return {"name": "audit_logging", "status": "not_verified", "detail": "no audit entry in the last 24 hours"}
 
 
 def _event_retention_12m(store: Store, settings: Settings) -> dict:
@@ -181,7 +181,7 @@ def posture(store: Store, settings: Settings, framework: str | None = None) -> d
                 tag_fw, tag_req = tag.split(":", 1)
                 if tag_fw != fw:
                     continue
-                reqs.setdefault(tag_req, {"id": tag_req, "title": "(belum ada deskripsi requirement)", "derived": []})
+                reqs.setdefault(tag_req, {"id": tag_req, "title": "(no requirement description yet)", "derived": []})
         # also pick up derived controls that reference requirements not yet listed
         result_reqs = []
         for req_id in sorted(reqs, key=_req_sort_key):
@@ -212,7 +212,7 @@ def posture(store: Store, settings: Settings, framework: str | None = None) -> d
             derived = []
             for name in req["derived"]:
                 fn = DERIVED.get(name)
-                derived.append(fn(store, settings) if fn else {"name": name, "status": "not_verified", "detail": "kontrol turunan belum diimplementasikan"})
+                derived.append(fn(store, settings) if fn else {"name": name, "status": "not_verified", "detail": "derived control not implemented yet"})
             status = _aggregate(states, derived)
             if not matched and not req["derived"]:
                 status = "not_verified"

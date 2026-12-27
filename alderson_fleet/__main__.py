@@ -67,7 +67,7 @@ def cmd_manager(args) -> int:
 
         password = os.environ.get("ALDFLEET_ADMIN_PASSWORD") or args.password
         if not password:
-            print("set ALDFLEET_ADMIN_PASSWORD atau --password", file=sys.stderr)
+            print("set ALDFLEET_ADMIN_PASSWORD or pass --password", file=sys.stderr)
             return 2
         err = security.password_policy_error(password)
         if err:
@@ -87,10 +87,39 @@ def cmd_manager(args) -> int:
         print(json.dumps({"token": out["token"], "group": out["group"], "expires_at": out["expires_at"]}))
         return 0
     if args.subcommand == "digest":
-        from .manager.maintenance import daily_digest
+        from .manager.maintenance import daily_digest, send_digest
 
-        print(daily_digest(store, settings))
+        if getattr(args, "send", False):
+            out = send_digest(store, settings)
+            print(out["text"])
+            print(json.dumps({"sent": out["sent"]}))
+        else:
+            print(daily_digest(store, settings))
         return 0
+    if args.subcommand == "test-notify":
+        from .manager import notify
+
+        settings.teams_webhook = settings.teams_webhook or ""
+        sample = {
+            "id": 0,
+            "ts": __import__("datetime").datetime.now(__import__("datetime").timezone.utc),
+            "severity": "HIGH",
+            "category": "fim",
+            "title": "File integrity: created /etc/cron.d/alderson-test",
+            "entity_id": "file:/etc/cron.d/alderson-test",
+            "agent_id": "test-host-000000",
+            "case_id": 0,
+        }
+        channel = getattr(args, "channel", "all")
+        out = {"telegram": False, "teams": False}
+        if channel in ("all", "telegram") and settings.telegram_token and settings.telegram_chat:
+            out["telegram"] = notify.post_telegram(
+                settings, notify.format_alert_telegram(sample, "alderson-test-host", settings)
+            )
+        if channel in ("all", "teams") and settings.teams_webhook:
+            out["teams"] = notify.post_teams(settings, notify.build_teams_card(sample, "alderson-test-host", settings))
+        print(json.dumps({"channel": channel, "sent": out}))
+        return 0 if any(out.values()) else 1
     if args.subcommand == "retention":
         from .manager.maintenance import run_retention
 
@@ -131,7 +160,7 @@ def main(argv: list[str] | None = None) -> int:
     p_mgr = sub.add_parser("manager", help="manager commands")
     p_mgr.add_argument(
         "subcommand",
-        choices=["run", "create-admin", "token", "digest", "retention", "backup", "restore-drill"],
+        choices=["run", "create-admin", "token", "digest", "test-notify", "retention", "backup", "restore-drill"],
     )
     p_mgr.add_argument("--host", default="127.0.0.1")
     p_mgr.add_argument("--port", type=int, default=8100)
@@ -142,6 +171,8 @@ def main(argv: list[str] | None = None) -> int:
     p_mgr.add_argument("--dump", default="")
     p_mgr.add_argument("--group", default="default")
     p_mgr.add_argument("--ttl-hours", type=int, default=24)
+    p_mgr.add_argument("--send", action="store_true", help="digest: also send to Telegram/Teams")
+    p_mgr.add_argument("--channel", default="all", choices=["all", "telegram", "teams"], help="test-notify channel")
 
     args = parser.parse_args(argv)
     if args.command == "agent":

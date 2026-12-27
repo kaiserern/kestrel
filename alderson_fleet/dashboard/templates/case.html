@@ -1,68 +1,67 @@
 {% extends "base.html" %}
 {% block title %}Case #{{ case.id }} · Alderson Fleet{% endblock %}
 {% block heading %}Case #{{ case.id }}{% endblock %}
-{% block subheading %}{{ case.title }} · host <a class="link mono" href="/hosts/{{ case.agent_id }}">{{ case.agent_id }}</a> · {{ case.alert_count }} alert · dibuat {{ case.created_at | ts }}{% endblock %}
+{% block note %}<p class="note">{{ case.title }} · <a class="link" href="/hosts/{{ case.agent_id }}">{{ case.agent_id }}</a> · {{ case.alert_count }} alert{{ '' if case.alert_count == 1 else 's' }} · opened {{ case.created_at | ts }}</p>{% endblock %}
 
 {% block tools %}
 <form method="post" action="/cases/{{ case.id }}/action" class="inline-form">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   {% if case.status == 'open' %}
-    <button class="btn btn-primary" name="action" value="resolve" type="submit">Resolve kasus</button>
+    <button class="btn btn-primary" name="action" value="resolve" type="submit">Close this case</button>
   {% else %}
-    <button class="btn btn-secondary" name="action" value="reopen" type="submit">Reopen kasus</button>
+    <button class="btn btn-secondary" name="action" value="reopen" type="submit">Reopen case</button>
   {% endif %}
 </form>
 {% endblock %}
 
 {% block content %}
-<section class="strip">
-  <div class="metric"><span class="metric-label">Status</span><span class="status-txt mono">{{ case.status }}</span></div>
-  <div class="metric"><span class="metric-label">Severity</span><span class="sev-chip {{ case.severity | lower }}">{{ case.severity }}</span></div>
-  <div class="metric"><span class="metric-label">Dibuat</span><span class="mono small">{{ case.created_at | ts }}</span></div>
-  <div class="metric"><span class="metric-label">Resolved</span><span class="mono small">{{ case.resolved_at | ts if case.resolved_at else '-' }}{% if case.resolved_by %} · {{ case.resolved_by }}{% endif %}</span></div>
+<div class="facts">
+  <div class="fact"><span class="fact-label">Status</span><span class="fact-value" style="font-size:15px">{{ case.status }}</span></div>
+  <div class="fact"><span class="fact-label">Severity</span><span class="fact-value" style="font-size:15px">{{ case.severity | sev_word }}</span></div>
+  <div class="fact"><span class="fact-label">Opened</span><span class="fact-value" style="font-size:13px">{{ case.created_at | ts }}</span></div>
+  <div class="fact"><span class="fact-label">Closed</span><span class="fact-value" style="font-size:13px">{{ case.resolved_at | ts if case.resolved_at else 'still open' }}{% if case.resolved_by %} · {{ case.resolved_by }}{% endif %}</span></div>
+</div>
+
+<section class="section" aria-label="Alerts in this case">
+  <div class="section-head">
+    <h2>Alerts in this case</h2>
+    <span class="section-meta">{{ alerts | length }}</span>
+  </div>
+  {% if not alerts %}
+    <div class="empty">No alerts attached.</div>
+  {% else %}
+  <ul class="row-list">
+    {% for a in alerts %}
+    <li class="row-item stack-sm">
+      <div class="row-line">
+        <span class="sev-chip {{ a.severity | lower }}">{{ a.severity }}</span>
+        <span class="grow alert-title">{{ a.title }}</span>
+        <span class="mono small muted">{{ a.ts | ts }}</span>
+        <span class="alert-status {{ a.status }}">{{ a.status.replace('_', ' ') }}</span>
+      </div>
+      <pre class="raw-line">{{ a.raw }}</pre>
+    </li>
+    {% endfor %}
+  </ul>
+  {% endif %}
 </section>
 
-<section class="two-col">
-  <article class="card">
-    <div class="card-head"><h2>Alert dalam kasus</h2><span class="muted mono small">{{ alerts | length }}</span></div>
-    {% if not alerts %}
-      <div class="empty">Tidak ada alert.</div>
+<section class="section" aria-label="Notes">
+  <div class="section-head"><h2>Notes</h2><span class="section-meta">{{ notes | length }}</span></div>
+  <form method="post" action="/cases/{{ case.id }}/note" class="note-form">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <textarea class="input" name="note" rows="3" placeholder="What did you find? What did you do next?" required maxlength="4000"></textarea>
+    <button class="btn btn-secondary" type="submit">Save note</button>
+  </form>
+  <ul class="row-list">
+    {% for n in notes %}
+    <li class="row-item stack-sm">
+      <div class="row-line"><span class="mono small">{{ n.author }}</span><span class="mono small muted grow">{{ n.ts | ts }}</span></div>
+      <div class="small">{{ n.note }}</div>
+    </li>
     {% else %}
-    <ul class="row-list">
-      {% for a in alerts %}
-      <li class="row-item stack-sm">
-        <div class="row-line">
-          <span class="sev-chip {{ a.severity | lower }}">{{ a.severity }}</span>
-          <span class="grow alert-title">{{ a.title }}</span>
-          <span class="mono small muted">{{ a.ts | ts }}</span>
-          <span class="status-txt mono small">{{ a.status }}</span>
-        </div>
-        <pre class="mono xsmall raw-line">{{ a.raw }}</pre>
-      </li>
-      {% endfor %}
-    </ul>
-    {% endif %}
-  </article>
-
-  <div class="stack">
-    <article class="card">
-      <div class="card-head"><h2>Catatan</h2></div>
-      <form method="post" action="/cases/{{ case.id }}/note" class="note-form">
-        <input type="hidden" name="csrf" value="{{ csrf }}">
-        <textarea class="input" name="note" rows="3" placeholder="Tambahkan temuan, langkah, atau keputusan..." required maxlength="4000"></textarea>
-        <button class="btn btn-secondary" type="submit">Simpan catatan</button>
-      </form>
-      <ul class="row-list">
-        {% for n in notes %}
-        <li class="row-item stack-sm">
-          <div class="row-line"><span class="mono small">{{ n.author }}</span><span class="mono small muted grow">{{ n.ts | ts }}</span></div>
-          <div class="small">{{ n.note }}</div>
-        </li>
-        {% else %}
-        <li class="row-item muted small">belum ada catatan</li>
-        {% endfor %}
-      </ul>
-    </article>
-  </div>
+    <li class="row-item muted small">No notes yet. Write down what you checked so the next person does not repeat it.</li>
+    {% endfor %}
+  </ul>
 </section>
 {% endblock %}

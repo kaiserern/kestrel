@@ -1,21 +1,22 @@
 {% extends "base.html" %}
 {% block title %}Audit log · Alderson Fleet{% endblock %}
 {% block heading %}Audit log{% endblock %}
-{% block subheading %}Siapa melakukan apa: login, perubahan konfigurasi, aksi alert/kasus, response, backup. Append-only, retensi {{ settings.audit_retention_days | default('365') }} hari.{% endblock %}
+{% block note %}<p class="note">Who did what: sign-ins, configuration changes, alert and case decisions, temporary blocks and backups. Append-only, kept for {{ settings.audit_retention_days | default('365') }} days.</p>{% endblock %}
 
 {% block content %}
-<section class="card">
-  <form method="get" action="/audit" class="filter-row">
-    <input class="input input-sm grow" name="q" value="{{ q }}" placeholder="cari action / actor / object">
-    <button class="btn btn-secondary" type="submit">Cari</button>
-  </form>
+<form method="get" action="/audit" class="filter-row">
+  <input class="input input-sm grow" name="q" value="{{ q }}" placeholder="search action, actor or object" aria-label="Search audit log">
+  <button class="btn btn-secondary" type="submit">Search</button>
+</form>
+
+<section class="section" aria-label="Audit entries">
   {% if not rows %}
-    <div class="empty">Belum ada entri audit.</div>
+    <div class="empty">No audit entries match.</div>
   {% else %}
-  <div class="swipe" aria-hidden="true">geser tabel →</div>
+  <div class="swipe" aria-hidden="true">swipe the table →</div>
   <div class="table-wrap">
-    <table class="table table-compact">
-      <thead><tr><th>Waktu</th><th>Actor</th><th>IP</th><th>Action</th><th>Object</th><th>Detail</th></tr></thead>
+    <table class="ledger-table stack-table">
+      <thead><tr><th>When</th><th>Who</th><th>From</th><th>Action</th><th>Object</th><th>Detail</th></tr></thead>
       <tbody>
         {% for r in rows %}
         <tr>

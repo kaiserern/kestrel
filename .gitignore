@@ -8,3 +8,7 @@ __pycache__/
 *.log
 .DS_Store
 node_modules/
+
+.agents/
+skills-lock.json
+docs/assets/hero-preview.png

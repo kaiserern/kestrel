@@ -42,10 +42,10 @@ def correlate(store: Store, event: dict) -> list[dict]:
                     "category": "correlation",
                     "severity": "HIGH",
                     "entity_id": entity,
-                    "title": f"Brute force lalu login sukses dari {entity}",
+                    "title": f"Brute force then successful login from {entity}",
                     "description": (
-                        f"{fails} percobaan login gagal terhadap {entity} dalam 10 menit sebelum ada login sukses. "
-                        "Periksa apakah akun yang dipakai memang sah."
+                        f"{fails} failed login attempts for {entity} in the 10 minutes before a successful login. "
+                        "Check whether the account that logged in is legitimate."
                     ),
                     "dedupe_key": f"{agent_id}|correlation|auth_brute_then_success|{entity}",
                 }
@@ -68,10 +68,10 @@ def correlate(store: Store, event: dict) -> list[dict]:
                         "category": "correlation",
                         "severity": "MEDIUM",
                         "entity_id": entity,
-                        "title": f"Probing HTTP lalu respons sukses dari {entity}",
+                        "title": f"HTTP probing then a successful response from {entity}",
                         "description": (
-                            f"{probes} respons 4xx dari {entity} dalam 5 menit sebelum respons {match.group(1)}xx. "
-                            "Cek apakah ada path yang berhasil diakses."
+                            f"{probes} 4xx responses from {entity} in the 5 minutes before a {match.group(1)}xx response. "
+                            "Check which path was reached successfully."
                         ),
                         "dedupe_key": f"{agent_id}|correlation|http_probe_then_success|{entity}",
                     }
@@ -91,10 +91,10 @@ def correlate(store: Store, event: dict) -> list[dict]:
                     "category": "correlation",
                     "severity": "MEDIUM",
                     "entity_id": entity or agent_id,
-                    "title": f"Perubahan file lalu eksekusi proses di {agent_id}",
+                    "title": f"File change then process execution on {agent_id}",
                     "description": (
-                        f"{changes} perubahan file tercatat dalam 15 menit sebelum eksekusi proses ini. "
-                        "Cocokkan path yang berubah dengan perintah yang dijalankan."
+                        f"{changes} file changes were recorded in the 15 minutes before this process ran. "
+                        "Compare the changed paths with the command that ran."
                     ),
                     "dedupe_key": f"{agent_id}|correlation|fim_then_exec|{entity or agent_id}",
                 }

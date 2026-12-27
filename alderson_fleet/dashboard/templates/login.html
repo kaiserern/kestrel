@@ -1,22 +1,20 @@
 <!doctype html>
-<html lang="id">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Masuk · Alderson Fleet</title>
+  <title>Sign in · Alderson Fleet</title>
   <link rel="stylesheet" href="/static/console.css">
 </head>
 <body class="login-body">
   <main class="login-panel">
-    <div class="brand">
+    <div class="login-brand">
       <span class="brand-mark" aria-hidden="true"></span>
-      <div>
-        <div class="brand-name">Alderson Fleet</div>
-        <div class="brand-sub mono">security telemetry · compliance</div>
-      </div>
+      <span class="brand-name">Alderson Fleet</span>
+      <p class="login-lead">Sign in to see what needs attention on your servers, and to show auditors the work is done.</p>
     </div>
-    {% if error == '1' %}<div class="flash err" role="alert">Username atau password salah.</div>{% endif %}
-    {% if error == 'csrf' %}<div class="flash err" role="alert">Sesi login tidak valid, coba lagi.</div>{% endif %}
+    {% if error == '1' %}<div class="flash err" role="alert">That username and password do not match. Try again.</div>{% endif %}
+    {% if error == 'csrf' %}<div class="flash err" role="alert">Your sign-in page expired. Reload and try again.</div>{% endif %}
     <form method="post" action="/login" class="login-form" autocomplete="on">
       <input type="hidden" name="precsrf" value="{{ precsrf }}">
       <input type="hidden" name="next" value="{{ next }}">
@@ -24,9 +22,9 @@
       <input id="u" name="username" class="input" required autofocus autocapitalize="none" spellcheck="false">
       <label for="p" class="field-label">Password</label>
       <input id="p" name="password" type="password" class="input" required minlength="12">
-      <button class="btn btn-primary" type="submit">Masuk</button>
+      <button class="btn btn-primary" type="submit" style="margin-top:10px">Sign in</button>
     </form>
-    <p class="login-note muted">Akses tercatat di audit log. Password minimal 12 karakter, mengandung huruf dan angka.</p>
+    <p class="login-note">Every sign-in is written to the audit log. Passwords need at least 12 characters with letters and numbers.</p>
   </main>
 </body>
 </html>

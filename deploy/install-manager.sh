@@ -1,19 +1,21 @@
 #!/usr/bin/env bash
-# Install / update Alderson Fleet manager on this host.
-# Run as root. Usage:
-#   sudo deploy/install-manager.sh --pg-dsn "postgresql://..." [--sidecar-url http://127.0.0.1:8097] \
-#        --admin-password '...' [--site office] [--tenant fleet] [--port 8100] [--prefix /opt/alderson-fleet]
+# Install or update the Alderson Fleet manager on this host (RHEL 9 / Ubuntu 24.04).
+# Run as root:
+#   sudo deploy/install-manager.sh --pg-dsn "postgresql://user:***@127.0.0.1:5432/alderson_fleet" \
+#        --admin-password 'AdminPassword12+' [--sidecar-url http://127.0.0.1:8097] \
+#        [--site office] [--tenant fleet] [--port 8100] [--prefix /opt/alderson-fleet]
+# Existing /etc/alderson-fleet/manager.env keys that are not passed as flags are kept.
 set -euo pipefail
 
 PREFIX=/opt/alderson-fleet
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PG_DSN="${ALDFLEET_PG_DSN:-}"
-SIDECAR_URL="http://127.0.0.1:8097"
-SITE="office"
-TENANT="fleet"
+SIDECAR_URL="${ALDFLEET_SIDECAR_URL:-http://127.0.0.1:8097}"
+SITE="${ALDFLEET_SITE:-office}"
+TENANT="${ALDFLEET_TENANT:-fleet}"
 ADMIN_USER="admin"
 ADMIN_PASSWORD="${ALDFLEET_ADMIN_PASSWORD:-}"
-PORT="8100"
+PORT="${ALDFLEET_PORT:-8100}"
 WHEELS=""
 
 while [[ $# -gt 0 ]]; do
@@ -28,29 +30,29 @@ while [[ $# -gt 0 ]]; do
     --admin-password) ADMIN_PASSWORD="$2"; shift 2;;
     --port) PORT="$2"; shift 2;;
     --wheels) WHEELS="$2"; shift 2;;
-    -h|--help) sed -n '2,6p' "$0"; exit 0;;
-    *) echo "argumen tidak dikenal: $1" >&2; exit 2;;
+    -h|--help) sed -n '2,8p' "$0"; exit 0;;
+    *) echo "unknown argument: $1" >&2; exit 2;;
   esac
 done
 
-if [[ "$(id -u)" -ne 0 ]]; then echo "jalankan sebagai root" >&2; exit 1; fi
-if [[ -z "$PG_DSN" ]]; then echo "--pg-dsn wajib (atau env ALDFLEET_PG_DSN)" >&2; exit 2; fi
-if [[ -z "$ADMIN_PASSWORD" ]]; then echo "--admin-password wajib (atau env ALDFLEET_ADMIN_PASSWORD)" >&2; exit 2; fi
+if [[ "$(id -u)" -ne 0 ]]; then echo "run as root" >&2; exit 1; fi
+if [[ -z "$PG_DSN" ]]; then echo "--pg-dsn is required (or set ALDFLEET_PG_DSN)" >&2; exit 2; fi
+if [[ -z "$ADMIN_PASSWORD" ]]; then echo "--admin-password is required (or set ALDFLEET_ADMIN_PASSWORD)" >&2; exit 2; fi
 if [[ ${#ADMIN_PASSWORD} -lt 12 ]] || [[ ! "$ADMIN_PASSWORD" =~ [[:alpha:]] ]] || [[ ! "$ADMIN_PASSWORD" =~ [[:digit:]] ]]; then
-  echo "password admin minimal 12 karakter, harus ada huruf dan angka" >&2; exit 2
+  echo "admin password needs at least 12 characters with letters and digits" >&2; exit 2
 fi
 
 PYTHON_BIN="${PYTHON_BIN:-python3}"
-command -v "$PYTHON_BIN" >/dev/null || { echo "python3 tidak ada" >&2; exit 1; }
+command -v "$PYTHON_BIN" >/dev/null || { echo "python3 not found" >&2; exit 1; }
 "$PYTHON_BIN" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' || {
-  echo "butuh Python 3.11+ (RHEL 9: dnf install python3.12 python3.12-pip lalu PYTHON_BIN=python3.12)" >&2; exit 1; }
+  echo "Python 3.11+ is required (RHEL 9: dnf install python3.12 python3.12-pip, then PYTHON_BIN=python3.12)" >&2; exit 1; }
 
-echo "[1/6] copy kode ke $PREFIX"
+echo "[1/6] copying code to $PREFIX"
 install -d -m 0755 "$PREFIX"
 ( cd "$SRC" && tar --exclude=.venv --exclude=.git --exclude=__pycache__ --exclude=.pytest_cache \
-    --exclude=.env.local --exclude='*.pyc' -cf - . ) | ( cd "$PREFIX" && tar -xf - )
+    --exclude=.env.local --exclude='*.pyc' --exclude=.agents -cf - . ) | ( cd "$PREFIX" && tar -xf - )
 
-echo "[2/6] venv + dependencies"
+echo "[2/6] virtualenv + dependencies"
 if [[ ! -x "$PREFIX/.venv/bin/python" ]]; then "$PYTHON_BIN" -m venv "$PREFIX/.venv"; fi
 if [[ -n "$WHEELS" ]]; then
   "$PREFIX/.venv/bin/pip" install --quiet --no-index --find-links "$WHEELS" -r "$PREFIX/requirements.txt"
@@ -59,23 +61,30 @@ else
 fi
 
 echo "[3/6] environment file /etc/alderson-fleet/manager.env"
-install -d -m 0750 /etc/alderson-fleet
-install -d -m 0750 /var/backups/alderson-fleet /var/lib/alderson-fleet
+install -d -m 0750 /etc/alderson-fleet /var/backups/alderson-fleet /var/lib/alderson-fleet
+ENV_FILE=/etc/alderson-fleet/manager.env
+declare -A KV=()
+if [[ -f "$ENV_FILE" ]]; then
+  while IFS= read -r line; do
+    [[ "$line" =~ ^[A-Z_]+= ]] || continue
+    KV["${line%%=*}"]="${line#*=}"
+  done < "$ENV_FILE"
+fi
+KV[ALDFLEET_PG_DSN]="$PG_DSN"
+KV[ALDFLEET_SIDECAR_URL]="$SIDECAR_URL"
+KV[ALDFLEET_SITE]="$SITE"
+KV[ALDFLEET_TENANT]="$TENANT"
+KV[ALDFLEET_EVENT_RETENTION_DAYS]="${KV[ALDFLEET_EVENT_RETENTION_DAYS]:-${ALDFLEET_EVENT_RETENTION_DAYS:-365}}"
+KV[ALDFLEET_ALERT_RETENTION_DAYS]="${KV[ALDFLEET_ALERT_RETENTION_DAYS]:-${ALDFLEET_ALERT_RETENTION_DAYS:-365}}"
+KV[ALDFLEET_BACKUP_DIR]="${KV[ALDFLEET_BACKUP_DIR]:-/var/backups/alderson-fleet}"
 umask 077
-cat > /etc/alderson-fleet/manager.env <<EOF
-ALDFLEET_PG_DSN=$PG_DSN
-ALDFLEET_SIDECAR_URL=$SIDECAR_URL
-ALDFLEET_SITE=$SITE
-ALDFLEET_TENANT=$TENANT
-ALDFLEET_EVENT_RETENTION_DAYS=${ALDFLEET_EVENT_RETENTION_DAYS:-3}
-ALDFLEET_ALERT_RETENTION_DAYS=${ALDFLEET_ALERT_RETENTION_DAYS:-180}
-ALDFLEET_BACKUP_DIR=/var/backups/alderson-fleet
-EOF
-chmod 0600 /etc/alderson-fleet/manager.env
+: > "$ENV_FILE"
+for k in "${!KV[@]}"; do printf '%s=%s\n' "$k" "${KV[$k]}" >> "$ENV_FILE"; done
+chmod 0600 "$ENV_FILE"
 umask 022
 
-echo "[4/6] migrasi skema + user admin"
-( cd "$PREFIX" && set -a && . /etc/alderson-fleet/manager.env && set +a && \
+echo "[4/6] schema migration + admin user"
+( cd "$PREFIX" && set -a && . "$ENV_FILE" && set +a && \
   ALDFLEET_ADMIN_PASSWORD="$ADMIN_PASSWORD" .venv/bin/python -m alderson_fleet manager create-admin --username "$ADMIN_USER" )
 
 echo "[5/6] systemd unit"
@@ -86,7 +95,13 @@ systemctl daemon-reload
 echo "[6/6] start + health"
 systemctl enable alderson-fleet-manager.service >/dev/null
 systemctl restart alderson-fleet-manager.service >/dev/null
-sleep 2
-systemctl is-active --quiet alderson-fleet-manager.service || { journalctl -u alderson-fleet-manager -n 30 --no-pager; exit 1; }
-curl -fsS --max-time 10 "http://127.0.0.1:$PORT/healthz" >/dev/null || { echo "healthz gagal" >&2; exit 1; }
-echo "OK manager aktif di 127.0.0.1:$PORT (dashboard lewat reverse proxy TLS)"
+for _ in $(seq 1 30); do
+  if curl -fsS --max-time 2 "http://127.0.0.1:$PORT/healthz" >/dev/null 2>&1; then
+    echo "OK: manager is running on http://127.0.0.1:$PORT"
+    exit 0
+  fi
+  sleep 1
+done
+journalctl -u alderson-fleet-manager -n 30 --no-pager
+echo "manager did not become healthy on port $PORT" >&2
+exit 1

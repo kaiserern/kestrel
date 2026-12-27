@@ -171,7 +171,8 @@ def test_retention_purges_old_rows(store, settings):
 def test_digest_text(store, settings):
     aid = _agent(store, settings)
     text = maintenance.daily_digest(store, settings)
-    assert "[ALDERSON FLEET DAILY DIGEST]" in text
-    assert "agent online: 1/1" in text
-    assert "posture pci_dss" in text
+    assert "Alderson Fleet · daily digest" in text
+    assert "Servers reporting in: 1 of 1" in text
+    assert "PCI DSS v4.0" in text
+    assert "Audit readiness" in text
     _ = aid

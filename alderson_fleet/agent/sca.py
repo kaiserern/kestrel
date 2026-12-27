@@ -23,7 +23,7 @@ def load_policy(name_or_path: str) -> dict:
     if not path.exists():
         path = POLICY_DIR / f"{name_or_path}.yaml"
     if not path.exists():
-        raise FileNotFoundError(f"policy {name_or_path} tidak ditemukan")
+        raise FileNotFoundError(f"policy {name_or_path} not found")
     policy = yaml.safe_load(path.read_text(encoding="utf-8"))
     policy["_path"] = str(path)
     policy["_sha256"] = hashlib.sha256(Path(path).read_bytes()).hexdigest()
@@ -66,14 +66,14 @@ def _package_installed(name: str, run=_cmd_runner, tools: list[str] | None = Non
         if rc == 0:
             return True, out.strip()
         if "not installed" in out.lower() or rc == 1:
-            return False, "tidak terinstal"
+            return False, "not installed"
     if "dpkg-query" in tools:
         rc, out = run(["dpkg-query", "-W", "-f=${Status}", name])
         if rc == 0 and "install ok installed" in out:
-            return True, "terinstal"
+            return True, "installed"
         if rc != 0 or "not-installed" in out:
-            return False, "tidak terinstal"
-    return None, "rpm/dpkg tidak tersedia"
+            return False, "not installed"
+    return None, "rpm/dpkg not available"
 
 
 def evaluate(check: dict, root: str = "/", run=_cmd_runner) -> dict:
@@ -82,17 +82,17 @@ def evaluate(check: dict, root: str = "/", run=_cmd_runner) -> dict:
     try:
         if ctype == "file_exists":
             ok = os.path.exists(os.path.join(root, check["path"].lstrip("/")))
-            return {"result": "pass" if ok else "fail", "evidence": f"{check['path']} {'ada' if ok else 'tidak ada'}"}
+            return {"result": "pass" if ok else "fail", "evidence": f"{check['path']} {'exists' if ok else 'missing'}"}
         if ctype == "file_not_exists":
             ok = not os.path.exists(os.path.join(root, check["path"].lstrip("/")))
-            return {"result": "pass" if ok else "fail", "evidence": f"{check['path']} {'tidak ada' if ok else 'ada'}"}
+            return {"result": "pass" if ok else "fail", "evidence": f"{check['path']} {'missing' if ok else 'exists'}"}
         if ctype == "file_regex":
             text = _read(root, check["path"])
             if text is None:
-                return {"result": "fail", "evidence": f"{check['path']} tidak dapat dibaca"}
+                return {"result": "fail", "evidence": f"{check['path']} not readable"}
             match = re.search(check["pattern"], text)
             return {"result": "pass" if match else "fail",
-                    "evidence": f"cocok: {match.group(0).strip()[:120]}" if match else f"tidak ada baris yang cocok di {check['path']}"}
+                    "evidence": f"match: {match.group(0).strip()[:120]}" if match else f"no matching line in {check['path']}"}
         if ctype == "file_glob_regex":
             for candidate in check.get("paths") or []:
                 for path in sorted(glob.glob(os.path.join(root, candidate.lstrip("/")))):
@@ -102,13 +102,13 @@ def evaluate(check: dict, root: str = "/", run=_cmd_runner) -> dict:
                     match = re.search(check["pattern"], text)
                     if match:
                         return {"result": "pass", "evidence": f"{'/' + os.path.relpath(path, root)}: {match.group(0).strip()[:120]}"}
-            return {"result": "fail", "evidence": f"tidak ada kecocokan pada {', '.join(check.get('paths') or [])[:200]}"}
+            return {"result": "fail", "evidence": f"no match in {', '.join(check.get('paths') or [])[:200]}"}
         if ctype == "file_mode":
             full = os.path.join(root, check["path"].lstrip("/"))
             try:
                 st = os.stat(full)
             except OSError:
-                return {"result": "fail", "evidence": f"{check['path']} tidak ada"}
+                return {"result": "fail", "evidence": f"{check['path']} missing"}
             mode = stat.S_IMODE(st.st_mode)
             max_mode = int(str(check.get("max_mode", "0777")), 8)
             mode_ok = (mode & ~max_mode) == 0
@@ -122,23 +122,23 @@ def evaluate(check: dict, root: str = "/", run=_cmd_runner) -> dict:
                 owner_ok = owner_name == check["owner"]
             ok = mode_ok and owner_ok
             return {"result": "pass" if ok else "fail",
-                    "evidence": f"mode {oct(mode)[2:].zfill(4)} (maks {check.get('max_mode')}), owner {owner_name or st.st_uid}"}
+                    "evidence": f"mode {oct(mode)[2:].zfill(4)} (max {check.get('max_mode')}), owner {owner_name or st.st_uid}"}
         if ctype == "pam_contains":
             for name in check.get("files") or ["system-auth"]:
                 text = _read(root, f"/etc/pam.d/{name}")
                 if text and re.search(check["pattern"], text):
-                    return {"result": "pass", "evidence": f"/etc/pam.d/{name} cocok"}
-            return {"result": "fail", "evidence": "tidak ada file PAM yang cocok"}
+                    return {"result": "pass", "evidence": f"/etc/pam.d/{name} matched"}
+            return {"result": "fail", "evidence": "no matching PAM file"}
         if ctype == "passwd_uid0_unique":
             text = _read(root, "/etc/passwd") or ""
             uid0 = [line.split(":")[0] for line in text.splitlines() if len(line.split(":")) > 2 and line.split(":")[2] == "0"]
             ok = uid0 == ["root"]
-            return {"result": "pass" if ok else "fail", "evidence": f"akun UID 0: {', '.join(uid0) or '-'}"}
+            return {"result": "pass" if ok else "fail", "evidence": f"UID 0 accounts: {', '.join(uid0) or '-'}"}
         if ctype == "shadow_no_empty":
             text = _read(root, "/etc/shadow") or ""
             empty = [line.split(":")[0] for line in text.splitlines() if len(line.split(":")) > 1 and line.split(":")[1] == ""]
             ok = not empty
-            return {"result": "pass" if ok else "fail", "evidence": f"akun tanpa hash: {', '.join(empty[:10]) or '-'}"}
+            return {"result": "pass" if ok else "fail", "evidence": f"accounts without a password hash: {', '.join(empty[:10]) or '-'}"}
         if ctype in ("package_installed", "package_not_installed"):
             installed, detail = _package_installed(check["package"], run)
             if installed is None:
@@ -157,7 +157,7 @@ def evaluate(check: dict, root: str = "/", run=_cmd_runner) -> dict:
             else:
                 text = _read("/", proc_path)
             if text is None:
-                return {"result": "fail", "evidence": f"{proc_path} tidak dapat dibaca"}
+                return {"result": "fail", "evidence": f"{proc_path} not readable"}
             ok = text.strip() == str(check["value"])
             return {"result": "pass" if ok else "fail", "evidence": f"{check['key']} = {text.strip()}"}
         if ctype == "selinux_enforcing":
@@ -173,7 +173,7 @@ def evaluate(check: dict, root: str = "/", run=_cmd_runner) -> dict:
             text = _read(root, "/proc/mounts") or ""
             mounts = {line.split()[1] for line in text.splitlines() if len(line.split()) > 1}
             ok = check["path"] in mounts
-            return {"result": "pass" if ok else "fail", "evidence": f"mount point {check['path']}: {'ada' if ok else 'tidak ada'}"}
+            return {"result": "pass" if ok else "fail", "evidence": f"mount point {check['path']}: {'present' if ok else 'missing'}"}
         if ctype == "dir_regex_any":
             base = os.path.join(root, check["dir"].lstrip("/"))
             found = ""
@@ -183,8 +183,8 @@ def evaluate(check: dict, root: str = "/", run=_cmd_runner) -> dict:
                     if text and re.search(check["pattern"], text):
                         found = name
                         break
-            return {"result": "pass" if found else "fail", "evidence": f"cocok di {check['dir']}/{found}" if found else f"tidak ada kecocokan di {check['dir']}"}
-        return {"result": "fail", "evidence": f"tipe check tidak dikenal: {ctype}"}
+            return {"result": "pass" if found else "fail", "evidence": f"match in {check['dir']}/{found}" if found else f"no match in {check['dir']}"}
+        return {"result": "fail", "evidence": f"unknown check type: {ctype}"}
     except Exception as exc:  # noqa: BLE001
         return {"result": "fail", "evidence": f"error evaluasi: {type(exc).__name__}: {exc}"[:300]}
 

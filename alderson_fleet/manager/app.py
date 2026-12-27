@@ -50,7 +50,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
         if value is None:
             return "-"
         if hasattr(value, "strftime"):
-            return value.strftime("%Y-%m-%d %H:%M UTC")
+            return value.strftime("%d %b %Y, %H:%M UTC")
         return str(value)
 
     def _fmt_ago(value):
@@ -60,16 +60,52 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
             delta = (utcnow() - value).total_seconds()
         except Exception:  # noqa: BLE001
             return str(value)
+        if delta < 0:
+            delta = 0
         if delta < 60:
-            return f"{int(delta)}s lalu"
+            return f"{int(delta)}s ago"
         if delta < 3600:
-            return f"{int(delta / 60)}m lalu"
+            return f"{int(delta / 60)}m ago"
         if delta < 86400:
-            return f"{int(delta / 3600)}j lalu"
-        return f"{int(delta / 86400)}h lalu"
+            return f"{int(delta / 3600)}h ago"
+        return f"{int(delta / 86400)}d ago"
+
+    NUM_WORDS = {0: "No", 1: "One", 2: "Two", 3: "Three", 4: "Four", 5: "Five", 6: "Six", 7: "Seven", 8: "Eight", 9: "Nine"}
+
+    def _num_word(n: int) -> str:
+        return NUM_WORDS.get(n, str(n))
+
+    def _plural(n: int) -> str:
+        return "" if n == 1 else "s"
+
+    from .notify import SEVERITY_WORD, category_label
+
+    def _sev_word(value):
+        return SEVERITY_WORD.get(str(value or "").upper(), str(value or ""))
+
+    def _fmt_num(value):
+        try:
+            return f"{int(value):,}"
+        except (TypeError, ValueError):
+            return str(value or "")
 
     templates.env.filters["ts"] = _fmt_ts
     templates.env.filters["ago"] = _fmt_ago
+    templates.env.filters["sev_word"] = _sev_word
+    templates.env.filters["cat_label"] = category_label
+    templates.env.filters["num"] = _fmt_num
+    templates.env.filters["res_word"] = lambda v: {
+        "pass": "pass", "fail": "fail", "not_verified": "waiting", "not_applicable": "n/a",
+    }.get(str(v), str(v))
+    templates.env.filters["fw_short"] = lambda t: str(t).replace(" Annex A", "").replace(":2022", "").strip()
+    templates.env.filters["surface_label"] = lambda v: {
+        "vuln_scan": "Vulnerable software", "sca": "Configuration checks", "fim": "File changes",
+        "auth": "Sign-in activity", "http": "Web traffic", "audit": "Process execution",
+        "correlation": "Correlated events", "docker": "Containers", "": "Other",
+    }.get(str(v or ""), str(v or "").replace("_", " ").capitalize())
+    templates.env.filters["role_label"] = lambda v: {
+        "admin": "administrator", "analyst": "analyst", "viewer": "viewer",
+    }.get(str(v), str(v))
     if STATIC_DIR.exists():
         app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
@@ -86,11 +122,11 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
 
     def require_role(user: dict, role: str) -> None:
         if not role_at_least(user, role):
-            raise HTTPException(status_code=403, detail="role tidak cukup")
+            raise HTTPException(status_code=403, detail="insufficient role")
 
     def check_csrf(request: Request, user: dict, token: str) -> None:
         if not token or not security.hmac.compare_digest(token, user["csrf_token"]):
-            raise HTTPException(status_code=403, detail="CSRF token tidak valid")
+            raise HTTPException(status_code=403, detail="invalid CSRF token")
 
     def agent_auth(
         x_agent_id: Annotated[str, Header(alias="X-Agent-Id")],
@@ -98,7 +134,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
     ) -> dict:
         agent = agent_svc.authenticate(store, x_agent_id, x_agent_secret)
         if not agent:
-            raise HTTPException(status_code=401, detail="agent tidak terautentikasi")
+            raise HTTPException(status_code=401, detail="agent not authenticated")
         return agent
 
     def client_ip(request: Request) -> str:
@@ -167,14 +203,14 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
         try:
             return json.loads(body.decode("utf-8"))
         except Exception as exc:  # noqa: BLE001
-            raise HTTPException(status_code=400, detail=f"json tidak valid: {exc}")
+            raise HTTPException(status_code=400, detail=f"invalid json: {exc}")
 
     @app.post("/v1/ingest")
     async def ingest_route(request: Request, agent: dict = Depends(agent_auth)):
         payload = await _read_json(request)
         events = payload.get("events") or []
         if not isinstance(events, list):
-            raise HTTPException(status_code=400, detail="events harus list")
+            raise HTTPException(status_code=400, detail="events must be a list")
         return ingest_events(store, settings, sidecar, agent["agent_id"], events)
 
     @app.post("/v1/report/{kind}")
@@ -194,7 +230,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
                 return reports.report_vulns(store, settings, aid, payload)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
-        raise HTTPException(status_code=404, detail="jenis laporan tidak dikenal")
+        raise HTTPException(status_code=404, detail="unknown report type")
 
     # ------------------------------------------------------------------ operator auth
     @app.get("/login", response_class=HTMLResponse)
@@ -244,6 +280,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
             "notice": request.query_params.get("notice", ""),
             "error": request.query_params.get("error", ""),
             "path": request.url.path,
+            "today": utcnow().strftime("%A, %d %B %Y"),
         }
         base.update(ctx)
         return templates.TemplateResponse(request, name, base, status_code=status_code)
@@ -297,7 +334,8 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
     @app.get("/fleet", response_class=HTMLResponse)
     def fleet_page(request: Request):
         user = require_page_user(request)
-        rows = _fleet_rows()
+        # revoked agents stay in Settings; Today only lists servers that are still part of the fleet
+        rows = [r for r in _fleet_rows() if r["status"] != "revoked"]
         summary = {
             "total": len(rows),
             "online": sum(1 for r in rows if r["derived_status"] == "online"),
@@ -311,13 +349,79 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
             "SELECT surface, count(*) AS n FROM alerts WHERE ts > now() - interval '24 hours' GROUP BY surface "
             "ORDER BY n DESC LIMIT 8"
         )
-        return page(request, "fleet.html", {"agents": rows, "summary": summary, "rollup": rollup})
+        needs: list[dict] = []
+        fresh_alerts = store.query(
+            "SELECT a.id, a.ts, a.severity, a.title, a.category, a.agent_id, a.case_id, ag.host "
+            "FROM alerts a LEFT JOIN agents ag ON ag.agent_id = a.agent_id "
+            "WHERE a.status = 'new' AND a.severity IN ('CRITICAL', 'HIGH') ORDER BY a.ts DESC LIMIT 5"
+        )
+        for a in fresh_alerts:
+            needs.append(
+                {
+                    "marker": "[!]",
+                    "tone": "bad" if a["severity"] == "CRITICAL" else "warn",
+                    "text": a["title"],
+                    "meta": f"{a['host'] or a['agent_id']} · {_fmt_ago(a['ts'])}"
+                    + (f" · case #{a['case_id']}" if a["case_id"] else ""),
+                    "href": f"/alerts?agent={a['agent_id']}",
+                    "action": "Review alert",
+                }
+            )
+        quiet = [r for r in rows if r["derived_status"] == "offline"]
+        for r in quiet[:3]:
+            needs.append(
+                {
+                    "marker": "[–]",
+                    "tone": "warn",
+                    "text": f"{r['host']} has gone quiet",
+                    "meta": f"last heard {_fmt_ago(r['last_seen_at'])} · group {r['group_name']}",
+                    "href": f"/hosts/{r['agent_id']}",
+                    "action": "Check server",
+                }
+            )
+        if summary["total"] == 0:
+            voice = "No servers are connected yet."
+            voice_note = "Create an enrollment token, install the agent on your first VM, and it will appear here within a minute."
+        elif needs:
+            voice = f"{_num_word(len(needs))} thing{_plural(len(needs))} need{'s' if len(needs) == 1 else ''} a look."
+            voice_note = (
+                f"{summary['online']} of {summary['total']} servers reported in. "
+                f"{summary['alerts_24h']} alert{_plural(summary['alerts_24h'])} arrived in the last 24 hours."
+            )
+        else:
+            voice = "Everything is quiet."
+            voice_note = (
+                f"All {summary['total']} server{_plural(summary['total'])} reported in. "
+                f"No new alerts are waiting for you."
+            )
+        proof = [
+            {"id": fw["framework"], "title": fw["title"], "summary": fw["summary"]}
+            for fw in compliance_svc.posture(store, settings)["frameworks"]
+        ]
+        if proof and proof[0]["summary"].get("fail", 0):
+            voice_note += (
+                f" {_num_word(proof[0]['summary']['fail'])} audit requirement"
+                f"{_plural(proof[0]['summary']['fail'])} still need work."
+            )
+        return page(
+            request,
+            "fleet.html",
+            {
+                "agents": rows,
+                "summary": summary,
+                "rollup": rollup,
+                "needs": needs,
+                "voice": voice,
+                "voice_note": voice_note,
+                "proof": proof,
+            },
+        )
 
     @app.get("/hosts/{agent_id}", response_class=HTMLResponse)
     def host_page(request: Request, agent_id: str):
         row = next((r for r in _fleet_rows() if r["agent_id"] == agent_id), None)
         if not row:
-            raise HTTPException(status_code=404, detail="host tidak ditemukan")
+            raise HTTPException(status_code=404, detail="host not found")
         cfg = agent_svc.group_config(store, agent_id)
         sca = compliance_svc.agent_sca_detail(store, agent_id)
         alerts = store.query(
@@ -341,11 +445,23 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
             (agent_id,),
         )
         fim_count = store.scalar("SELECT count(*) FROM fim_baseline WHERE agent_id = %s", (agent_id,))
+        status = row["derived_status"]
+        if status == "online":
+            host_voice = f"{row['host']} is online and reporting."
+            host_note = f"Last heard from {_fmt_ago(row['last_seen_at'])}."
+        elif status == "revoked":
+            host_voice = f"{row['host']} was removed from the fleet."
+            host_note = "Its agent can no longer send data. Re-enroll it to bring it back."
+        else:
+            host_voice = f"{row['host']} has gone quiet."
+            host_note = f"Last heard from {_fmt_ago(row['last_seen_at'])}. Check that the agent service is still running."
         return page(
             request,
             "host.html",
             {
                 "host": row,
+                "host_voice": host_voice,
+                "host_note": host_note,
                 "cfg": cfg,
                 "sca": sca,
                 "alerts": alerts,
@@ -364,21 +480,22 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
         user = require_page_user(request)
         where, params = [], []
         if status:
-            where.append("status = %s"); params.append(status)
+            where.append("a.status = %s"); params.append(status)
         if severity:
-            where.append("severity = %s"); params.append(severity)
+            where.append("a.severity = %s"); params.append(severity)
         if category:
-            where.append("category = %s"); params.append(category)
+            where.append("a.category = %s"); params.append(category)
         if agent:
-            where.append("agent_id = %s"); params.append(agent)
+            where.append("a.agent_id = %s"); params.append(agent)
         if q:
-            where.append("(title ILIKE %s OR raw ILIKE %s OR entity_id ILIKE %s)"); params += [f"%{q}%"] * 3
+            where.append("(a.title ILIKE %s OR a.raw ILIKE %s OR a.entity_id ILIKE %s)"); params += [f"%{q}%"] * 3
         clause = ("WHERE " + " AND ".join(where)) if where else ""
         per_page = 60
-        total = int(store.scalar(f"SELECT count(*) FROM alerts {clause}", tuple(params)) or 0)
+        total = int(store.scalar(f"SELECT count(*) FROM alerts a {clause}", tuple(params)) or 0)
         rows = store.query(
-            f"SELECT id, ts, agent_id, severity, title, status, category, entity_id, tier, case_id "
-            f"FROM alerts {clause} ORDER BY ts DESC LIMIT {per_page} OFFSET {(max(page_no, 1) - 1) * per_page}",
+            f"SELECT a.id, a.ts, a.agent_id, ag.host, a.severity, a.title, a.status, a.category, a.entity_id, a.tier, a.case_id "
+            f"FROM alerts a LEFT JOIN agents ag ON ag.agent_id = a.agent_id {clause} "
+            f"ORDER BY a.ts DESC LIMIT {per_page} OFFSET {(max(page_no, 1) - 1) * per_page}",
             tuple(params),
         )
         cats = store.query("SELECT DISTINCT category FROM alerts ORDER BY category")
@@ -399,7 +516,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
         require_role(user, "analyst")
         row = store.query_one("SELECT id, status, agent_id, case_id FROM alerts WHERE id = %s", (alert_id,))
         if not row:
-            raise HTTPException(status_code=404, detail="alert tidak ditemukan")
+            raise HTTPException(status_code=404, detail="alert not found")
         mapping = {
             "ack": ("acked", "ack_at = now(), ack_by = %s"),
             "false_positive": ("false_positive", "ack_at = coalesce(ack_at, now()), ack_by = %s"),
@@ -408,7 +525,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
             "reopen": ("new", "resolved_at = NULL, resolved_by = %s"),
         }
         if action not in mapping:
-            raise HTTPException(status_code=400, detail="aksi tidak dikenal")
+            raise HTTPException(status_code=400, detail="unknown action")
         new_status, expr = mapping[action]
         if action == "snooze":
             store.execute(
@@ -449,7 +566,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
         user = require_page_user(request)
         case = store.query_one("SELECT * FROM cases WHERE id = %s", (case_id,))
         if not case:
-            raise HTTPException(status_code=404, detail="kasus tidak ditemukan")
+            raise HTTPException(status_code=404, detail="case not found")
         notes = store.query("SELECT ts, author, note FROM case_notes WHERE case_id = %s ORDER BY id", (case_id,))
         alerts = store.query(
             "SELECT a.id, a.ts, a.severity, a.title, a.status, a.agent_id, a.raw FROM case_alerts ca "
@@ -490,7 +607,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
                 (case_id,),
             )
         else:
-            raise HTTPException(status_code=400, detail="aksi tidak dikenal")
+            raise HTTPException(status_code=400, detail="unknown action")
         log_action(store, f"case.{action}", actor=user["username"], ip=client_ip(request), object=str(case_id))
         return RedirectResponse(f"/cases/{case_id}", status_code=303)
 
@@ -501,10 +618,29 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
         fws = compliance_svc.load_frameworks()
         selected = framework if framework in fws else (settings.frameworks[0] if settings.frameworks else next(iter(fws)))
         post = compliance_svc.posture(store, settings, selected)
+        s = post["summary"]
+        if s.get("fail", 0):
+            comp_voice = f"{_num_word(s['fail'])} requirement{_plural(s['fail'])} still need{'' if s['fail'] != 1 else 's'} work."
+        elif s.get("not_verified", 0):
+            comp_voice = f"{_num_word(s['not_verified'])} requirement{_plural(s['not_verified'])} are waiting for fresh data."
+        elif s.get("pass", 0):
+            comp_voice = "Every requirement has evidence behind it."
+        else:
+            comp_voice = "No controls are mapped yet."
+        comp_note = (
+            f"{s.get('pass', 0)} pass · {s.get('fail', 0)} fail · "
+            f"{s.get('not_verified', 0)} waiting for data · {s.get('not_applicable', 0)} not applicable"
+        )
         return page(
             request,
             "compliance.html",
-            {"framework": selected, "frameworks": [{"id": k, "title": v.get("title", k)} for k, v in fws.items()], "post": post},
+            {
+                "framework": selected,
+                "frameworks": [{"id": k, "title": v.get("title", k)} for k, v in fws.items()],
+                "post": post,
+                "comp_voice": comp_voice,
+                "comp_note": comp_note,
+            },
         )
 
     @app.get("/compliance/export.csv")
@@ -563,10 +699,25 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
             "new_token": request.query_params.get("new_token", ""),
             "new_secret": request.query_params.get("new_secret", ""),
         }
+        manager_url = settings.dashboard_url or "https://manager.example.internal"
+        install_cmd = (
+            "sudo bash deploy/install-agent.sh \\\n"
+            f"  --manager-url {manager_url} \\\n"
+            "  --enroll-token <TOKEN> \\\n"
+            "  --host \"$(hostname -s)\""
+        )
         return page(
             request,
             "settings.html",
-            {"groups": groups, "tokens": tokens, "users": users, "agents": agents, "state": state, "roles": ROLES},
+            {
+                "groups": groups,
+                "tokens": tokens,
+                "users": users,
+                "agents": agents,
+                "state": state,
+                "roles": ROLES,
+                "install_cmd": install_cmd,
+            },
         )
 
     @app.post("/settings/token")
@@ -585,11 +736,11 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
         try:
             parsed = json.loads(config_text)
             if not isinstance(parsed, dict):
-                raise ValueError("config harus object JSON")
+                raise ValueError("config must be a JSON object")
         except Exception as exc:  # noqa: BLE001
             return RedirectResponse(f"/settings?error={str(exc)[:120]}", status_code=303)
         agent_svc.set_group_config(store, group.strip() or "default", parsed, actor=user["username"], ip=client_ip(request))
-        return RedirectResponse("/settings?notice=group+config+tersimpan", status_code=303)
+        return RedirectResponse("/settings?notice=group+config+saved", status_code=303)
 
     @app.post("/settings/user")
     def settings_user(request: Request, username: str = Form(...), password: str = Form(...), role: str = Form("viewer"),
@@ -599,7 +750,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
         require_role(user, "admin")
         err = security.password_policy_error(password)
         if err or role not in ROLES:
-            return RedirectResponse(f"/settings?error={err or 'role tidak dikenal'}", status_code=303)
+            return RedirectResponse(f"/settings?error={err or 'unknown role'}", status_code=303)
         try:
             store.execute(
                 "INSERT INTO users(username, password_hash, role) VALUES (%s, %s, %s)",
@@ -608,7 +759,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
         except Exception:  # duplicate username
             return RedirectResponse("/settings?error=username+sudah+ada", status_code=303)
         log_action(store, "user.create", actor=user["username"], ip=client_ip(request), object=username, detail={"role": role})
-        return RedirectResponse("/settings?notice=user+dibuat", status_code=303)
+        return RedirectResponse("/settings?notice=user+created", status_code=303)
 
     @app.post("/settings/user/{user_id}/password")
     def settings_user_password(request: Request, user_id: int, password: str = Form(...), csrf: str = Form("")):
@@ -621,7 +772,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
         store.execute("UPDATE users SET password_hash = %s WHERE id = %s", (security.hash_password(password), user_id))
         store.execute("DELETE FROM sessions WHERE user_id = %s", (user_id,))
         log_action(store, "user.password_reset", actor=user["username"], ip=client_ip(request), object=str(user_id))
-        return RedirectResponse("/settings?notice=password+diganti", status_code=303)
+        return RedirectResponse("/settings?notice=password+changed", status_code=303)
 
     @app.post("/settings/agent/{agent_id}/revoke")
     def settings_revoke(request: Request, agent_id: str, csrf: str = Form("")):
@@ -629,7 +780,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
         check_csrf(request, user, csrf)
         require_role(user, "admin")
         agent_svc.revoke_agent(store, agent_id, actor=user["username"], ip=client_ip(request))
-        return RedirectResponse(f"/hosts/{agent_id}?notice=agent+dicabut", status_code=303)
+        return RedirectResponse(f"/hosts/{agent_id}?notice=agent+revoked", status_code=303)
 
     @app.post("/settings/agent/{agent_id}/rotate")
     def settings_rotate(request: Request, agent_id: str, csrf: str = Form("")):
@@ -646,23 +797,23 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
         require_role(user, "admin")
         if action == "retention":
             counts = maintenance.run_retention(store, settings)
-            return RedirectResponse(f"/settings?notice=retention+selesai+{json.dumps(counts)[:200]}", status_code=303)
+            return RedirectResponse(f"/settings?notice=retention+done+{json.dumps(counts)[:200]}", status_code=303)
         if action == "backup":
             try:
                 out = maintenance.backup_now(settings)
             except Exception as exc:  # noqa: BLE001
-                return RedirectResponse(f"/settings?error=backup+gagal:+{str(exc)[:150]}", status_code=303)
+                return RedirectResponse(f"/settings?error=backup+failed:+{str(exc)[:150]}", status_code=303)
             log_action(store, "backup.run", actor=user["username"], ip=client_ip(request), object=out["file"])
             return RedirectResponse(f"/settings?notice=backup+ok+{out['bytes']}+bytes", status_code=303)
         if action == "restore_drill":
             try:
                 out = maintenance.restore_drill(settings)
             except Exception as exc:  # noqa: BLE001
-                return RedirectResponse(f"/settings?error=restore+gagal:+{str(exc)[:150]}", status_code=303)
+                return RedirectResponse(f"/settings?error=restore+failed:+{str(exc)[:150]}", status_code=303)
             log_action(store, "restore.drill", actor=user["username"], ip=client_ip(request), object=out["dump"],
                        detail={"match": out["match"]})
             return RedirectResponse(f"/settings?notice=restore+drill+match={out['match']}", status_code=303)
-        raise HTTPException(status_code=400, detail="aksi tidak dikenal")
+        raise HTTPException(status_code=400, detail="unknown action")
 
     # ------------------------------------------------------------------ host tasks / active response
     @app.post("/hosts/{agent_id}/task")
@@ -672,9 +823,9 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
         require_role(user, "analyst")
         allowed = {"sca_scan", "fim_scan", "vuln_scan", "inventory"}
         if task_type not in allowed:
-            raise HTTPException(status_code=400, detail="task tidak dikenal")
+            raise HTTPException(status_code=400, detail="unknown task")
         agent_svc.create_task(store, agent_id, task_type, {}, created_by=user["username"], ip=client_ip(request))
-        return RedirectResponse(f"/hosts/{agent_id}?notice=task+{task_type}+dibuat", status_code=303)
+        return RedirectResponse(f"/hosts/{agent_id}?notice=task+{task_type}+queued", status_code=303)
 
     @app.post("/hosts/{agent_id}/response")
     def host_response(request: Request, agent_id: str, target: str = Form(""), ttl_sec: int = Form(300), csrf: str = Form("")):
@@ -684,9 +835,9 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
         cfg = agent_svc.group_config(store, agent_id).get("config") or {}
         ar = cfg.get("active_response") or {}
         if not ar.get("enabled"):
-            raise HTTPException(status_code=403, detail="active response tidak diizinkan untuk grup ini")
+            raise HTTPException(status_code=403, detail="active response is not allowed for this group")
         if "block_ip" not in (ar.get("allowed_actions") or []):
-            raise HTTPException(status_code=403, detail="block_ip tidak diizinkan")
+            raise HTTPException(status_code=403, detail="block_ip is not allowed")
         max_ttl = int(ar.get("max_ttl_sec") or 900)
         ttl_sec = max(30, min(int(ttl_sec or 300), max_ttl))
         import ipaddress
@@ -696,7 +847,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
             if not addr.is_global:
                 raise ValueError("bukan IP publik")
         except ValueError as exc:
-            raise HTTPException(status_code=400, detail=f"target tidak valid: {exc}")
+            raise HTTPException(status_code=400, detail=f"invalid target: {exc}")
         action = store.insert(
             "INSERT INTO response_actions(agent_id, action, target, ttl_sec, actor, status) "
             "VALUES (%s, 'block_ip', %s, %s, %s, 'dispatched')",
@@ -709,7 +860,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
         )
         log_action(store, "response.block_ip", actor=user["username"], ip=client_ip(request), object=f"{agent_id}/{addr}",
                    detail={"ttl": ttl_sec})
-        return RedirectResponse(f"/hosts/{agent_id}?notice=block+IP+dikirim", status_code=303)
+        return RedirectResponse(f"/hosts/{agent_id}?notice=block+IP+sent", status_code=303)
 
     # ------------------------------------------------------------------ JSON api for tooling
     @app.get("/api/summary")

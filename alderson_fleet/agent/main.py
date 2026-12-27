@@ -186,7 +186,7 @@ class Agent:
         if self.cfg.agent_id and self.cfg.secret:
             return
         if not self.cfg.enroll_token:
-            raise RuntimeError("agent belum terdaftar dan enroll_token kosong")
+            raise RuntimeError("agent not enrolled and enroll_token is empty")
         out = self.client.enroll(self.cfg.enroll_token)
         self.cfg.agent_id = out["agent_id"]
         self.cfg.secret = out["secret"]
@@ -207,7 +207,7 @@ class Agent:
             try:
                 self.cfg.save(self.cfg_path)
             except OSError as exc:
-                self.log(f"config tersimpan di memori, gagal menulis {self.cfg_path}: {exc}")
+                self.log(f"config kept in memory; could not write {self.cfg_path}: {exc}")
             self.log(f"config updated rev={rev} group={self.cfg.group}")
 
     def group_cfg(self, section: str) -> dict:
@@ -334,10 +334,10 @@ class Agent:
         try:
             self._fim_watcher = fim.InotifyWatcher(paths, exclude)
         except Exception as exc:  # noqa: BLE001
-            self.log(f"inotify tidak tersedia ({exc}); pakai poll periodik saja")
+            self.log(f"inotify unavailable ({exc}); falling back to periodic polling")
             self._fim_watcher = None
             return
-        self.log(f"inotify watcher aktif untuk {len(self._fim_watcher.wd_to_dir)} direktori")
+        self.log(f"inotify watcher active on {len(self._fim_watcher.wd_to_dir)} directories")
         pending: set[str] = set()
         last_flush = time.time()
         while not self.stop.is_set():
@@ -457,7 +457,7 @@ class Agent:
                     result = self.execute_active_response(payload)
                     status = "done" if result.get("ok") else "failed"
                 else:
-                    status, result = "failed", {"error": f"task tidak dikenal: {ttype}"}
+                    status, result = "failed", {"error": f"unknown task: {ttype}"}
             except Exception as exc:  # noqa: BLE001
                 status, result = "failed", {"error": f"{type(exc).__name__}: {exc}"[:300]}
             self.client.task_result(int(task["id"]), status, result, task_type=ttype or "")
@@ -466,7 +466,7 @@ class Agent:
     def execute_active_response(self, payload: dict) -> dict:
         ar = self.group_cfg("active_response")
         if not ar.get("enabled"):
-            return {"ok": False, "error": "active response tidak diizinkan"}
+            return {"ok": False, "error": "active response not allowed"}
         action = payload.get("action")
         max_ttl = int(ar.get("max_ttl_sec") or 900)
         if action == "block_ip":
@@ -474,7 +474,7 @@ class Agent:
         elif action == "unblock_ip":
             out = active.unblock_ip(str(payload.get("target") or ""))
         else:
-            out = {"ok": False, "error": "aksi tidak didukung"}
+            out = {"ok": False, "error": "action not supported"}
         if payload.get("response_action_id"):
             out["response_action_id"] = payload["response_action_id"]
         return out
@@ -548,7 +548,7 @@ class Agent:
         try:
             self.refresh_config()
         except Exception as exc:  # noqa: BLE001
-            self.log(f"config refresh awal gagal: {type(exc).__name__}: {exc}")
+            self.log(f"initial config refresh failed: {type(exc).__name__}: {exc}")
         self.log(f"agent {self.cfg.agent_id} starting; manager={self.cfg.manager_url}")
         try:
             self.run_fim_scan()

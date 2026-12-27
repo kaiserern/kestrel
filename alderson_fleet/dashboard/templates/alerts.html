@@ -1,81 +1,77 @@
 {% extends "base.html" %}
 {% block title %}Alerts · Alderson Fleet{% endblock %}
 {% block heading %}Alerts{% endblock %}
-{% block subheading %}{{ total }} alert cocok filter. Maksimum 60 per halaman.{% endblock %}
+{% block note %}<p class="note">{{ total }} alert{{ '' if total == 1 else 's' }} match this view, newest first. Decide on each one: acknowledge it, resolve it, or mark it as noise.</p>{% endblock %}
 
 {% block content %}
-<section class="card">
-  <form method="get" action="/alerts" class="filter-row">
-    <select name="status" class="input input-sm" aria-label="Status">
-      <option value="">semua status</option>
-      {% for s in ['new', 'acked', 'snoozed', 'false_positive', 'resolved'] %}
-        <option value="{{ s }}" {% if filters.status == s %}selected{% endif %}>{{ s }}</option>
-      {% endfor %}
-    </select>
-    <select name="severity" class="input input-sm" aria-label="Severity">
-      <option value="">semua severity</option>
-      {% for s in ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'] %}
-        <option value="{{ s }}" {% if filters.severity == s %}selected{% endif %}>{{ s }}</option>
-      {% endfor %}
-    </select>
-    <select name="category" class="input input-sm" aria-label="Kategori">
-      <option value="">semua kategori</option>
-      {% for c in cats %}<option value="{{ c.category }}" {% if filters.category == c.category %}selected{% endif %}>{{ c.category }}</option>{% endfor %}
-    </select>
-    <select name="agent" class="input input-sm" aria-label="Host">
-      <option value="">semua host</option>
-      {% for a in agents %}<option value="{{ a.agent_id }}" {% if filters.agent == a.agent_id %}selected{% endif %}>{{ a.host }}</option>{% endfor %}
-    </select>
-    <input class="input input-sm grow" name="q" value="{{ filters.q }}" placeholder="cari judul / IP / raw">
-    <button class="btn btn-secondary" type="submit">Terapkan</button>
-  </form>
-</section>
+<form method="get" action="/alerts" class="filter-row">
+  <select name="status" class="input input-sm" aria-label="Status">
+    <option value="">any status</option>
+    {% for s in ['new', 'acked', 'snoozed', 'false_positive', 'resolved'] %}
+      <option value="{{ s }}" {% if filters.status == s %}selected{% endif %}>{{ s.replace('_', ' ') }}</option>
+    {% endfor %}
+  </select>
+  <select name="severity" class="input input-sm" aria-label="Severity">
+    <option value="">any severity</option>
+    {% for s in ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'] %}
+      <option value="{{ s }}" {% if filters.severity == s %}selected{% endif %}>{{ s | sev_word }}</option>
+    {% endfor %}
+  </select>
+  <select name="category" class="input input-sm" aria-label="Category">
+    <option value="">any category</option>
+    {% for c in cats %}<option value="{{ c.category }}" {% if filters.category == c.category %}selected{% endif %}>{{ c.category | cat_label }}</option>{% endfor %}
+  </select>
+  <select name="agent" class="input input-sm" aria-label="Server">
+    <option value="">any server</option>
+    {% for a in agents %}<option value="{{ a.agent_id }}" {% if filters.agent == a.agent_id %}selected{% endif %}>{{ a.host }}</option>{% endfor %}
+  </select>
+  <input class="input input-sm grow" name="q" value="{{ filters.q }}" placeholder="search title, IP or raw text" aria-label="Search">
+  <button class="btn btn-secondary" type="submit">Filter</button>
+</form>
 
-<section class="card">
+<section class="section" aria-label="Alerts">
   {% if not alerts %}
-    <div class="empty">Tidak ada alert untuk filter ini.</div>
+    <div class="empty">Nothing matches this filter. <a class="link" href="/alerts">Clear the filters</a> to see every alert.</div>
   {% else %}
-  <div class="swipe" aria-hidden="true">geser tabel →</div>
-  <div class="table-wrap">
-    <table class="table alerts-stack">
-      <thead>
-        <tr><th>Waktu</th><th>Severity</th><th>Alert</th><th>Host</th><th>Entity</th><th>Status</th><th>Aksi</th></tr>
-      </thead>
-      <tbody>
-        {% for a in alerts %}
-        <tr>
-          <td class="mono small nowrap">{{ a.ts | ago }}</td>
-          <td><span class="sev-chip {{ a.severity | lower }}">{{ a.severity }}</span></td>
-          <td class="title-cell">
-            <div class="alert-title">{{ a.title }}</div>
-            <div class="mono muted small">{{ a.category }} · tier {{ a.tier }}{% if a.case_id %} · <a class="link" href="/cases/{{ a.case_id }}">case #{{ a.case_id }}</a>{% endif %}</div>
-          </td>
-          <td class="cell-host"><a class="link mono small" href="/hosts/{{ a.agent_id }}">{{ a.agent_id }}</a></td>
-          <td class="mono small cell-entity">{{ a.entity_id }}</td>
-          <td><span class="status-txt mono small">{{ a.status }}</span></td>
-          <td>
-            <form method="post" action="/alerts/{{ a.id }}/action" class="inline-form">
-              <input type="hidden" name="csrf" value="{{ csrf }}">
-              <select name="action" class="input input-xs" aria-label="Aksi alert">
-                <option value="ack">ack</option>
-                <option value="false_positive">false positive</option>
-                <option value="snooze">snooze 60m</option>
-                <option value="resolve">resolve</option>
-                <option value="reopen">reopen</option>
-              </select>
-              <button class="btn btn-quiet btn-xs" type="submit">OK</button>
-            </form>
-          </td>
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  </div>
+  <ul class="alert-list">
+    {% for a in alerts %}
+    <li class="alert-row">
+      <div>
+        <span class="sev-chip {{ a.severity | lower }}">{{ a.severity }}</span>
+        <div class="alert-meta" style="margin-top:6px">{{ a.ts | ago }}</div>
+      </div>
+      <div class="alert-main">
+        <div class="alert-title">{{ a.title }}</div>
+        <div class="alert-meta">
+          <a href="/hosts/{{ a.agent_id }}">{{ a.host or a.agent_id }}</a>
+          · {{ a.category | cat_label }}
+          {% if a.entity_id %} · {{ a.entity_id }}{% endif %}
+          {% if a.case_id %} · <a href="/cases/{{ a.case_id }}">case #{{ a.case_id }}</a>{% endif %}
+        </div>
+      </div>
+      <div class="alert-side">
+        <span class="alert-status {{ a.status }}">{{ a.status.replace('_', ' ') }}</span>
+        {% if user.role != 'viewer' %}
+        <form method="post" action="/alerts/{{ a.id }}/action" class="alert-actions">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          {% if a.status == 'new' %}<button class="btn btn-xs" name="action" value="ack" type="submit">Acknowledge</button>{% endif %}
+          {% if a.status in ['new', 'acked', 'snoozed'] %}
+            <button class="btn btn-xs" name="action" value="resolve" type="submit">Resolve</button>
+            <button class="btn btn-xs btn-quiet" name="action" value="false_positive" type="submit">Not a threat</button>
+          {% else %}
+            <button class="btn btn-xs btn-quiet" name="action" value="reopen" type="submit">Reopen</button>
+          {% endif %}
+        </form>
+        {% endif %}
+      </div>
+    </li>
+    {% endfor %}
+  </ul>
   {% if pages > 1 %}
-  <nav class="pager" aria-label="Halaman">
-    {% if page_no > 1 %}<a class="btn btn-quiet btn-xs" href="?page_no={{ page_no - 1 }}&status={{ filters.status }}&severity={{ filters.severity }}&category={{ filters.category }}&agent={{ filters.agent }}&q={{ filters.q }}">‹ sebelumnya</a>{% endif %}
-    <span class="mono small muted">hal {{ page_no }} / {{ pages }}</span>
-    {% if page_no < pages %}<a class="btn btn-quiet btn-xs" href="?page_no={{ page_no + 1 }}&status={{ filters.status }}&severity={{ filters.severity }}&category={{ filters.category }}&agent={{ filters.agent }}&q={{ filters.q }}">berikutnya ›</a>{% endif %}
+  <nav class="pager" aria-label="Pages">
+    {% if page_no > 1 %}<a class="btn btn-quiet btn-xs" href="?page_no={{ page_no - 1 }}&status={{ filters.status }}&severity={{ filters.severity }}&category={{ filters.category }}&agent={{ filters.agent }}&q={{ filters.q }}">← newer</a>{% endif %}
+    <span class="mono small muted">page {{ page_no }} of {{ pages }}</span>
+    {% if page_no < pages %}<a class="btn btn-quiet btn-xs" href="?page_no={{ page_no + 1 }}&status={{ filters.status }}&severity={{ filters.severity }}&category={{ filters.category }}&agent={{ filters.agent }}&q={{ filters.q }}">older →</a>{% endif %}
   </nav>
   {% endif %}
   {% endif %}

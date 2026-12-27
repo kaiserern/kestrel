@@ -24,7 +24,7 @@ def validate_target(ip: str, ttl_sec: int, max_ttl: int = 900) -> str | None:
     except ValueError:
         return "bukan alamat IP yang valid"
     if addr.version != 4 or not addr.is_global:
-        return "hanya IPv4 publik yang boleh diblokir"
+        return "only public IPv4 addresses can be blocked"
     if not (30 <= int(ttl_sec) <= max_ttl):
         return f"TTL harus 30-{max_ttl} detik"
     return None
@@ -61,7 +61,7 @@ def block_ip(ip: str, ttl_sec: int, max_ttl: int = 900, run=_run) -> dict:
         return {"ok": False, "error": err}
     ok, detail = ensure_table(run)
     if not ok:
-        return {"ok": False, "error": f"nft setup gagal: {detail}"}
+        return {"ok": False, "error": f"nft setup failed: {detail}"}
     rc, out = run(
         ["nft", f"add element {FAMILY} {TABLE} {SET} {{ {ip} timeout {int(ttl_sec)}s }}"]
     )

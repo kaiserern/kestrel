@@ -1,40 +1,41 @@
 {% extends "base.html" %}
 {% block title %}Cases · Alderson Fleet{% endblock %}
 {% block heading %}Cases{% endblock %}
-{% block subheading %}Satu kasus mengelompokkan alert dengan host, kategori, dan entity yang sama selama masih open.{% endblock %}
+{% block note %}<p class="note">A case gathers every alert about the same server and target while it is still open, so you can finish it in one place.</p>{% endblock %}
 
 {% block tools %}
-<div class="seg" role="group" aria-label="Filter status kasus">
+<div class="seg" role="group" aria-label="Case filter">
   <a class="seg-item {% if status == 'open' %}is-active{% endif %}" href="/cases?status=open">open</a>
   <a class="seg-item {% if status == 'resolved' %}is-active{% endif %}" href="/cases?status=resolved">resolved</a>
-  <a class="seg-item {% if not status %}is-active{% endif %}" href="/cases">semua</a>
+  <a class="seg-item {% if not status %}is-active{% endif %}" href="/cases">all</a>
 </div>
 {% endblock %}
 
 {% block content %}
-<section class="card">
+<section class="section" aria-label="Cases">
   {% if not cases %}
-    <div class="empty">Belum ada kasus untuk filter ini.</div>
+    <div class="empty">No cases in this view. That is good news.</div>
   {% else %}
-  <div class="swipe" aria-hidden="true">geser tabel →</div>
-  <div class="table-wrap">
-    <table class="table">
-      <thead><tr><th>#</th><th>Judul</th><th>Severity</th><th>Host</th><th class="num">Alert</th><th>Status</th><th>Update</th></tr></thead>
-      <tbody>
-        {% for c in cases %}
-        <tr>
-          <td class="mono small">#{{ c.id }}</td>
-          <td><a class="link" href="/cases/{{ c.id }}">{{ c.title }}</a></td>
-          <td><span class="sev-chip {{ c.severity | lower }}">{{ c.severity }}</span></td>
-          <td><a class="link mono small" href="/hosts/{{ c.agent_id }}">{{ c.agent_id }}</a></td>
-          <td class="num mono">{{ c.alert_count }}</td>
-          <td><span class="status-txt mono small">{{ c.status }}</span></td>
-          <td class="mono small muted">{{ c.updated_at | ago }}</td>
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  </div>
+  <ul class="alert-list">
+    {% for c in cases %}
+    <li class="alert-row">
+      <div>
+        <span class="sev-chip {{ c.severity | lower }}">{{ c.severity }}</span>
+        <div class="alert-meta" style="margin-top:6px">#{{ c.id }}</div>
+      </div>
+      <div class="alert-main">
+        <div class="alert-title"><a class="link" href="/cases/{{ c.id }}">{{ c.title }}</a></div>
+        <div class="alert-meta">
+          {% if c.host %}<a href="/hosts/{{ c.agent_id }}">{{ c.host }}</a> · {% endif %}
+          {{ c.alert_count }} alert{{ '' if c.alert_count == 1 else 's' }} · updated {{ c.updated_at | ago }}
+        </div>
+      </div>
+      <div class="alert-side">
+        <span class="alert-status {{ c.status }}">{{ c.status }}</span>
+      </div>
+    </li>
+    {% endfor %}
+  </ul>
   {% endif %}
 </section>
 {% endblock %}
