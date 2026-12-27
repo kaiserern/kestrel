@@ -197,7 +197,8 @@ def main(argv: list[str] | None = None) -> int:
     p_mgr.add_argument("--group", default="default")
     p_mgr.add_argument("--ttl-hours", type=int, default=24)
     p_mgr.add_argument("--send", action="store_true", help="digest: also send to Telegram/Teams")
-    p_mgr.add_argument("--channel", default="all", choices=["all", "telegram", "teams"], help="test-notify channel")
+    p_mgr.add_argument("--channel", default="all", choices=["all", "telegram", "teams", "email"],
+                       help="test-notify channel")
 
     args = parser.parse_args(argv)
     if args.command == "agent":

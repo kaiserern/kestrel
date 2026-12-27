@@ -15,8 +15,11 @@ NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
-MemoryHigh=512M
-MemoryMax=1024M
+# Each worker holds per-tenant entity state (~430-500 MB with ~100k entities).
+# A MemoryHigh below that throttles the whole cgroup and the worker stops
+# answering health checks (the manager then fails over, but every batch waits).
+MemoryHigh=1G
+MemoryMax=1536M
 
 [Install]
 WantedBy=multi-user.target

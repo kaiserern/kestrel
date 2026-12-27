@@ -103,8 +103,30 @@ def parse_journal_entry(obj: dict) -> dict | None:
         return None
     ts_usec = obj.get("__REALTIME_TIMESTAMP")
     ts = float(ts_usec) / 1_000_000 if str(ts_usec or "").isdigit() else time.time()
-    unit = obj.get("_SYSTEMD_UNIT") or obj.get("SYSLOG_IDENTIFIER") or obj.get("_COMM") or "journal"
+    # SYSLOG_IDENTIFIER first: sudo logs inside a session scope whose _SYSTEMD_UNIT is
+    # user@0.service; the identifier (sudo, sshd, CRON) is what the decoders key on.
+    unit = obj.get("SYSLOG_IDENTIFIER") or obj.get("_SYSTEMD_UNIT") or obj.get("_COMM") or "journal"
     return {"source": f"journald:{unit}", "raw": msg[:MAX_LINE_BYTES], "ts": ts, "kind": "journald"}
+
+
+def journal_terms(units: list[str]) -> list[str]:
+    """journalctl match terms for the configured units.
+
+    A unit name matches both the systemd unit and the syslog identifier: on RHEL sshd
+    logs as `sshd.service`/`sshd`, on Ubuntu as `ssh.service` and sudo/auditd have no
+    unit of their own (identifier only). `-u` alone misses those, so use field matches
+    joined with `+` (OR between terms).
+    """
+    terms: list[str] = []
+    for raw in units:
+        unit = str(raw or "").strip()
+        if not unit:
+            continue
+        name = unit[:-8] if unit.endswith(".service") else unit
+        for term in (f"_SYSTEMD_UNIT={name}.service", f"SYSLOG_IDENTIFIER={name}"):
+            if term not in terms:
+                terms.append(term)
+    return terms
 
 
 def tail_journald(spool: Spool, units: list[str], max_lines: int = 500) -> list[dict]:
@@ -113,13 +135,19 @@ def tail_journald(spool: Spool, units: list[str], max_lines: int = 500) -> list[
     if not journalctl:
         return []
     cursor = spool.get_state("journal_cursor") or ""
-    cmd = [journalctl, "-o", "json", "--no-pager", "-n", str(max_lines), "--reverse=false"]
+    # journalctl's --reverse is a flag without a value; "--reverse=false" fails with
+    # "option '--reverse' doesn't allow an argument" and the reader silently returned [].
+    cmd = [journalctl, "-o", "json", "--no-pager", "-n", str(max_lines)]
     if cursor:
         cmd.append(f"--after-cursor={cursor}")
     else:
         cmd.append("--since=-5 minutes")
-    for unit in units:
-        cmd += ["-u", unit]
+    terms = journal_terms(units)
+    if not terms:
+        return []
+    cmd.append(terms[0])
+    for term in terms[1:]:
+        cmd += ["+", term]
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=20)
     except Exception:

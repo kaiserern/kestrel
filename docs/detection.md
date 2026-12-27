@@ -18,6 +18,16 @@ Alderson Fleet ships a small, readable ruleset in plain YAML. It runs in the man
 
 Detection never throws into ingest: a bad rule or a regex error is skipped, the event is still stored and scored.
 
+## What the agent sends
+
+The agent reads journald with field matches, not `-u`: every configured unit name is
+expanded to `_SYSTEMD_UNIT=<name>.service` and `SYSLOG_IDENTIFIER=<name>`, joined with `+`.
+That is what makes `sudo` and `auditd` (identifier only, no unit) and Ubuntu's
+`ssh.service` show up at all; the source recorded for such a line is `journald:<identifier>`
+(e.g. `journald:sudo`, `journald:ssh.service`), and the program name the decoders see is
+derived from that identifier. A unit listed in `collect.journald_units` therefore needs no
+`sshd.service`/`sshd` duplication — one entry covers both the unit and the identifier.
+
 ## Rule format
 
 ```yaml

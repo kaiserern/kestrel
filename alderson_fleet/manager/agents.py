@@ -15,7 +15,8 @@ from .security import token, token_hash
 DEFAULT_GROUP_CONFIG = {
     "collect": {
         "journald_units": [
-            "sshd.service", "sshd", "sudo", "auditd", "systemd-logind", "chronyd", "crond", "dnf", "firewalld",
+            "sshd.service", "ssh.service", "sudo", "auditd", "cron.service", "systemd-logind",
+            "chronyd.service", "chrony", "dnf", "firewalld",
         ],
         "files": [
             "/var/log/secure", "/var/log/audit/audit.log", "/var/log/messages",

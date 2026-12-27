@@ -35,6 +35,13 @@ def test_sshd_password_root_is_critical():
     assert severities.get("rule:sshd_root_login_password") == "CRITICAL"
 
 
+def test_journald_ssh_service_source_decodes_without_pid_prefix():
+    # Ubuntu journald stores only the message text (no "sshd[pid]:" prefix) under ssh.service
+    hits = _hit("Invalid user baduser from 127.0.0.1 port 46494", source="journald:ssh.service")
+    assert [h["template_key"] for h in hits] == ["rule:sshd_invalid_user"]
+    assert hits[0]["entity_id"] == "127.0.0.1" and hits[0]["severity"] == "MEDIUM"
+
+
 def test_normal_failed_login_is_quiet():
     assert _hit("sshd[9]: Failed password for deploy from 203.0.113.4 port 2222 ssh2") == []
 

@@ -22,7 +22,7 @@ def validate_target(ip: str, ttl_sec: int, max_ttl: int = 900) -> str | None:
     try:
         addr = ipaddress.ip_address(str(ip).strip())
     except ValueError:
-        return "bukan alamat IP yang valid"
+        return "not a valid IP address"
     if addr.version != 4 or not addr.is_global:
         return "only public IPv4 addresses can be blocked"
     if not (30 <= int(ttl_sec) <= max_ttl):

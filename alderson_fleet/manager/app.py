@@ -925,7 +925,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
         try:
             addr = ipaddress.ip_address(target.strip())
             if not addr.is_global:
-                raise ValueError("bukan IP publik")
+                raise ValueError("not a public IP")
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=f"invalid target: {exc}")
         action = store.insert(

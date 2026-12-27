@@ -48,7 +48,8 @@ def _program_and_message(raw: str, source: str) -> tuple[str, str]:
     if _HTTP_LINE_RE.search(raw or ""):
         return "http", raw
     src = (source or "").lower()
-    for name in ("sshd", "sudo", "cron", "docker", "kernel", "audit", "systemd", "nginx", "apache", "http"):
+    # "ssh" covers Ubuntu's journald source (journald:ssh.service); sshd decoders accept both
+    for name in ("sshd", "ssh", "sudo", "cron", "docker", "kernel", "audit", "systemd", "nginx", "apache", "http"):
         if name in src:
             return name, raw
     return "", raw

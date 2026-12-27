@@ -63,6 +63,23 @@ This document compares Alderson Fleet with Wazuh (5.0 as the reference line, 4.x
 
 ---
 
+### Ruleset size, measured
+
+Counts taken from `wazuh/wazuh-ruleset` (`VERSION` v4.2.0, revision 40200) cloned on
+2026-12-27 and from `detection.content_stats()` in this repo:
+
+| | Alderson Fleet | Wazuh ruleset |
+|---|---|---|
+| Rule files / rules | 1 file, 25 rules | 133 files, 3,104 rules |
+| Decoders | 16 | 956 (104 files) |
+| SCA policies | 2 (124 checks: RHEL 9 = 65, Ubuntu 24.04 = 59) | 31 files in 9 folders (rhel 4, centos 3, debian 4, sles 2, windows 5, darwin 3, applications 8, generic 1, sunos 1) |
+| Rule levels (Wazuh) | — | 0: 564 · 3: 503 · 5: 700 · 10: 240 · 12: 157 · others: 940 |
+
+The Wazuh ruleset is GPLv2, so it is not vendored into this Apache-2.0 repo; the numbers
+are here to size the gap, not to suggest the ruleset is interchangeable.
+
+---
+
 ## 4. Install and day-2 operations
 
 | | **Alderson Fleet** | **Wazuh** |

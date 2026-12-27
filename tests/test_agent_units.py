@@ -76,6 +76,46 @@ def test_parse_journal_entry():
     assert abs(ev["ts"] - 1_800_000_000) < 1
     assert readers.parse_journal_entry({"MESSAGE": ""}) is None
     assert readers.parse_journal_entry({"MESSAGE": "plain", "SYSLOG_IDENTIFIER": "sudo"})["source"] == "journald:sudo"
+    # sudo inside a user session scope: identifier wins over the scope unit
+    assert readers.parse_journal_entry({
+        "MESSAGE": "root : PWD=/ ; COMMAND=/usr/sbin/useradd -m x",
+        "SYSLOG_IDENTIFIER": "sudo", "_SYSTEMD_UNIT": "user@0.service",
+    })["source"] == "journald:sudo"
+
+
+def test_journal_terms_match_units_and_identifiers():
+    terms = readers.journal_terms(["sshd.service", "ssh.service", "sudo", "sudo", ""])
+    assert terms == [
+        "_SYSTEMD_UNIT=sshd.service", "SYSLOG_IDENTIFIER=sshd",
+        "_SYSTEMD_UNIT=ssh.service", "SYSLOG_IDENTIFIER=ssh",
+        "_SYSTEMD_UNIT=sudo.service", "SYSLOG_IDENTIFIER=sudo",
+    ]
+    assert readers.journal_terms([]) == []
+
+
+def test_tail_journald_builds_plus_terms_and_reads_json(tmp_path, monkeypatch):
+    sp = Spool(str(tmp_path / "spool.db"))
+    captured = {}
+
+    class Proc:
+        returncode = 0
+        stdout = '{"__CURSOR": "c1", "MESSAGE": "root : PWD=/ ; COMMAND=/usr/bin/id", "SYSLOG_IDENTIFIER": "sudo"}\n'
+
+    def fake_run(cmd, **kwargs):
+        captured["cmd"] = cmd
+        return Proc()
+
+    monkeypatch.setattr(readers.shutil, "which", lambda name: "/usr/bin/journalctl")
+    monkeypatch.setattr(readers.subprocess, "run", fake_run)
+    events = readers.tail_journald(sp, ["sudo", "sshd.service"])
+    cmd = captured["cmd"]
+    assert cmd[0] == "/usr/bin/journalctl" and "--since=-5 minutes" in cmd
+    assert not any("--reverse" in c for c in cmd)  # --reverse takes no value; "--reverse=false" fails
+    assert cmd[cmd.index("SYSLOG_IDENTIFIER=sudo") - 1] == "+"
+    assert "_SYSTEMD_UNIT=sshd.service" in cmd and "SYSLOG_IDENTIFIER=sshd" in cmd
+    assert "-u" not in cmd  # identifier-only logs (sudo, auditd) are missed by -u
+    assert len(events) == 1 and events[0]["source"] == "journald:sudo"
+    assert sp.get_state("journal_cursor") == "c1"
 
 
 def test_fim_full_scan_detects_create_modify_permission_delete(tmp_path):

@@ -91,23 +91,29 @@ def report_fim_baseline(store: Store, settings: Settings, agent_id: str, body: d
     if not isinstance(files, list):
         raise ValueError("files must be a list")
     up = 0
+    rows = []
+    for f in files[:200000]:
+        path = str(f.get("path") or "")[:500]
+        if not path.startswith("/"):
+            continue
+        rows.append((
+            agent_id, path, str(f.get("sha256") or "")[:64], int(f.get("size") or 0),
+            str(f.get("mode") or "")[:8], _int_or_none(f.get("uid")), _int_or_none(f.get("gid")),
+            ts_to_dt(f.get("mtime")),
+        ))
+    up = len(rows)
     with store.conn() as c:
-        for f in files[:200000]:
-            path = str(f.get("path") or "")[:500]
-            if not path.startswith("/"):
-                continue
-            mtime = ts_to_dt(f.get("mtime"))
-            c.execute(
-                "INSERT INTO fim_baseline(agent_id, path, sha256, size, mode, uid, gid, mtime, first_seen, last_seen) "
-                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,now(),now()) "
-                "ON CONFLICT (agent_id, path) DO UPDATE SET sha256=EXCLUDED.sha256, size=EXCLUDED.size, "
-                "mode=EXCLUDED.mode, uid=EXCLUDED.uid, gid=EXCLUDED.gid, mtime=EXCLUDED.mtime, last_seen=now()",
-                (
-                    agent_id, path, str(f.get("sha256") or "")[:64], int(f.get("size") or 0),
-                    str(f.get("mode") or "")[:8], _int_or_none(f.get("uid")), _int_or_none(f.get("gid")), mtime,
-                ),
-            )
-            up += 1
+        if rows:
+            # executemany pipelines the round trips; one execute per file made a 4.5k-file
+            # baseline take ~20 s and hold a pool connection the whole time
+            with c.cursor() as cur:
+                cur.executemany(
+                    "INSERT INTO fim_baseline(agent_id, path, sha256, size, mode, uid, gid, mtime, first_seen, last_seen) "
+                    "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,now(),now()) "
+                    "ON CONFLICT (agent_id, path) DO UPDATE SET sha256=EXCLUDED.sha256, size=EXCLUDED.size, "
+                    "mode=EXCLUDED.mode, uid=EXCLUDED.uid, gid=EXCLUDED.gid, mtime=EXCLUDED.mtime, last_seen=now()",
+                    rows,
+                )
         if body.get("replace"):
             paths = [str(f.get("path") or "") for f in files]
             c.execute(
@@ -131,36 +137,46 @@ def report_fim_changes(store: Store, settings: Settings, agent_id: str, body: di
         raise ValueError("changes must be a list")
     created = 0
     alerts = 0
+    change_rows: list[tuple] = []
+    upsert_rows: list[tuple] = []
+    delete_paths: list[str] = []
+    for ch in changes[:5000]:
+        path = str(ch.get("path") or "")[:500]
+        change = str(ch.get("change") or "modified")[:20]
+        if not path.startswith("/") or change not in ("created", "modified", "deleted", "permission"):
+            continue
+        ts = ts_to_dt(ch.get("ts")) or utcnow()
+        change_rows.append((
+            ts, agent_id, path, change, str(ch.get("sha256") or "")[:64], str(ch.get("old_sha256") or "")[:64],
+            int(ch.get("size") or 0), str(ch.get("mode") or "")[:8], json.dumps(ch.get("detail") or {}),
+        ))
+        if change == "deleted":
+            delete_paths.append(path)
+        else:
+            upsert_rows.append((
+                agent_id, path, str(ch.get("sha256") or "")[:64], int(ch.get("size") or 0),
+                str(ch.get("mode") or "")[:8], _int_or_none(ch.get("uid")), _int_or_none(ch.get("gid")),
+                ts_to_dt(ch.get("mtime")) or ts,
+            ))
+    created = len(change_rows)
     with store.conn() as c:
-        for ch in changes[:5000]:
-            path = str(ch.get("path") or "")[:500]
-            change = str(ch.get("change") or "modified")[:20]
-            if not path.startswith("/") or change not in ("created", "modified", "deleted", "permission"):
-                continue
-            ts = ts_to_dt(ch.get("ts")) or utcnow()
-            c.execute(
-                "INSERT INTO fim_changes(ts, agent_id, path, change, sha256, old_sha256, size, mode, detail) "
-                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb)",
-                (
-                    ts, agent_id, path, change, str(ch.get("sha256") or "")[:64], str(ch.get("old_sha256") or "")[:64],
-                    int(ch.get("size") or 0), str(ch.get("mode") or "")[:8], json.dumps(ch.get("detail") or {}),
-                ),
-            )
-            created += 1
-            if change == "deleted":
-                c.execute("DELETE FROM fim_baseline WHERE agent_id = %s AND path = %s", (agent_id, path))
-            else:
-                c.execute(
+        with c.cursor() as cur:
+            if change_rows:
+                cur.executemany(
+                    "INSERT INTO fim_changes(ts, agent_id, path, change, sha256, old_sha256, size, mode, detail) "
+                    "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb)",
+                    change_rows,
+                )
+            if upsert_rows:
+                cur.executemany(
                     "INSERT INTO fim_baseline(agent_id, path, sha256, size, mode, uid, gid, mtime, first_seen, last_seen) "
                     "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,now(),now()) "
                     "ON CONFLICT (agent_id, path) DO UPDATE SET sha256=EXCLUDED.sha256, size=EXCLUDED.size, "
                     "mode=EXCLUDED.mode, last_seen=now()",
-                    (
-                        agent_id, path, str(ch.get("sha256") or "")[:64], int(ch.get("size") or 0),
-                        str(ch.get("mode") or "")[:8], _int_or_none(ch.get("uid")), _int_or_none(ch.get("gid")),
-                        ts_to_dt(ch.get("mtime")) or ts,
-                    ),
+                    upsert_rows,
                 )
+        if delete_paths:
+            c.execute("DELETE FROM fim_baseline WHERE agent_id = %s AND path = ANY(%s::text[])", (agent_id, delete_paths))
         c.commit()
     for ch in changes[:5000]:
         path = str(ch.get("path") or "")
@@ -178,8 +194,8 @@ def report_fim_changes(store: Store, settings: Settings, agent_id: str, body: di
             "entity_id": f"file:{path}",
             "template_key": f"fim:{change}",
             "dedupe_key": f"{agent_id}|fim|{change}|{path}",
-            "title": f"Integritas file: {change} {path}",
-            "description": f"Perubahan file kritis {path} ({change}) dilaporkan agent.",
+            "title": f"File integrity: {change} {path}",
+            "description": f"Critical file change {path} ({change}) reported by the agent.",
             "syntax_evidence": change,
             "raw": json.dumps({"path": path, "change": change, "sha256": ch.get("sha256"), "old": ch.get("old_sha256")}),
         }
@@ -192,17 +208,20 @@ def report_inventory(store: Store, agent_id: str, body: dict) -> dict:
     packages = body.get("packages") or []
     if not isinstance(packages, list):
         raise ValueError("packages must be a list")
+    rows = [
+        (agent_id, str(p.get("name") or "")[:200], str(p.get("version") or "")[:120], str(p.get("arch") or "")[:32],
+         str(p.get("source") or "")[:20])
+        for p in packages[:20000] if str(p.get("name") or "")
+    ]
     with store.conn() as c:
-        for p in packages[:20000]:
-            name = str(p.get("name") or "")[:200]
-            if not name:
-                continue
-            c.execute(
-                "INSERT INTO inventory(agent_id, name, version, arch, source, collected_at) "
-                "VALUES (%s,%s,%s,%s,%s,now()) "
-                "ON CONFLICT (agent_id, name, arch, source) DO UPDATE SET version=EXCLUDED.version, collected_at=now()",
-                (agent_id, name, str(p.get("version") or "")[:120], str(p.get("arch") or "")[:32], str(p.get("source") or "")[:20]),
-            )
+        if rows:
+            with c.cursor() as cur:
+                cur.executemany(
+                    "INSERT INTO inventory(agent_id, name, version, arch, source, collected_at) "
+                    "VALUES (%s,%s,%s,%s,%s,now()) "
+                    "ON CONFLICT (agent_id, name, arch, source) DO UPDATE SET version=EXCLUDED.version, collected_at=now()",
+                    rows,
+                )
         c.commit()
     return {"packages": len(packages)}
 
@@ -260,6 +279,7 @@ def report_vulns(store: Store, settings: Settings, agent_id: str, body: dict) ->
                         (agent_id, scanner, scanner_ver),
                     ).fetchone()
                     scan_id = int(row["id"])
+        vuln_rows: list[tuple] = []
         for f in findings[:20000]:
             cve = str(f.get("cve_id") or "")[:40]
             pkg = str(f.get("package") or "")[:200]
@@ -267,18 +287,21 @@ def report_vulns(store: Store, settings: Settings, agent_id: str, body: dict) ->
                 continue
             sev = str(f.get("severity") or "UNKNOWN").upper()[:16]
             seen_keys.add((cve, pkg))
-            c.execute(
-                "INSERT INTO vulns(agent_id, cve_id, package, installed_version, fixed_version, severity, cvss, title, "
-                "scanner, detected_at, last_seen_at) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,now(),now()) "
-                "ON CONFLICT (agent_id, cve_id, package) DO UPDATE SET installed_version=EXCLUDED.installed_version, "
-                "fixed_version=EXCLUDED.fixed_version, severity=EXCLUDED.severity, cvss=EXCLUDED.cvss, "
-                "title=EXCLUDED.title, last_seen_at=now(), resolved_at=NULL",
-                (
-                    agent_id, cve, pkg, str(f.get("installed_version") or "")[:120],
-                    str(f.get("fixed_version") or "")[:120], sev, _float_or_none(f.get("cvss")),
-                    str(f.get("title") or "")[:400], str(f.get("scanner") or "trivy")[:20],
-                ),
-            )
+            vuln_rows.append((
+                agent_id, cve, pkg, str(f.get("installed_version") or "")[:120],
+                str(f.get("fixed_version") or "")[:120], sev, _float_or_none(f.get("cvss")),
+                str(f.get("title") or "")[:400], str(f.get("scanner") or "trivy")[:20],
+            ))
+        if vuln_rows:
+            with c.cursor() as cur:
+                cur.executemany(
+                    "INSERT INTO vulns(agent_id, cve_id, package, installed_version, fixed_version, severity, cvss, title, "
+                    "scanner, detected_at, last_seen_at) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,now(),now()) "
+                    "ON CONFLICT (agent_id, cve_id, package) DO UPDATE SET installed_version=EXCLUDED.installed_version, "
+                    "fixed_version=EXCLUDED.fixed_version, severity=EXCLUDED.severity, cvss=EXCLUDED.cvss, "
+                    "title=EXCLUDED.title, last_seen_at=now(), resolved_at=NULL",
+                    vuln_rows,
+                )
         if not partial:
             c.execute(
                 "UPDATE vuln_scans SET finished_at = now(), findings = %s, critical = %s, high = %s, "
