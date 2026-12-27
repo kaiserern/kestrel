@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 420" width="1200" height="420" role="img" aria-label="Alderson Fleet: one manager watching agent boxes on three servers">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0d1513"/>
+      <stop offset="0.55" stop-color="#0b1210"/>
+      <stop offset="1" stop-color="#0a100e"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.72" cy="0.45" r="0.5">
+      <stop offset="0" stop-color="#bdfe0a" stop-opacity="0.16"/>
+      <stop offset="1" stop-color="#bdfe0a" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M32 0H0V32" fill="none" stroke="rgba(236,233,223,0.05)" stroke-width="1"/>
+    </pattern>
+    <style>
+      .bob { animation: bob 6s ease-in-out infinite; }
+      .bob-slow { animation: bob 7.5s ease-in-out infinite; }
+      .a1 { animation-delay: -1.2s; }
+      .a2 { animation-delay: -2.8s; }
+      .a3 { animation-delay: -4.1s; }
+      @keyframes bob { 0%,100% { transform: translateY(0px); } 50% { transform: translateY(-7px); } }
+      .flow { stroke-dashoffset: 0; animation: flow 2.4s linear infinite; }
+      @keyframes flow { to { stroke-dashoffset: -24; } }
+      @media (prefers-reduced-motion: reduce) { .bob, .bob-slow, .flow { animation: none; } }
+      .t1 { font-family: "Instrument Serif", Georgia, "Times New Roman", serif; font-size: 64px; fill: #ece9df; letter-spacing: 0.5px; }
+      .t2 { font-family: "Instrument Sans", "Segoe UI", Roboto, Helvetica, Arial, sans-serif; font-size: 19px; fill: #9aada3; }
+      .t3 { font-family: "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace; font-size: 13px; fill: #849a90; letter-spacing: 1.2px; }
+      .t4 { font-family: "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace; font-size: 12px; fill: #bdfe0a; letter-spacing: 1.4px; }
+    </style>
+  </defs>
+
+  <rect width="1200" height="420" rx="18" fill="url(#bg)"/>
+  <rect width="1200" height="420" rx="18" fill="url(#grid)"/>
+  <rect width="1200" height="420" rx="18" fill="url(#glow)"/>
+  <rect x="0.75" y="0.75" width="1198.5" height="418.5" rx="17.5" fill="none" stroke="rgba(236,233,223,0.12)" stroke-width="1.5"/>
+
+  <g transform="translate(70, 96)">
+    <rect x="0" y="-26" width="10" height="10" fill="#bdfe0a"/>
+    <text x="0" y="38" class="t1">Alderson Fleet</text>
+    <text x="2" y="78" class="t2">Security telemetry and audit evidence</text>
+    <text x="2" y="106" class="t2">for the Linux servers you run — on your own network.</text>
+    <text x="2" y="164" class="t3">AGENTS → MANAGER → POSTGRES → DASHBOARD</text>
+    <text x="2" y="196" class="t4">NO CLOUD · NO AGENT LISTENER · ONE YEAR OF EVIDENCE</text>
+  </g>
+
+  <g transform="translate(0,44)">
+    <line x1="790.425" y1="106.0" x2="845.0" y2="161.5" stroke="#bdfe0a" stroke-opacity="0.55" stroke-width="1.6" stroke-dasharray="5 7" class="flow"/><line x1="977.5" y1="184.0" x2="845.0" y2="161.5" stroke="#bdfe0a" stroke-opacity="0.55" stroke-width="1.6" stroke-dasharray="5 7" class="flow"/><line x1="769.675" y1="229.0" x2="845.0" y2="161.5" stroke="#bdfe0a" stroke-opacity="0.55" stroke-width="1.6" stroke-dasharray="5 7" class="flow"/>
+    <g class="bob a1">
+<polygon points="790.4,94.9 838.2,122.5 790.4,150.1 742.6,122.5" fill="#000" opacity="0.35"/>
+<polygon points="758.2,106.0 790.4,124.6 790.4,141.1 758.2,122.5" fill="#12201c"/>
+<polygon points="822.7,106.0 790.4,124.6 790.4,141.1 822.7,122.5" fill="#182a25"/>
+<polygon points="790.4,87.4 822.7,106.0 790.4,124.6 758.2,106.0" fill="#22352f" stroke="rgba(236,233,223,0.22)" stroke-width="1"/>
+</g><g class="bob a2">
+<polygon points="977.5,172.9 1025.3,200.5 977.5,228.1 929.7,200.5" fill="#000" opacity="0.35"/>
+<polygon points="945.3,184.0 977.5,202.6 977.5,219.1 945.3,200.5" fill="#12201c"/>
+<polygon points="1009.7,184.0 977.5,202.6 977.5,219.1 1009.7,200.5" fill="#182a25"/>
+<polygon points="977.5,165.4 1009.7,184.0 977.5,202.6 945.3,184.0" fill="#22352f" stroke="rgba(236,233,223,0.22)" stroke-width="1"/>
+</g><g class="bob a3">
+<polygon points="769.7,217.9 817.5,245.5 769.7,273.1 721.9,245.5" fill="#000" opacity="0.35"/>
+<polygon points="737.4,229.0 769.7,247.6 769.7,264.1 737.4,245.5" fill="#12201c"/>
+<polygon points="801.9,229.0 769.7,247.6 769.7,264.1 801.9,245.5" fill="#182a25"/>
+<polygon points="769.7,210.4 801.9,229.0 769.7,247.6 737.4,229.0" fill="#22352f" stroke="rgba(236,233,223,0.22)" stroke-width="1"/>
+</g>
+    <g class="bob-slow">
+<polygon points="845.0,134.5 941.1,190.0 845.0,245.5 748.9,190.0" fill="#000" opacity="0.35"/>
+<polygon points="764.5,161.5 845.0,208.0 845.0,236.5 764.5,190.0" fill="#0f1a17"/>
+<polygon points="925.5,161.5 845.0,208.0 845.0,236.5 925.5,190.0" fill="#15231f"/>
+<polygon points="845.0,115.0 925.5,161.5 845.0,208.0 764.5,161.5" fill="#1c2b26" stroke="rgba(236,233,223,0.22)" stroke-width="1"/>
+</g>
+    <circle cx="790.425" cy="106.0" r="4" fill="#7fe0a3"/><circle cx="977.5" cy="184.0" r="4" fill="#7fe0a3"/><circle cx="769.675" cy="229.0" r="4" fill="#7fe0a3"/>
+    
+  <circle cx="845.0" cy="157.5" r="6" fill="#bdfe0a"/>
+  <circle cx="845.0" cy="157.5" r="6" fill="none" stroke="#bdfe0a" stroke-width="1.4" opacity="0.7">
+    <animate attributeName="r" values="6;26;6" dur="4s" repeatCount="indefinite"/>
+    <animate attributeName="opacity" values="0.7;0;0.7" dur="4s" repeatCount="indefinite"/>
+  </circle>
+  <circle cx="845.0" cy="157.5" r="3" fill="#0b1210"/>
+
+  </g>
+</svg>

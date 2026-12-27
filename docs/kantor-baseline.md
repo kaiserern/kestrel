@@ -1,60 +1,45 @@
-# Baseline kantor — Fase 0 (template, harus diisi dengan angka nyata)
+# Office baseline — phase 0 (template, fill in with real numbers)
 
-Status: **belum diisi**. Angka di bawah yang bertanda "lab" berasal dari VM pengembangan,
-bukan kantor. Jangan pakai sebagai keputusan sizing kantor. Isi dilakukan bersama pemilik
-kontrol / atasan; tanpa kredensial apa pun di dokumen ini.
+Status: **not filled in yet**. Numbers marked "lab" come from the development VM, not the office. Do not use them for office sizing decisions. Fill this in with the control owner / manager; keep credentials out of this document.
 
-## 1. Yang perlu dikumpulkan
+## 1. What to collect
 
-| # | Data | Jawaban | Sumber |
+| # | Data | Answer | Source |
 |---|---|---|---|
-| 1 | Jumlah VM Linux per distro (RHEL 9, Ubuntu 24, lain) | | inventaris VM |
-| 2 | Jumlah endpoint Windows | | inventaris |
-| 3 | EPS rata-rata & puncak sekarang (Wazuh/agent lain) | | statistik indexer |
-| 4 | Ukuran rata-rata event (byte) | | indexer |
-| 5 | Retensi yang dijanjikan ke klien/regulator | | kontrak / kebijakan |
-| 6 | Framework yang diaudit (PCI DSS v4? ISO 27001? POJK/BI?) | | pemilik kontrol |
-| 7 | Modul Wazuh yang benar-benar dipakai hari ini | | tim SOC |
-| 8 | Spesifikasi host manager yang tersedia | | infra |
-| 9 | Egress internet dari jaringan kantor | | infra |
-| 10 | Siapa pemilik kontrol / yang menyetujui perubahan | | organisasi |
+| 1 | Linux VM count per distro (RHEL 9, Ubuntu 24, other) | | VM inventory |
+| 2 | Windows endpoint count | | inventory |
+| 3 | Current average and peak EPS (Wazuh or other agent) | | indexer stats |
+| 4 | Average event size (bytes) | | indexer |
+| 5 | Retention promised to client / regulator | | contract / policy |
+| 6 | Frameworks being audited (PCI DSS v4? ISO 27001? POJK/OJK?) | | control owner |
+| 7 | Wazuh modules actually used today | | SOC team |
+| 8 | Manager host specifications available | | infra |
+| 9 | Internet egress from the office network | | infra |
+| 10 | Who owns the controls / approves changes | | organisation |
 
-## 2. Angka lab (27 Des 2026, VM pengembangan ini — hanya pembanding)
+## 2. Lab numbers (27 Dec 2026, this development VM — reference only)
 
-- Sidecar `alderson-serve` 127.0.0.1:8097: 2 thread, RSS ~510 MB, 8,7 ev/s, p50 67,6 ms,
-  p99 433,8 ms; 785.003 event sudah di-score (dari `GET /readyz`).
-- Benchmark `alderson-fleet` 10 agent sintetis × 1 EPS selama 20 detik (real manager + real
-  sidecar di VM ini): 179 event terkirim, 179 diterima, 0 error, latency HTTP ingest p50
-  939 ms, p95 1.681 ms, efektif 8,6 EPS. **Plafon ≈ 8–9 EPS** dengan sidecar 2-thread.
-- SCA policy `rhel9-cis-l1` pada host Ubuntu lab: 17 pass / 18 fail (score 49%) — sebagian
-  gagal karena Ubuntu memang tidak punya rpm/firewalld/SELinux; angka nyata RHEL baru ada
-  setelah agent dijalankan di VM kantor.
-- Backup + restore drill `pg_dump` DB lab: semua 10 tabel `match: true` (events, alerts, cases,
-  case_alerts, case_notes, sca_scans, sca_results, fim_baseline, fim_changes, inventory, …).
+- Sidecar `alderson-serve` at 127.0.0.1:8097: 2 threads, RSS ~510 MB, 8.7 ev/s, p50 67.6 ms, p99 433.8 ms; 785,003 events scored (`GET /readyz`).
+- `alderson-fleet` benchmark, 10 synthetic agents × 1 EPS for 20 s (real manager + real sidecar on this VM): 179 events sent, 179 accepted, 0 errors, ingest HTTP p50 939 ms, p95 1,681 ms, 8.6 EPS effective. **Ceiling ≈ 8–9 EPS** with a 2-thread sidecar.
+- SCA policy `rhel9-cis-l1` on the Ubuntu lab host: 18 pass / 17 fail (score 51%) — several fail because Ubuntu has no rpm/firewalld/SELinux; real RHEL numbers only exist once the agent runs on an office VM.
+- Vulnerability scan on the lab host: 52,662 open findings (759 critical, 10,961 high), uploaded in 27 chunks and stored as one scan row.
+- Backup + restore drill (`pg_dump` of the lab DB): all 10 tables `match: true`.
 
-## 3. Konsekuensi sizing dari angka lab
+## 3. Sizing consequences from the lab numbers
 
-- 8–9 EPS = 1 agent @ 8 EPS, atau ~150 agent hanya kalau rata-rata < 0,06 EPS (tidak realistis
-  untuk SSH/auth logs). **Sidecar harus dituning / diganti multi-worker sebelum 70–150 agent.**
-  Pilihan: naikkan `--threads`/worker pada sidecar, batch lebih besar, atau jalankan beberapa
-  proses sidecar di belakang antrean. Ukur ulang dengan `scripts/bench_fleet.py`.
-- Retensi 3 hari untuk event sesuai permintaan awal: cukup untuk investigasi cepat, tapi PCI
-  10.5.1 akan `fail` sampai retensi ≥ 365 hari dengan disk yang sesuai.
-  Hitungan kasar: 150 agent × 1 EPS × 1 KB × 86400 = 12,9 GB/hari → 365 hari ≈ 4,7 TB sebelum
-  kompresi. Kalau kantor hanya minta 30–90 hari, tetapkan angka dan disk-nya sekarang.
+- 8–9 EPS = one agent at 8 EPS, or ~150 agents only if the average stays below 0.06 EPS (not realistic for SSH/auth logs). **The sidecar must be tuned or replaced with a multi-worker setup before 70–150 agents.** Options: raise `--threads`/workers, larger batches, or several sidecar processes behind a queue. Re-measure with `scripts/bench_fleet.py`.
+- Retention default is now **365 days** for events, alerts, scans and the audit log (PCI DSS 10.5.1). Rough sizing: 150 agents × 1 EPS × 1 KB × 86,400 = 12.9 GB/day → 365 days ≈ 4.7 TB before compression. If the office only wants 30–90 days, agree the number and the disk now — the compliance check will fail by design when retention is below 365 days.
 
-## 4. Pertanyaan yang harus dijawab sebelum pilot
+## 4. Questions to answer before the pilot
 
-1. Apakah 70–150 VM itu termasuk Windows? (agent Windows belum ada di rilis ini.)
-2. Apakah jaringan kantor boleh egress internet untuk Trivy DB dan pembaruan OS? Kalau
-   air-gapped, siapa yang menjalankan rotasi snapshot DB Trivy dan berapa frekuensinya?
-3. Host manager seperti apa: satu VM dedicated atau bare-metal? (4 vCPU / 8 GB / 200–500 GB
-   cukup untuk manager + Postgres dengan retensi pendek; 1–2 TB SSD kalau retensi 12 bulan.)
-4. Sertifikat TLS internal: CA mana yang dipakai, bagaimana distribusi ke agent?
-5. Framework prioritas dan pemilik kontrol yang akan mereview `docs/compliance-mapping.md`.
+1. Do the 70–150 VMs include Windows? (No Windows agent in this release.)
+2. May the office network reach the internet for the Trivy DB and OS updates? If air-gapped, who rotates the Trivy DB snapshot and how often?
+3. What does the manager host look like: a dedicated VM or bare metal? (2 vCPU / 4 GB / 40 GB is enough for a small fleet with 365-day retention; add disk for the real event rate.)
+4. Internal TLS certificate: which CA, and how is it distributed to agents?
+5. Priority framework and the control owner who will review `docs/compliance-mapping.md`.
 
-## 5. Keputusan yang masih menunggu Kai
+## 5. Decisions already taken
 
-- Retensi default 3 hari vs 365 hari (PCI 10.5.1).
-- Repo ini public atau private di GitHub (kaiserern/alderson-fleet).
-- Apakah agent Windows masuk scope segera setelah pilot Linux, atau ditunda.
+- Retention default: 365 days (matches PCI DSS 10.5.1; lower it only with the auditor in the room).
+- Repository: private on GitHub (`kaiserern/alderson-fleet`).
+- Windows agent: out of scope for this release.

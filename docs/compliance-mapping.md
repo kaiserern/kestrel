@@ -1,102 +1,91 @@
-# Mapping kontrol → requirement (peta kerja internal)
+# Control-to-requirement map (internal working map)
 
-**Status: peta kerja internal, belum bukti audit.** Angka requirement di bawah mengacu ke
-nomor pasal dokumen resmi, tetapi pemetaan check SCA ke requirement dan ID check sendiri adalah
-buatan internal. Pemilik kontrol harus mereview sebelum dipakai untuk audit.
+**Status: internal working map, not audit evidence yet.** The requirement numbers below follow the official documents, but the mapping from SCA checks to requirements — and the check ids themselves — are ours. The control owner must review this before it is used in an audit.
 
-Sumber acuan:
+References:
 
-- **PCI DSS v4.0.1** — `docs-prv.pcisecuritystandards.org/PCI DSS/Standard/PCI-DSS-v4_0_1.pdf`
-  (requirement 1, 2, 4, 8, 10, 11; judul di `frameworks.yaml` diterjemahkan dari dokumen ini).
-- **ISO/IEC 27001:2022 Annex A** — kontrol A.5 / A.8 sesuai tabel Annex A.
-- Policy SCA: `alderson_fleet/compliance/policies/rhel9-cis-l1.yaml`, versi `1.0.0`, sha256
-  dicatat di setiap scan (`sca_scans.policy_sha256`) dan di setiap baris hasil
-  (`sca_results.policy_version`).
+- **PCI DSS v4.0.1** — requirement 1, 2, 4, 8, 10, 11; titles in `frameworks.yaml` are taken from that document.
+- **ISO/IEC 27001:2022 Annex A** — controls A.5 / A.8 per the Annex A table.
+- SCA policy: `alderson_fleet/compliance/policies/rhel9-cis-l1.yaml`, version `1.0.0`; its sha256 is recorded on every scan (`sca_scans.policy_sha256`) and on every result row (`sca_results.policy_version`).
 
-> ID check (`RHEL9-*`) **bukan** nomor resmi CIS Benchmark. Isinya subset hardening RHEL 9
-> Level 1 yang disusun internal; jangan disebut "CIS certified" di dokumen audit.
+> Check ids (`RHEL9-*`) are **not** official CIS Benchmark numbers. They are an internal subset of RHEL 9 Level 1 hardening; do not call them "CIS certified" in an audit document.
 
-## Cara status dihitung
+## How the status is calculated
 
-`alderson_fleet/manager/compliance.py` menggabungkan dua sumber bukti per requirement:
+`alderson_fleet/manager/compliance.py` combines two sources of evidence per requirement:
 
-1. **Check SCA** yang mencantumkan requirement di field `compliance` (contoh
-   `"pci_dss:10.2.1"`). Diambil dari scan terakhir tiap `(agent, policy)`.
-2. **Derived fleet control** dari `frameworks.yaml`:
-   - `agent_coverage` — semua agent status `active` dan heartbeat ≤ `agent_stale_sec` (180 s).
-   - `sca_fresh` — scan SCA ≤ 26 jam.
-   - `vuln_fresh` — scan CVE ≤ 49 jam.
-   - `fim_fresh` — baseline FIM ≤ 2 jam.
-   - `audit_logging` — ada entri audit manager 24 jam terakhir.
+1. **SCA checks** that list the requirement in their `compliance` field (e.g. `"pci_dss:10.2.1"`). Taken from the latest scan of every `(agent, policy)`.
+2. **Derived fleet controls** from `frameworks.yaml`:
+   - `agent_coverage` — every active agent has a heartbeat ≤ `agent_stale_sec` (180 s).
+   - `sca_fresh` — SCA scan ≤ 26 hours old.
+   - `vuln_fresh` — CVE scan ≤ 49 hours old.
+   - `fim_fresh` — FIM baseline ≤ 2 hours old.
+   - `audit_logging` — the manager audit log has an entry in the last 24 hours.
    - `event_retention_12m` — `ALDFLEET_EVENT_RETENTION_DAYS >= 365`.
 
-Aturan agregasi status (satu requirement bisa punya banyak bukti):
+Status aggregation (a requirement can have several pieces of evidence):
 
-- `fail` kalau ada bukti `fail` (prioritas tertinggi).
-- `pass` hanya kalau semua bukti `pass` **dan** agent online (baris dari agent offline tetap
-  tidak dihitung `pass`).
-- `not_verified` kalau tidak ada bukti sama sekali, agent offline, scan basi, atau belum ada
-  data. **Agent mati / feed CVE kedaluwarsa tidak pernah tampil hijau.**
-- `not_applicable` tidak dipakai otomatis; nanti diisi manual per host bila perlu.
+- `fail` if any evidence is `fail` (highest priority).
+- `pass` only if every piece of evidence is `pass` **and** the agents are online (rows from an offline agent never count as `pass`).
+- `not_verified` when there is no evidence, the agent is offline, the scan is stale, or there is no data yet. **A dead agent or a stale CVE feed never turns green.**
+- `not_applicable` is not assigned automatically; set it per host by hand where it makes sense.
 
 ## Derived control → requirement
 
-| Derived | Requirement | Kenapa ada |
+| Derived control | Requirement | Why it exists |
 |---|---|---|
-| `agent_coverage` | ISO A.8.16 | monitoring hanya sah kalau agent di semua host hidup |
-| `sca_fresh` | ISO A.8.15 | bukti logging/konfigurasi harus terbaru |
-| `vuln_fresh` | PCI 11.3.1, ISO A.8.8 | scan kerentanan berkala |
-| `event_retention_12m` | PCI 10.5.1 | retensi log minimal 12 bulan (3 bulan terbaru tersedia) |
-| `audit_logging` | ISO A.8.15 | aktivitas operator manager tercatat |
-| `fim_fresh` | – (dipakai di host view) | FIM baseline harus segar |
+| `agent_coverage` | ISO A.8.16 | monitoring is only valid when the agent is alive on every host |
+| `sca_fresh` | ISO A.8.15 | configuration evidence must be recent |
+| `vuln_fresh` | PCI 11.3.1, ISO A.8.8 | periodic vulnerability scanning |
+| `event_retention_12m` | PCI 10.5.1 | keep at least 12 months of logs (most recent 3 months available) |
+| `audit_logging` | ISO A.8.15 | operator activity on the manager is recorded |
+| `fim_fresh` | – (used in the host view) | the FIM baseline must be fresh |
 
-## Peta check SCA (rhel9-cis-l1 v1.0.0)
+## SCA check map (rhel9-cis-l1 v1.0.0)
 
-| Check | Judul | PCI DSS | ISO 27001 |
+| Check | Title | PCI DSS | ISO 27001 |
 |---|---|---|---|
-| RHEL9-SSH-01 | SSH root login dimatikan | 2.2.7, 8.2.1 | A.8.5 |
-| RHEL9-SSH-02 | SSH password auth dimatikan | 8.3.1 | A.8.5 |
+| RHEL9-SSH-01 | SSH root login disabled | 2.2.7, 8.2.1 | A.8.5 |
+| RHEL9-SSH-02 | SSH password auth disabled | 8.3.1 | A.8.5 |
 | RHEL9-SSH-03 | MaxAuthTries ≤ 4 | 8.3.1 | A.8.5 |
-| RHEL9-SSH-04 | X11 forwarding mati | – | A.8.20 |
+| RHEL9-SSH-04 | X11 forwarding off | – | A.8.20 |
 | RHEL9-SSH-05 | LoginGraceTime ≤ 60 | – | A.8.5 |
 | RHEL9-PWD-01 | PASS_MAX_DAYS ≤ 365 | – | A.5.17 |
 | RHEL9-PWD-02 | PASS_MIN_LEN ≥ 8 | 8.3.6 | A.5.17 |
 | RHEL9-PWD-03 | pwquality minlen ≥ 12 | 8.3.6 | A.5.17 |
 | RHEL9-PWD-04 | PASS_MIN_DAYS ≥ 1 | – | A.5.17 |
-| RHEL9-ACC-01 | pam_faillock aktif | 8.3.1 | A.8.5 |
-| RHEL9-ACC-02 | hanya root UID 0 | 2.2.1 | A.8.2 |
-| RHEL9-ACC-03 | tidak ada password kosong di shadow | 8.2.1 | A.5.16 |
-| RHEL9-AUD-01 | auditd terinstal | 10.2.1, 10.2.2 | A.8.15 |
-| RHEL9-AUD-02 | auditd aktif | 10.2.1 | A.8.15 |
-| RHEL9-AUD-03 | audit rules identitas + execve | 10.2.2 | A.8.15 |
-| RHEL9-FW-01 | firewalld terinstal | 1.2.1 | A.8.20 |
-| RHEL9-FW-02 | firewalld aktif | 1.2.1 | A.8.20 |
-| RHEL9-SVC-01 | cups tidak terinstal | 2.2.4 | A.8.9 |
-| RHEL9-SVC-02 | avahi tidak terinstal | 2.2.4 | A.8.9 |
-| RHEL9-SVC-03 | telnet-server tidak terinstal | 2.2.7, 4.2.1 | A.8.5 |
+| RHEL9-ACC-01 | pam_faillock active | 8.3.1 | A.8.5 |
+| RHEL9-ACC-02 | only root has UID 0 | 2.2.1 | A.8.2 |
+| RHEL9-ACC-03 | no empty password fields in shadow | 8.2.1 | A.5.16 |
+| RHEL9-AUD-01 | auditd installed | 10.2.1, 10.2.2 | A.8.15 |
+| RHEL9-AUD-02 | auditd active | 10.2.1 | A.8.15 |
+| RHEL9-AUD-03 | audit rules for identity + execve | 10.2.2 | A.8.15 |
+| RHEL9-FW-01 | firewalld installed | 1.2.1 | A.8.20 |
+| RHEL9-FW-02 | firewalld active | 1.2.1 | A.8.20 |
+| RHEL9-SVC-01 | cups not installed | 2.2.4 | A.8.9 |
+| RHEL9-SVC-02 | avahi not installed | 2.2.4 | A.8.9 |
+| RHEL9-SVC-03 | telnet-server not installed | 2.2.7, 4.2.1 | A.8.5 |
 | RHEL9-KRN-01 | ip_forward = 0 | – | A.8.20 |
 | RHEL9-KRN-02 | accept_redirects = 0 | – | A.8.20 |
 | RHEL9-KRN-03 | accept_source_route = 0 | – | A.8.20 |
 | RHEL9-KRN-04 | log_martians = 1 | – | A.8.16 |
 | RHEL9-KRN-05 | randomize_va_space = 2 | – | A.8.9 |
 | RHEL9-SEL-01 | SELinux enforcing | 2.2.1 | A.8.9 |
-| RHEL9-TIM-01 | chronyd aktif | 10.6.1 | A.8.17 |
-| RHEL9-FS-01 | /tmp mount terpisah | – | A.8.9 |
-| RHEL9-FS-02 | /var/log mount terpisah | 10.3.2 | A.8.15 |
+| RHEL9-TIM-01 | chronyd active | 10.6.1 | A.8.17 |
+| RHEL9-FS-01 | /tmp on a separate mount | – | A.8.9 |
+| RHEL9-FS-02 | /var/log on a separate mount | 10.3.2 | A.8.15 |
 | RHEL9-PERM-01 | /etc/passwd ≤ 0644 | 2.2.1 | A.8.9 |
 | RHEL9-PERM-02 | /etc/shadow ≤ 0000 root | 2.2.1, 8.2.1 | A.5.17 |
 | RHEL9-PERM-03 | /etc/group ≤ 0644 | – | A.8.9 |
-| RHEL9-PKG-01 | gpgcheck aktif di dnf.conf | 2.2.1 | A.8.9 |
-| RHEL9-BAN-01 | banner login tersedia | – | A.8.5 |
-| RHEL9-LOG-01 | journald persisten | 10.2.2 | A.8.15 |
+| RHEL9-PKG-01 | gpgcheck on in dnf.conf | 2.2.1 | A.8.9 |
+| RHEL9-BAN-01 | login banner present | – | A.8.5 |
+| RHEL9-LOG-01 | persistent journald | 10.2.2 | A.8.15 |
 
-Total 35 check. Cek lengkap ada di file policy; tabel ini dibuat manual dari isi file.
+35 checks in total; the policy file is the source of truth.
 
-## Gap yang diketahui (harus ditulis apa adanya)
+## Known gaps (state them plainly)
 
-1. Retensi event default 3 hari → PCI 10.5.1 otomatis `fail`. Kalau audit minta 12 bulan, naikkan
-   `ALDFLEET_EVENT_RETENTION_DAYS` dan siapkan disk (lihat docs/kantor-baseline.md).
-2. Belum ada kontrol MFA untuk dashboard manager (PCI 8.3.1 baru terpenuhi sebagian lewat SSH check).
-3. Test SCA dijalankan di Ubuntu host lab → banyak check RHEL gagal karena memang tidak berlaku;
-   `not_applicable` per host belum diisi otomatis.
-4. Mapping ke POJK/BI belum ada (menunggu info Fase 0).
+1. Retention defaults to 365 days, so `event_retention_12m` passes out of the box; lowering `ALDFLEET_EVENT_RETENTION_DAYS` turns it red on purpose. Plan the disk (see docs/install.md §8).
+2. No MFA for the manager dashboard yet (PCI 8.3.1 is only partly covered through SSH checks).
+3. SCA checks were exercised on an Ubuntu lab host, so several RHEL checks fail there because they do not apply; per-host `not_applicable` is not filled automatically.
+4. No POJK / OJK mapping yet (waiting for phase 0 input).
