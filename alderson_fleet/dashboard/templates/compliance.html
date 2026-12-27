@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% block title %}Compliance · Alderson Fleet{% endblock %}
+{% block heading %}Compliance posture{% endblock %}
+{% block subheading %}Status per requirement dihitung dari hasil SCA terbaru semua agent online ditambah kontrol fleet. Agent offline atau data basi tampil "belum terverifikasi", bukan hijau.{% endblock %}
+
+{% block tools %}
+<div class="seg" role="group" aria-label="Pilih framework">
+  {% for f in frameworks %}
+    <a class="seg-item {% if f.id == framework %}is-active{% endif %}" href="/compliance?framework={{ f.id }}">{{ f.id }}</a>
+  {% endfor %}
+</div>
+{% endblock %}
+
+{% block content %}
+<section class="strip">
+  <div class="metric"><span class="metric-label">Framework</span><span class="mono small">{{ post.title }}</span></div>
+  <div class="metric"><span class="metric-label">Pass</span><span class="metric-value mono text-good">{{ post.summary.pass }}</span></div>
+  <div class="metric"><span class="metric-label">Fail</span><span class="metric-value mono text-bad">{{ post.summary.fail }}</span></div>
+  <div class="metric"><span class="metric-label">Belum terverifikasi</span><span class="metric-value mono text-warn">{{ post.summary.not_verified }}</span></div>
+  <div class="metric"><span class="metric-label">N/A</span><span class="metric-value mono">{{ post.summary.not_applicable }}</span></div>
+</section>
+
+<section class="card">
+  <div class="card-head">
+    <h2>{{ post.title }}</h2>
+    <span class="inline-form">
+      <a class="btn btn-quiet btn-xs" href="/compliance/export.csv?framework={{ framework }}">Unduh bukti CSV</a>
+      <a class="btn btn-quiet btn-xs" href="/compliance/export.json?framework={{ framework }}">JSON</a>
+    </span>
+  </div>
+  <div class="swipe" aria-hidden="true">geser tabel →</div>
+  <div class="table-wrap">
+    <table class="table">
+      <thead><tr><th>Requirement</th><th>Judul</th><th>Status</th><th>Bukti</th></tr></thead>
+      <tbody>
+        {% for r in post.requirements %}
+        <tr>
+          <td class="mono small nowrap">{{ r.id }}</td>
+          <td class="small">{{ r.title }}</td>
+          <td><span class="res-chip {{ r.status }}">{{ r.status }}</span></td>
+          <td class="small evidence-cell">
+            {% for c in r.checks %}
+              <div class="ev-row">
+                <span class="mono xsmall muted">{{ c.host }}</span>
+                <span class="mono xsmall">{{ c.check_id }}</span>
+                <span class="res-chip {{ c.result }} res-xs">{{ c.result }}</span>
+                <span class="muted xsmall">{{ c.evidence_text }}</span>
+              </div>
+            {% endfor %}
+            {% for d in r.derived %}
+              <div class="ev-row">
+                <span class="mono xsmall">fleet</span>
+                <span class="mono xsmall">{{ d.name }}</span>
+                <span class="res-chip {{ d.status }} res-xs">{{ d.status }}</span>
+                <span class="muted xsmall">{{ d.detail }}</span>
+              </div>
+            {% endfor %}
+            {% if not r.checks and not r.derived %}
+              <span class="muted xsmall">belum ada kontrol yang dipetakan</span>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+<p class="hint muted small">Mapping kontrol ke requirement adalah peta kerja internal (lihat docs/compliance-mapping.md) dan harus direview pemilik kontrol sebelum dipakai sebagai bukti audit.</p>
+{% endblock %}

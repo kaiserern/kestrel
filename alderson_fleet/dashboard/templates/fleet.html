@@ -1,0 +1,96 @@
+{% extends "base.html" %}
+{% block title %}Fleet · Alderson Fleet{% endblock %}
+{% block heading %}Fleet{% endblock %}
+{% block subheading %}Semua host terdaftar, status heartbeat, dan ringkasan temuan 24 jam terakhir.{% endblock %}
+
+{% block content %}
+<section class="strip" aria-label="Ringkasan fleet">
+  <div class="metric">
+    <span class="metric-label">Agent online</span>
+    <span class="metric-value mono">{{ summary.online }}<span class="metric-of">/{{ summary.total }}</span></span>
+  </div>
+  <div class="metric">
+    <span class="metric-label">Alert baru</span>
+    <span class="metric-value mono">{{ summary.alerts_new }}</span>
+  </div>
+  <div class="metric">
+    <span class="metric-label">Alert 24 jam</span>
+    <span class="metric-value mono">{{ summary.alerts_24h }}</span>
+  </div>
+  <div class="metric">
+    <span class="metric-label">Vuln open</span>
+    <span class="metric-value mono">{{ summary.vulns_open }}{% if summary.vulns_critical_high %} <span class="metric-warn mono">critical/high {{ summary.vulns_critical_high }}</span>{% endif %}</span>
+  </div>
+</section>
+
+<section class="card">
+  <div class="card-head">
+    <h2>Host</h2>
+    <span class="muted mono">{{ summary.total }} agent</span>
+  </div>
+  {% if not agents %}
+    <div class="empty">Belum ada agent. Buat enrollment token di Settings, pasang agent di VM, lalu host akan muncul di sini.</div>
+  {% else %}
+  <div class="swipe" aria-hidden="true">geser tabel →</div>
+  <div class="table-wrap">
+    <table class="table">
+      <thead>
+        <tr>
+          <th>Status</th><th>Host</th><th>OS</th><th>Group</th><th>Last seen</th>
+          <th class="num">Alert</th><th>SCA score</th><th class="num">Vuln</th><th>FIM terakhir</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for a in agents %}
+        <tr>
+          <td>
+            <span class="status {{ a.derived_status }}">
+              <span class="dot {{ 'ok' if a.derived_status == 'online' else ('faint' if a.derived_status == 'offline' else 'off') }}" aria-hidden="true"></span>
+              {{ a.derived_status }}
+            </span>
+          </td>
+          <td>
+            <a class="link host-link" href="/hosts/{{ a.agent_id }}">
+              <span class="host-name">{{ a.host }}</span>
+              <span class="mono muted small">{{ a.agent_id }}</span>
+            </a>
+          </td>
+          <td class="mono small">{{ a.os_family }}{% if a.os_version %} {{ a.os_version }}{% endif %}</td>
+          <td class="mono small">{{ a.group_name }}</td>
+          <td class="mono small">{{ a.last_seen_at | ago }}</td>
+          <td class="num mono">{% if a.alerts_new %}<span class="chip hot">{{ a.alerts_new }}</span>{% else %}0{% endif %}</td>
+          <td>
+            {% if a.sca_score is not none %}
+              <div class="score">
+                <span class="score-bar"><span style="width: {{ a.sca_score }}%"></span></span>
+                <span class="mono small">{{ a.sca_score }}%</span>
+              </div>
+            {% else %}
+              <span class="muted small">belum ada scan</span>
+            {% endif %}
+          </td>
+          <td class="num mono">{% if a.vulns_open %}{{ a.vulns_open }}{% if a.vulns_critical_high %} <span class="text-bad">({{ a.vulns_critical_high }})</span>{% endif %}{% else %}0{% endif %}</td>
+          <td class="mono small">{{ a.fim_last | ago or '-' }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+</section>
+
+{% if rollup %}
+<section class="card">
+  <div class="card-head"><h2>Kategori alert 24 jam</h2></div>
+  <div class="rollup">
+    {% for r in rollup %}
+      <div class="rollup-row">
+        <span class="mono">{{ r.surface or 'unknown' }}</span>
+        <span class="rollup-bar"><span style="width: {{ (100 * r.n / rollup[0].n) | round(1) }}%"></span></span>
+        <span class="mono small">{{ r.n }}</span>
+      </div>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
+{% endblock %}

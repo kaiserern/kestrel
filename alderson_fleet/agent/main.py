@@ -1,0 +1,544 @@
+"""Agent daemon: enrollment, heartbeat, log collection, spool sending, FIM/SCA/vuln tasks."""
+from __future__ import annotations
+
+import gzip
+import json
+import os
+import platform
+import signal
+import ssl
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+from ..version import __version__
+from . import active, fim, inventory, readers, sca
+from .config import AgentConfig
+from .spool import Spool
+
+
+class ApiError(RuntimeError):
+    def __init__(self, status: int, detail: str):
+        super().__init__(f"HTTP {status}: {detail[:300]}")
+        self.status = status
+        self.detail = detail
+
+
+def _ssl_context(cfg: AgentConfig) -> ssl.SSLContext:
+    if not cfg.manager_url.startswith("https://"):
+        return ssl.create_default_context()
+    if cfg.ca_bundle:
+        return ssl.create_default_context(cafile=cfg.ca_bundle)
+    ctx = ssl.create_default_context()
+    if not cfg.tls_verify:
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+    return ctx
+
+
+class Client:
+    def __init__(self, cfg: AgentConfig):
+        self.cfg = cfg
+        self.ctx = _ssl_context(cfg)
+
+    def _request(self, method: str, path: str, payload: dict | None = None, *, auth: bool = True,
+                 gzip_body: bool = False, timeout: float = 30.0) -> dict:
+        url = self.cfg.manager_url.rstrip("/") + path
+        body = json.dumps(payload or {}, ensure_ascii=False).encode("utf-8")
+        headers = {"Content-Type": "application/json", "User-Agent": f"alderson-fleet-agent/{__version__}"}
+        if auth:
+            headers["X-Agent-Id"] = self.cfg.agent_id
+            headers["X-Agent-Secret"] = self.cfg.secret
+        if gzip_body:
+            body = gzip.compress(body)
+            headers["Content-Encoding"] = "gzip"
+        req = urllib.request.Request(url, data=body, headers=headers, method=method)
+        try:
+            with urllib.request.urlopen(req, timeout=timeout, context=self.ctx) as resp:
+                raw = resp.read()
+        except urllib.error.HTTPError as exc:
+            raise ApiError(exc.code, exc.read().decode("utf-8", "replace")) from exc
+        except urllib.error.URLError as exc:
+            raise ApiError(0, str(exc.reason)) from exc
+        if not raw:
+            return {}
+        return json.loads(raw.decode("utf-8"))
+
+    def enroll(self, token: str) -> dict:
+        os_family, os_version = os_release()
+        return self._request(
+            "POST", "/v1/enroll",
+            {
+                "token": token, "host": self.cfg.host, "site": self.cfg.site, "os_family": os_family,
+                "os_version": os_version, "agent_version": __version__,
+            },
+            auth=False,
+        )
+
+    def heartbeat(self) -> dict:
+        os_family, os_version = os_release()
+        return self._request(
+            "POST", "/v1/heartbeat",
+            {"agent_version": __version__, "os_family": os_family, "os_version": os_version,
+             "boot_time": iso_boot_time()},
+        )
+
+    def config(self) -> dict:
+        return self._request("GET", "/v1/config")
+
+    def tasks(self) -> list[dict]:
+        return self._request("GET", "/v1/tasks").get("tasks") or []
+
+    def task_result(self, task_id: int, status: str, result: dict, task_type: str = "") -> None:
+        self._request("POST", f"/v1/tasks/{task_id}/result",
+                      {"status": status, "result": result, "type": task_type})
+
+    def ingest(self, events: list[dict]) -> dict:
+        return self._request("POST", "/v1/ingest", {"events": events}, gzip_body=len(events) > 50)
+
+    def report(self, kind: str, payload: dict) -> dict:
+        return self._request("POST", f"/v1/report/{kind}", payload, gzip_body=True, timeout=120.0)
+
+
+def os_release() -> tuple[str, str]:
+    family, version = "", ""
+    try:
+        for line in Path("/etc/os-release").read_text(encoding="utf-8").splitlines():
+            if line.startswith("ID="):
+                family = line.split("=", 1)[1].strip().strip('"')
+            elif line.startswith("VERSION_ID="):
+                version = line.split("=", 1)[1].strip().strip('"')
+    except OSError:
+        pass
+    family = family or sys.platform
+    try:
+        version = version or platform.release()
+    except Exception:  # noqa: BLE001
+        pass
+    return family[:40], version[:120]
+
+
+def iso_boot_time() -> str | None:
+    try:
+        with open("/proc/stat") as fh:
+            for line in fh:
+                if line.startswith("btime "):
+                    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(int(line.split()[1])))
+    except Exception:  # noqa: BLE001
+        pass
+    return None
+
+
+class Agent:
+    def __init__(self, cfg: AgentConfig, cfg_path: str, dry_run: bool = False):
+        self.cfg = cfg
+        self.cfg_path = cfg_path
+        self.dry_run = dry_run
+        cfg.state_path.mkdir(parents=True, exist_ok=True)
+        Path(cfg.log_dir).mkdir(parents=True, exist_ok=True)
+        self.spool = Spool(str(cfg.state_path / "spool.db"))
+        self.client = Client(cfg)
+        self.stop = threading.Event()
+        self._task_lock = threading.Lock()
+        self.log_lock = threading.Lock()
+        self._fim_watcher: fim.InotifyWatcher | None = None
+        self._last_sca = float(self.spool.get_state("last_sca_ts", "0") or 0)
+        self._last_inventory = float(self.spool.get_state("last_inventory_ts", "0") or 0)
+        self._last_vuln = float(self.spool.get_state("last_vuln_ts", "0") or 0)
+        self._last_full_fim = float(self.spool.get_state("last_fim_ts", "0") or 0)
+        self._last_baseline_push = 0.0
+
+    # ---------------------------------------------------------------- logging
+    def log(self, message: str) -> None:
+        line = f"{time.strftime('%Y-%m-%dT%H:%M:%S')} {message}"
+        with self.log_lock:
+            try:
+                with open(Path(self.cfg.log_dir) / "agent.log", "a", encoding="utf-8") as fh:
+                    fh.write(line + "\n")
+            except OSError:
+                pass
+        print(line, flush=True)
+
+    # ---------------------------------------------------------------- setup
+    def ensure_identity(self) -> None:
+        if self.cfg.agent_id and self.cfg.secret:
+            return
+        if not self.cfg.enroll_token:
+            raise RuntimeError("agent belum terdaftar dan enroll_token kosong")
+        out = self.client.enroll(self.cfg.enroll_token)
+        self.cfg.agent_id = out["agent_id"]
+        self.cfg.secret = out["secret"]
+        self.cfg.group = out.get("group", "")
+        self.cfg.config_rev = int(out.get("config_rev") or 0)
+        self.cfg.enroll_token = ""
+        self.cfg.save(self.cfg_path)
+        self.log(f"enrolled as {self.cfg.agent_id}")
+        self.refresh_config(force=True)
+
+    def refresh_config(self, force: bool = False) -> None:
+        data = self.client.config()
+        rev = int(data.get("config_rev") or 0)
+        if force or rev != self.cfg.config_rev or not self.cfg.group_config:
+            self.cfg.config_rev = rev
+            self.cfg.group = data.get("group") or self.cfg.group
+            self.cfg.group_config = data.get("config") or {}
+            try:
+                self.cfg.save(self.cfg_path)
+            except OSError as exc:
+                self.log(f"config tersimpan di memori, gagal menulis {self.cfg_path}: {exc}")
+            self.log(f"config updated rev={rev} group={self.cfg.group}")
+
+    def group_cfg(self, section: str) -> dict:
+        return (self.cfg.group_config or {}).get(section) or {}
+
+    # ---------------------------------------------------------------- events
+    def next_seq(self, count: int) -> list[int]:
+        base = int(self.spool.get_state("event_seq", "0") or 0)
+        seqs = [base + i + 1 for i in range(count)]
+        self.spool.set_state("event_seq", base + count)
+        return seqs
+
+    def collect_events(self) -> list[dict]:
+        cfg = self.group_cfg("collect")
+        events: list[dict] = []
+        if cfg.get("journald_units"):
+            events += readers.tail_journald(self.spool, cfg.get("journald_units") or [])
+        if cfg.get("files"):
+            events += readers.tail_files(self.spool, cfg.get("files") or [])
+        if cfg.get("docker"):
+            events += readers.tail_docker(self.spool)
+        return events
+
+    def enqueue_events(self, events: list[dict]) -> int:
+        if not events:
+            return 0
+        seqs = self.next_seq(len(events))
+        batch = []
+        for ev, seq in zip(events, seqs):
+            batch.append({"seq": seq, "ts": ev.get("ts") or time.time(), "source": ev.get("source") or "service",
+                          "raw": ev.get("raw") or "", "kind": ev.get("kind") or ""})
+        # split so each outbox item stays below ~500 events
+        for i in range(0, len(batch), 250):
+            self.spool.enqueue("events", {"events": batch[i : i + 250]})
+        self.spool.prune()
+        return len(batch)
+
+    # ---------------------------------------------------------------- sender
+    def send_pending(self, limit: int = 20) -> dict:
+        sent = 0
+        failed = 0
+        for item in self.spool.due(limit=limit):
+            kind = item["kind"]
+            payload = item["payload"]
+            try:
+                if kind == "events":
+                    self.client.ingest(payload.get("events") or [])
+                elif kind == "sca":
+                    self.client.report("sca", payload)
+                elif kind == "fim_baseline":
+                    self.client.report("fim_baseline", payload)
+                elif kind == "fim_changes":
+                    self.client.report("fim_changes", payload)
+                elif kind == "inventory":
+                    self.client.report("inventory", payload)
+                elif kind == "vulns":
+                    self.client.report("vulns", payload)
+                else:
+                    self.log(f"unknown spool kind {kind}; dropping")
+                self.spool.mark_done(item["id"])
+                sent += 1
+            except ApiError as exc:
+                failed += 1
+                if exc.status in (401, 403):
+                    self.spool.mark_failed(item["id"], f"auth: {exc}")
+                    self.log(f"send auth error: {exc}")
+                else:
+                    self.spool.mark_failed(item["id"], str(exc))
+            except Exception as exc:  # noqa: BLE001
+                failed += 1
+                self.spool.mark_failed(item["id"], f"{type(exc).__name__}: {exc}")
+        return {"sent": sent, "failed": failed}
+
+    # ---------------------------------------------------------------- FIM
+    def fim_config(self) -> tuple[list[str], list[str], int, int, bool]:
+        cfg = self.group_cfg("fim")
+        return (
+            cfg.get("paths") or ["/etc"],
+            cfg.get("exclude") or [],
+            int(cfg.get("max_file_bytes") or 5 * 1024 * 1024),
+            int(cfg.get("interval_sec") or 900),
+            bool(cfg.get("realtime", True)),
+        )
+
+    def run_fim_scan(self, push_baseline: bool = True) -> dict:
+        cfg = self.group_cfg("fim")
+        if not cfg.get("enabled", True):
+            return {"enabled": False, "files": 0, "changes": 0}
+        paths, exclude, max_bytes, _interval, _realtime = self.fim_config()
+        entries, changes = fim.full_scan(self.spool, paths, exclude, max_bytes)
+        if push_baseline:
+            self.push_baseline(entries)
+        self.push_fim_changes(changes)
+        self._last_full_fim = time.time()
+        self._last_baseline_push = time.time()
+        self.spool.set_state("last_fim_ts", self._last_full_fim)
+        return {"enabled": True, "files": len(entries), "changes": len(changes)}
+
+    def push_baseline(self, entries: list[dict]) -> None:
+        payload_entries = [
+            {k: e.get(k) for k in ("path", "sha256", "size", "mode", "uid", "gid", "mtime")} for e in entries
+        ]
+        for i in range(0, len(payload_entries), 20000):
+            self.spool.enqueue("fim_baseline", {"files": payload_entries[i : i + 20000], "replace": i == 0})
+
+    def push_fim_changes(self, changes: list[dict]) -> None:
+        if not changes:
+            return
+        clean = [{k: ch.get(k) for k in ("ts", "path", "change", "sha256", "old_sha256", "size", "mode")} for ch in changes]
+        for i in range(0, len(clean), 1000):
+            self.spool.enqueue("fim_changes", {"changes": clean[i : i + 1000]})
+
+    def fim_realtime_loop(self) -> None:
+        cfg = self.group_cfg("fim")
+        if not cfg.get("enabled", True) or not cfg.get("realtime", True):
+            return
+        paths, exclude, max_bytes, interval, _ = self.fim_config()
+        try:
+            self._fim_watcher = fim.InotifyWatcher(paths, exclude)
+        except Exception as exc:  # noqa: BLE001
+            self.log(f"inotify tidak tersedia ({exc}); pakai poll periodik saja")
+            self._fim_watcher = None
+            return
+        self.log(f"inotify watcher aktif untuk {len(self._fim_watcher.wd_to_dir)} direktori")
+        pending: set[str] = set()
+        last_flush = time.time()
+        while not self.stop.is_set():
+            try:
+                pending.update(self._fim_watcher.drain(timeout=1.0))
+            except Exception as exc:  # noqa: BLE001
+                self.log(f"inotify error: {exc}")
+                break
+            now = time.time()
+            if pending and now - last_flush >= 1.0:
+                changes = []
+                for path in sorted(pending):
+                    ch = fim.check_path(self.spool, path, max_bytes)
+                    if ch:
+                        changes.append(ch)
+                pending.clear()
+                last_flush = now
+                if changes:
+                    self.push_fim_changes(changes)
+            if now - self._last_full_fim >= interval:
+                try:
+                    out = self.run_fim_scan(push_baseline=False)
+                    self.log(f"fim full scan: {out}")
+                except Exception as exc:  # noqa: BLE001
+                    self.log(f"fim full scan error: {exc}")
+        if self._fim_watcher:
+            self._fim_watcher.close()
+            self._fim_watcher = None
+
+    # ---------------------------------------------------------------- SCA / inventory / vuln
+    def run_sca(self) -> dict:
+        cfg = self.group_cfg("sca")
+        policy_name = cfg.get("policy") or "rhel9-cis-l1"
+        policy = sca.load_policy(policy_name)
+        result = sca.run_policy(policy)
+        self.spool.enqueue("sca", result)
+        self._last_sca = time.time()
+        self.spool.set_state("last_sca_ts", self._last_sca)
+        self.log(f"sca {result['policy_id']}@{result['policy_version']} score={result['score']} pass={result['passed']} fail={result['failed']}")
+        return {"policy": result["policy_id"], "score": result["score"], "passed": result["passed"], "failed": result["failed"]}
+
+    def run_inventory(self) -> dict:
+        packages = inventory.collect_packages()
+        self.spool.enqueue("inventory", {"packages": packages})
+        self._last_inventory = time.time()
+        self.spool.set_state("last_inventory_ts", self._last_inventory)
+        return {"packages": len(packages)}
+
+    def run_vuln(self) -> dict:
+        cfg = self.group_cfg("vuln")
+        result = inventory.run_trivy_scan(
+            target=cfg.get("target", "/"),
+            timeout=int(cfg.get("timeout_sec") or 900),
+            cache_dir=cfg.get("cache_dir", "") or "",
+            skip_dirs=cfg.get("skip_dirs"),
+        )
+        self.spool.enqueue("vulns", result)
+        self._last_vuln = time.time()
+        self.spool.set_state("last_vuln_ts", self._last_vuln)
+        if result.get("error"):
+            self.log(f"vuln scan error: {result['error'][:160]}")
+        self.log(f"vuln scan: findings={len(result.get('findings') or [])} error={result.get('error') or '-'}")
+        return {"findings": len(result.get("findings") or []), "error": result.get("error", "")}
+
+    # ---------------------------------------------------------------- tasks
+    def handle_tasks(self) -> int:
+        """Fetch tasks and run each in its own thread so a slow scan never blocks heartbeats."""
+        if self._task_lock.locked():
+            return 0
+        tasks = self.client.tasks()
+        for task in tasks:
+            threading.Thread(target=self._run_task, args=(task,), name="task", daemon=True).start()
+        return len(tasks)
+
+    def _run_task(self, task: dict) -> None:
+        with self._task_lock:
+            ttype = task.get("type")
+            payload = task.get("payload") or {}
+            status, result = "done", {}
+            try:
+                if ttype == "sca_scan":
+                    result = self.run_sca()
+                    self.send_pending()
+                elif ttype == "fim_scan":
+                    result = self.run_fim_scan()
+                elif ttype == "vuln_scan":
+                    result = self.run_vuln()
+                    self.send_pending()
+                elif ttype == "inventory":
+                    result = self.run_inventory()
+                    self.send_pending()
+                elif ttype == "active_response":
+                    result = self.execute_active_response(payload)
+                    status = "done" if result.get("ok") else "failed"
+                else:
+                    status, result = "failed", {"error": f"task tidak dikenal: {ttype}"}
+            except Exception as exc:  # noqa: BLE001
+                status, result = "failed", {"error": f"{type(exc).__name__}: {exc}"[:300]}
+            self.client.task_result(int(task["id"]), status, result, task_type=ttype or "")
+            self.log(f"task {task['id']} {ttype} -> {status}")
+
+    def execute_active_response(self, payload: dict) -> dict:
+        ar = self.group_cfg("active_response")
+        if not ar.get("enabled"):
+            return {"ok": False, "error": "active response tidak diizinkan"}
+        action = payload.get("action")
+        max_ttl = int(ar.get("max_ttl_sec") or 900)
+        if action == "block_ip":
+            out = active.block_ip(str(payload.get("target") or ""), int(payload.get("ttl_sec") or 300), max_ttl)
+        elif action == "unblock_ip":
+            out = active.unblock_ip(str(payload.get("target") or ""))
+        else:
+            out = {"ok": False, "error": "aksi tidak didukung"}
+        if payload.get("response_action_id"):
+            out["response_action_id"] = payload["response_action_id"]
+        return out
+
+    # ---------------------------------------------------------------- loops
+    def control_loop(self) -> None:
+        last_hb = 0.0
+        last_cfg = 0.0
+        last_tasks = 0.0
+        while not self.stop.is_set():
+            now = time.time()
+            try:
+                if now - last_cfg >= self.cfg.interval_config_sec:
+                    self.refresh_config()
+                    last_cfg = now
+                if now - last_tasks >= self.cfg.interval_task_sec:
+                    self.handle_tasks()
+                    last_tasks = now
+                if now - last_hb >= self.cfg.interval_heartbeat_sec:
+                    beat = self.client.heartbeat()
+                    last_hb = now
+                    if int(beat.get("config_rev") or 0) != int(self.cfg.config_rev or 0):
+                        self.refresh_config(force=True)
+            except ApiError as exc:
+                self.log(f"control loop api error: {exc}")
+                self.stop.wait(5)
+            except Exception as exc:  # noqa: BLE001
+                self.log(f"control loop error: {type(exc).__name__}: {exc}")
+            self.stop.wait(1)
+
+    def collect_loop(self) -> None:
+        while not self.stop.is_set():
+            try:
+                self.enqueue_events(self.collect_events())
+            except Exception as exc:  # noqa: BLE001
+                self.log(f"collect error: {type(exc).__name__}: {exc}")
+            self.stop.wait(2)
+
+    def send_loop(self) -> None:
+        while not self.stop.is_set():
+            try:
+                out = self.send_pending()
+                if out["sent"] or out["failed"]:
+                    self.log(f"send: {out} pending={self.spool.pending_count()}")
+            except Exception as exc:  # noqa: BLE001
+                self.log(f"send loop error: {type(exc).__name__}: {exc}")
+            self.stop.wait(max(1, self.cfg.interval_send_sec))
+
+    def compliance_loop(self) -> None:
+        while not self.stop.is_set():
+            try:
+                now = time.time()
+                sca_cfg = self.group_cfg("sca")
+                if sca_cfg.get("enabled", True) and (self._last_sca == 0 or now - self._last_sca >= int(sca_cfg.get("interval_sec") or 86400)):
+                    self.run_sca()
+                    self.send_pending()
+                inv = self.group_cfg("inventory") or {}
+                if inv.get("enabled", True) and (self._last_inventory == 0 or now - self._last_inventory >= 86400):
+                    self.run_inventory()
+                    self.send_pending()
+                vuln_cfg = self.group_cfg("vuln")
+                if vuln_cfg.get("enabled", True) and (self._last_vuln == 0 or now - self._last_vuln >= int(vuln_cfg.get("interval_sec") or 86400)):
+                    self.run_vuln()
+                    self.send_pending()
+            except Exception as exc:  # noqa: BLE001
+                self.log(f"compliance loop error: {type(exc).__name__}: {exc}")
+            self.stop.wait(30)
+
+    def run(self) -> int:
+        self.ensure_identity()
+        try:
+            self.refresh_config()
+        except Exception as exc:  # noqa: BLE001
+            self.log(f"config refresh awal gagal: {type(exc).__name__}: {exc}")
+        self.log(f"agent {self.cfg.agent_id} starting; manager={self.cfg.manager_url}")
+        try:
+            self.run_fim_scan()
+        except Exception as exc:  # noqa: BLE001
+            self.log(f"fim initial scan error: {exc}")
+        threads = [
+            threading.Thread(target=self.control_loop, name="control", daemon=True),
+            threading.Thread(target=self.collect_loop, name="collect", daemon=True),
+            threading.Thread(target=self.send_loop, name="send", daemon=True),
+            threading.Thread(target=self.compliance_loop, name="compliance", daemon=True),
+            threading.Thread(target=self.fim_realtime_loop, name="fim", daemon=True),
+        ]
+        for t in threads:
+            t.start()
+        while not self.stop.is_set():
+            time.sleep(0.5)
+        self.log("agent stopped")
+        return 0
+
+    def once(self, with_vuln: bool = False) -> dict:
+        if self.dry_run:
+            events = self.collect_events()
+            return {"readers": {"events": len(events)}, "dry_run": True, "sample": events[:3]}
+        self.ensure_identity()
+        self.refresh_config(force=True)
+        out = {"heartbeat": self.client.heartbeat()}
+        out["events"] = self.enqueue_events(self.collect_events())
+        out["sca"] = self.run_sca()
+        out["fim"] = self.run_fim_scan()
+        out["inventory"] = self.run_inventory()
+        if with_vuln:
+            out["vuln"] = self.run_vuln()
+        out["send"] = self.send_pending(limit=200)
+        return out
+
+
+def install_signal_handlers(agent: Agent) -> None:
+    def _stop(_signum, _frame):
+        agent.stop.set()
+
+    signal.signal(signal.SIGTERM, _stop)
+    signal.signal(signal.SIGINT, _stop)

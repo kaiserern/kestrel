@@ -1,0 +1,195 @@
+import json
+import os
+import time
+from pathlib import Path
+
+from alderson_fleet.agent import fim, readers, sca
+from alderson_fleet.agent.spool import Spool
+
+
+def test_spool_enqueue_due_fail_backoff_and_done(tmp_path):
+    sp = Spool(str(tmp_path / "spool.db"))
+    i1 = sp.enqueue("events", {"events": [{"seq": 1}]})
+    i2 = sp.enqueue("sca", {"policy_id": "x"})
+    assert sp.pending_count() == 2
+    due = sp.due()
+    assert [d["id"] for d in due] == [i1, i2]
+
+    sp.mark_failed(i1, "HTTP 500")
+    assert sp.due()[0]["id"] == i2  # backed off item is not due now
+    row = sp.db.execute("SELECT tries, next_try, last_error FROM outbox WHERE id = ?", (i1,)).fetchone()
+    assert row[0] == 1 and row[1] > time.time() and "500" in row[2]
+
+    sp.mark_done(i2)
+    assert sp.pending_count() == 1
+    sp.db.execute("UPDATE outbox SET next_try = 0")
+    assert sp.due()[0]["id"] == i1
+
+    # prune keeps the newest max_rows rows
+    sp2 = Spool(str(tmp_path / "spool2.db"))
+    for i in range(10):
+        sp2.enqueue("events", {"n": i})
+    dropped = sp2.prune(max_rows=4)
+    assert dropped == 6 and sp2.pending_count() == 4
+    assert [d["payload"]["n"] for d in sp2.due()] == [6, 7, 8, 9]
+
+
+def test_file_tailer_reads_appends_and_rotation(tmp_path):
+    sp = Spool(str(tmp_path / "spool.db"))
+    log = tmp_path / "secure.log"
+    log.write_text("line-1\nline-2\n")
+    lines = readers.read_new_lines(sp, str(log))
+    assert lines == ["line-1", "line-2"]
+
+    with open(log, "a") as fh:
+        fh.write("line-3\npartial")
+    assert readers.read_new_lines(sp, str(log)) == ["line-3"]  # partial kept for next poll
+    with open(log, "a") as fh:
+        fh.write("-done\n")
+    assert readers.read_new_lines(sp, str(log)) == ["partial-done"]
+
+    # rotation: new inode starts from offset 0
+    log.unlink()
+    log.write_text("rotated-1\n")
+    assert readers.read_new_lines(sp, str(log)) == ["rotated-1"]
+
+
+def test_tail_files_glob(tmp_path):
+    sp = Spool(str(tmp_path / "spool.db"))
+    sub = tmp_path / "logs"
+    sub.mkdir()
+    (sub / "a.log").write_text("GET / HTTP/1.1\n")
+    (sub / "b.log").write_text("other\n")
+    events = readers.tail_files(sp, [str(sub / "*.log")])
+    assert len(events) == 2
+    assert all(e["kind"] == "file" and e["source"].startswith("file:") for e in events)
+
+
+def test_parse_journal_entry():
+    entry = {
+        "MESSAGE": list(b"Failed password for root from 203.0.113.9 port 22"),
+        "__REALTIME_TIMESTAMP": "1800000000000000",
+        "_SYSTEMD_UNIT": "sshd.service",
+    }
+    ev = readers.parse_journal_entry(entry)
+    assert ev["source"] == "journald:sshd.service" and ev["raw"].startswith("Failed password")
+    assert abs(ev["ts"] - 1_800_000_000) < 1
+    assert readers.parse_journal_entry({"MESSAGE": ""}) is None
+    assert readers.parse_journal_entry({"MESSAGE": "plain", "SYSLOG_IDENTIFIER": "sudo"})["source"] == "journald:sudo"
+
+
+def test_fim_full_scan_detects_create_modify_permission_delete(tmp_path):
+    sp = Spool(str(tmp_path / "spool.db"))
+    base = tmp_path / "etc"
+    base.mkdir()
+    (base / "a.conf").write_text("one")
+    (base / "skip.tmp").write_text("noise")
+    exclude = [str(base / "skip.tmp")]
+    entries, changes = fim.full_scan(sp, [str(base)], exclude, 1024 * 1024)
+    assert len(entries) == 1 and changes == []  # baseline pertama: tidak ada alert created
+    assert len(sp.fim_rows()) == 1
+
+    (base / "b.conf").write_text("new")
+    entries, changes = fim.full_scan(sp, [str(base)], exclude, 1024 * 1024)
+    assert [c["change"] for c in changes] == ["created"] and changes[0]["path"].endswith("b.conf")
+    assert len(sp.fim_rows()) == 2
+
+    entries, changes = fim.full_scan(sp, [str(base)], exclude, 1024 * 1024)
+    assert changes == []
+
+    (base / "a.conf").write_text("two")
+    _, changes = fim.full_scan(sp, [str(base)], exclude, 1024 * 1024)
+    assert len(changes) == 1 and changes[0]["change"] == "modified" and changes[0]["old_sha256"]
+
+    os.chmod(base / "a.conf", 0o600)
+    _, changes = fim.full_scan(sp, [str(base)], exclude, 1024 * 1024)
+    assert changes and any(c["change"] == "permission" for c in changes)
+
+    (base / "a.conf").unlink()
+    _, changes = fim.full_scan(sp, [str(base)], exclude, 1024 * 1024)
+    assert any(c["path"].endswith("a.conf") and c["change"] == "deleted" for c in changes)
+    assert list(sp.fim_rows()) == [str(base / "b.conf")]
+
+
+def test_fim_check_path_and_inotify(tmp_path):
+    sp = Spool(str(tmp_path / "spool.db"))
+    base = tmp_path / "watch"
+    base.mkdir()
+    target = base / "x.conf"
+    target.write_text("v1")
+    fim.full_scan(sp, [str(base)], [], 1024 * 1024)
+
+    watcher = fim.InotifyWatcher([str(base)], [])
+    try:
+        with open(target, "a") as fh:
+            fh.write("v2")
+        touched = []
+        deadline = time.time() + 3
+        while time.time() < deadline and not touched:
+            touched += watcher.drain(timeout=0.5)
+        assert str(target) in touched
+        ch = fim.check_path(sp, str(target))
+        assert ch and ch["change"] == "modified"
+    finally:
+        watcher.close()
+
+
+def test_sca_evaluators_against_fake_root(tmp_path, monkeypatch):
+    monkeypatch.setattr(sca, "detect_pkg_tools", lambda: ["rpm"])
+    root = tmp_path / "root"
+    (root / "etc" / "ssh").mkdir(parents=True)
+    (root / "etc" / "ssh" / "sshd_config").write_text("PermitRootLogin no\nPasswordAuthentication no\nMaxAuthTries 4\n")
+    (root / "etc" / "login.defs").write_text("PASS_MAX_DAYS 365\nPASS_MIN_LEN 14\nPASS_MIN_DAYS 1\n")
+    (root / "etc" / "security").mkdir(parents=True)
+    (root / "etc" / "security" / "pwquality.conf").write_text("minlen = 14\n")
+    (root / "etc" / "pam.d").mkdir(parents=True)
+    (root / "etc" / "pam.d" / "system-auth").write_text("auth required pam_faillock.so preauth\n")
+    (root / "etc" / "passwd").write_text("root:x:0:0:root:/root:/bin/bash\nnobody:x:65534:65534::/:/sbin/nologin\n")
+    (root / "etc" / "shadow").write_text("root:$6$hash:19000:0:99999:7:::\n")
+    (root / "etc" / "group").write_text("root:x:0:\n")
+    (root / "etc" / "selinux").mkdir(parents=True)
+    (root / "etc" / "selinux" / "config").write_text("SELINUX=enforcing\n")
+    (root / "etc" / "audit" / "rules.d").mkdir(parents=True)
+    (root / "etc" / "audit" / "rules.d" / "base.rules").write_text("-w /etc/passwd -p wa -k identity\n")
+    (root / "proc").mkdir(parents=True)
+    (root / "proc" / "sys" / "net" / "ipv4").mkdir(parents=True)
+    (root / "proc" / "sys" / "net" / "ipv4" / "ip_forward").write_text("0\n")
+    (root / "proc" / "mounts").write_text("tmpfs /tmp tmpfs rw 0 0\n/dev/sda1 / ext4 rw 0 0\n")
+    os.chmod(root / "etc" / "passwd", 0o644)
+    os.chmod(root / "etc" / "shadow", 0o000)
+
+    def fake_run(argv, timeout=10):
+        if argv[0] == "rpm" and argv[2] == "audit":
+            return 0, "audit-3.1-1.el9.x86_64"
+        if argv[0] == "rpm":
+            return 1, f"package {argv[2]} is not installed"
+        if argv[0] == "systemctl" and argv[2] == "auditd":
+            return 0, "active"
+        if argv[0] == "systemctl":
+            return 3, "inactive"
+        return 127, "unknown"
+
+    policy = sca.load_policy("rhel9-cis-l1")
+    checks = {c["id"]: c for c in policy["checks"]}
+    assert sca.evaluate(checks["RHEL9-SSH-01"], str(root), fake_run)["result"] == "pass"
+    assert sca.evaluate(checks["RHEL9-PWD-02"], str(root), fake_run)["result"] == "pass"
+    assert sca.evaluate(checks["RHEL9-PWD-03"], str(root), fake_run)["result"] == "pass"
+    assert sca.evaluate(checks["RHEL9-ACC-01"], str(root), fake_run)["result"] == "pass"
+    assert sca.evaluate(checks["RHEL9-ACC-02"], str(root), fake_run)["result"] == "pass"
+    assert sca.evaluate(checks["RHEL9-ACC-03"], str(root), fake_run)["result"] == "pass"
+    assert sca.evaluate(checks["RHEL9-AUD-01"], str(root), fake_run)["result"] == "pass"
+    assert sca.evaluate(checks["RHEL9-AUD-02"], str(root), fake_run)["result"] == "pass"
+    assert sca.evaluate(checks["RHEL9-AUD-03"], str(root), fake_run)["result"] == "pass"
+    assert sca.evaluate(checks["RHEL9-KRN-01"], str(root), fake_run)["result"] == "pass"
+    assert sca.evaluate(checks["RHEL9-SEL-01"], str(root), fake_run)["result"] == "pass"
+    assert sca.evaluate(checks["RHEL9-TIM-01"], str(root), fake_run)["result"] == "fail"
+    assert sca.evaluate(checks["RHEL9-FS-01"], str(root), fake_run)["result"] == "pass"
+    assert sca.evaluate(checks["RHEL9-PERM-01"], str(root), fake_run)["result"] == "pass"
+    assert sca.evaluate(checks["RHEL9-PERM-02"], str(root), fake_run)["result"] == "pass"
+    assert sca.evaluate(checks["RHEL9-PKG-01"], str(root), fake_run)["result"] == "fail"  # no dnf.conf in fake root
+
+    result = sca.run_policy(policy, str(root), fake_run)
+    assert result["policy_id"] == "rhel9-cis-l1" and result["total"] == len(policy["checks"])
+    assert result["passed"] > 10 and result["failed"] > 0
+    assert 0 < result["score"] < 100
+    assert result["policy_sha256"]

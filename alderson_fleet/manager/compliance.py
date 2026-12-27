@@ -1,0 +1,314 @@
+"""Compliance posture: map SCA results + derived fleet controls to framework requirements."""
+from __future__ import annotations
+
+import csv
+import io
+import json
+from pathlib import Path
+
+import yaml
+
+from ..config import Settings
+from ..store import Store, utcnow
+
+FRAMEWORKS_FILE = Path(__file__).resolve().parent.parent / "compliance" / "frameworks.yaml"
+SEVERITY_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}
+
+
+def load_frameworks() -> dict:
+    data = yaml.safe_load(FRAMEWORKS_FILE.read_text(encoding="utf-8"))
+    return data.get("frameworks") or {}
+
+
+# -- derived fleet controls ---------------------------------------------------
+
+def _online_agents(store: Store, settings: Settings) -> list[dict]:
+    return store.query(
+        "SELECT agent_id, host, status, last_seen_at FROM agents WHERE status = 'active' ORDER BY host"
+    )
+
+
+def _is_online(row: dict, settings: Settings) -> bool:
+    seen = row.get("last_seen_at")
+    if not seen:
+        return False
+    return (utcnow() - seen).total_seconds() <= settings.agent_stale_sec
+
+
+def _agent_coverage(store: Store, settings: Settings) -> dict:
+    agents = _online_agents(store, settings)
+    online = [a for a in agents if _is_online(a, settings)]
+    if not agents:
+        return {"name": "agent_coverage", "status": "fail", "detail": "belum ada agent terdaftar"}
+    if len(online) == len(agents):
+        return {"name": "agent_coverage", "status": "pass", "detail": f"{len(online)}/{len(agents)} agent online"}
+    missing = [a["host"] for a in agents if not _is_online(a, settings)]
+    return {
+        "name": "agent_coverage",
+        "status": "not_verified",
+        "detail": f"{len(online)}/{len(agents)} agent online; belum terverifikasi: {', '.join(missing[:5])}",
+    }
+
+
+def _freshness(store: Store, settings: Settings, *, table: str, columns: str, key: str, hours: int, label: str) -> dict:
+    agents = _online_agents(store, settings)
+    if not agents:
+        return {"name": key, "status": "fail", "detail": "belum ada agent"}
+    stale = []
+    fresh = 0
+    for a in agents:
+        if not _is_online(a, settings):
+            stale.append(a["host"])
+            continue
+        row = store.query_one(
+            f"SELECT max({columns}) AS last FROM {table} WHERE agent_id = %s", (a["agent_id"],)
+        )
+        last = row["last"] if row else None
+        if last is None or (utcnow() - last).total_seconds() > hours * 3600:
+            stale.append(a["host"])
+        else:
+            fresh += 1
+    if not stale:
+        return {"name": key, "status": "pass", "detail": f"{fresh}/{len(agents)} host punya data {label} segar"}
+    return {
+        "name": key,
+        "status": "not_verified",
+        "detail": f"{fresh}/{len(agents)} host segar; belum terverifikasi: {', '.join(stale[:5])}",
+    }
+
+
+def _audit_logging(store: Store, settings: Settings) -> dict:
+    n = int(store.scalar("SELECT count(*) FROM audit_log WHERE ts > now() - interval '24 hours'") or 0)
+    if n > 0:
+        return {"name": "audit_logging", "status": "pass", "detail": f"{n} entri audit 24 jam terakhir"}
+    return {"name": "audit_logging", "status": "not_verified", "detail": "belum ada entri audit 24 jam terakhir"}
+
+
+def _event_retention_12m(store: Store, settings: Settings) -> dict:
+    days = int(settings.event_retention_days)
+    if days >= 365:
+        return {"name": "event_retention_12m", "status": "pass", "detail": f"retensi event {days} hari"}
+    return {
+        "name": "event_retention_12m",
+        "status": "fail",
+        "detail": f"retensi event {days} hari; PCI DSS 10.5.1 minta 12 bulan (3 bulan terbaru tersedia)",
+    }
+
+
+DERIVED = {
+    "agent_coverage": _agent_coverage,
+    "sca_fresh": lambda s, cfg: _freshness(s, cfg, table="sca_scans", columns="finished_at", key="sca_fresh", hours=cfg.sca_stale_hours, label="SCA"),
+    "vuln_fresh": lambda s, cfg: _freshness(s, cfg, table="vuln_scans", columns="finished_at", key="vuln_fresh", hours=cfg.vuln_stale_hours, label="scan vuln"),
+    "fim_fresh": lambda s, cfg: _freshness(s, cfg, table="fim_baseline", columns="last_seen", key="fim_fresh", hours=cfg.fim_stale_hours, label="FIM"),
+    "audit_logging": _audit_logging,
+    "event_retention_12m": _event_retention_12m,
+}
+
+
+# -- requirement aggregation --------------------------------------------------
+
+def _json_list(value) -> list[str]:
+    if value is None:
+        return []
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except Exception:
+            return []
+    return [str(v) for v in value or []]
+
+
+def _latest_sca_rows(store: Store) -> list[dict]:
+    return store.query(
+        "WITH latest AS ("
+        "  SELECT DISTINCT ON (agent_id, policy_id) id, agent_id, policy_id, finished_at"
+        "  FROM sca_scans ORDER BY agent_id, policy_id, finished_at DESC"
+        ") "
+        "SELECT l.agent_id, l.policy_id, l.finished_at AS scan_finished_at, r.check_id, r.title, r.result, "
+        "r.severity, r.compliance, r.evidence, r.remediation, r.policy_version, r.checked_at, "
+        "a.host, a.status AS agent_status, a.last_seen_at "
+        "FROM latest l JOIN sca_results r ON r.scan_id = l.id JOIN agents a ON a.agent_id = l.agent_id "
+        "WHERE a.status = 'active'"
+    )
+
+
+def _row_state(row: dict, settings: Settings) -> str:
+    if row.get("agent_status") != "active" or not _is_online(row, settings):
+        return "not_verified"
+    if row.get("scan_finished_at") is None:
+        return "not_verified"
+    if (utcnow() - row["scan_finished_at"]).total_seconds() > settings.sca_stale_hours * 3600:
+        return "not_verified"
+    if row["result"] not in ("pass", "fail", "not_applicable"):
+        return "not_verified"
+    return row["result"]
+
+
+def _aggregate(states: list[str], derived: list[dict]) -> str:
+    if not states and not derived:
+        return "not_verified"
+    if "fail" in states or any(d["status"] == "fail" for d in derived):
+        return "fail"
+    if any(d["status"] == "not_verified" for d in derived):
+        return "not_verified"
+    real = [s for s in states if s in ("pass", "fail")]
+    if not real and not any(d["status"] == "pass" for d in derived):
+        if "not_verified" in states:
+            return "not_verified"
+        return "not_applicable"
+    if "not_verified" in states:
+        return "not_verified"
+    if all(s == "pass" for s in real) and all(d["status"] == "pass" for d in derived):
+        return "pass"
+    return "not_verified"
+
+
+def posture(store: Store, settings: Settings, framework: str | None = None) -> dict:
+    """Return posture for one framework (or all when framework is None)."""
+    frameworks = load_frameworks()
+    chosen = [framework] if framework else list(frameworks.keys())
+    rows = _latest_sca_rows(store)
+    out = []
+    for fw in chosen:
+        spec = frameworks.get(fw) or {"title": fw, "requirements": {}}
+        reqs: dict[str, dict] = {}
+        for req_id, meta in (spec.get("requirements") or {}).items():
+            reqs[str(req_id)] = {"id": str(req_id), "title": (meta or {}).get("title") or req_id, "derived": list((meta or {}).get("derived") or [])}
+        for row in rows:
+            for tag in _json_list(row.get("compliance")):
+                if ":" not in tag:
+                    continue
+                tag_fw, tag_req = tag.split(":", 1)
+                if tag_fw != fw:
+                    continue
+                reqs.setdefault(tag_req, {"id": tag_req, "title": "(belum ada deskripsi requirement)", "derived": []})
+        # also pick up derived controls that reference requirements not yet listed
+        result_reqs = []
+        for req_id in sorted(reqs, key=_req_sort_key):
+            req = reqs[req_id]
+            matched = [
+                r for r in rows
+                if f"{fw}:{req_id}" in _json_list(r.get("compliance"))
+            ]
+            states = []
+            evidence = []
+            for r in matched:
+                state = _row_state(r, settings)
+                states.append(state)
+                evidence.append(
+                    {
+                        "agent_id": r["agent_id"],
+                        "host": r.get("host") or r["agent_id"],
+                        "check_id": r["check_id"],
+                        "title": r["title"],
+                        "result": state,
+                        "severity": r.get("severity") or "medium",
+                        "policy_id": r["policy_id"],
+                        "policy_version": r.get("policy_version") or "",
+                        "checked_at": r["checked_at"].isoformat() if r.get("checked_at") else None,
+                        "evidence_text": (r.get("evidence") or "")[:400],
+                    }
+                )
+            derived = []
+            for name in req["derived"]:
+                fn = DERIVED.get(name)
+                derived.append(fn(store, settings) if fn else {"name": name, "status": "not_verified", "detail": "kontrol turunan belum diimplementasikan"})
+            status = _aggregate(states, derived)
+            if not matched and not req["derived"]:
+                status = "not_verified"
+            result_reqs.append(
+                {
+                    "id": req["id"],
+                    "title": req["title"],
+                    "status": status,
+                    "checks": evidence,
+                    "derived": derived,
+                }
+            )
+        summary = {"pass": 0, "fail": 0, "not_verified": 0, "not_applicable": 0}
+        for req in result_reqs:
+            summary[req["status"]] = summary.get(req["status"], 0) + 1
+        out.append({"framework": fw, "title": spec.get("title") or fw, "requirements": result_reqs, "summary": summary})
+    return out[0] if framework else {"frameworks": out}
+
+
+def _req_sort_key(req_id: str):
+    parts = []
+    for chunk in req_id.replace("A.", "").split("."):
+        parts.append((0, int(chunk)) if chunk.isdigit() else (1, chunk))
+    return parts
+
+
+def agent_sca_detail(store: Store, agent_id: str) -> dict:
+    scan = store.query_one(
+        "SELECT id, policy_id, policy_version, finished_at, score, total, passed, failed, not_applicable, passed_soft "
+        "FROM sca_scans WHERE agent_id = %s ORDER BY finished_at DESC LIMIT 1",
+        (agent_id,),
+    )
+    if not scan:
+        return {"scan": None, "results": []}
+    results = store.query(
+        "SELECT check_id, title, result, severity, compliance, evidence, remediation FROM sca_results "
+        "WHERE scan_id = %s ORDER BY check_id",
+        (scan["id"],),
+    )
+    for r in results:
+        r["compliance"] = _json_list(r.get("compliance"))
+    return {"scan": scan, "results": results}
+
+
+def evidence_rows(store: Store, settings: Settings, framework: str) -> list[dict]:
+    """Flatten posture into CSV/JSON evidence rows with control identifiers."""
+    post = posture(store, settings, framework)
+    rows = []
+    for req in post["requirements"]:
+        if req["checks"]:
+            for chk in req["checks"]:
+                rows.append(
+                    {
+                        "framework": framework,
+                        "requirement": req["id"],
+                        "requirement_title": req["title"],
+                        "requirement_status": req["status"],
+                        "agent_id": chk["agent_id"],
+                        "host": chk["host"],
+                        "check_id": chk["check_id"],
+                        "check_title": chk["title"],
+                        "result": chk["result"],
+                        "severity": chk["severity"],
+                        "policy_id": chk["policy_id"],
+                        "policy_version": chk["policy_version"],
+                        "checked_at": chk["checked_at"],
+                        "evidence": chk["evidence_text"],
+                    }
+                )
+        for d in req["derived"]:
+            rows.append(
+                {
+                    "framework": framework,
+                    "requirement": req["id"],
+                    "requirement_title": req["title"],
+                    "requirement_status": req["status"],
+                    "agent_id": "",
+                    "host": "(fleet)",
+                    "check_id": d["name"],
+                    "check_title": d["name"],
+                    "result": d["status"],
+                    "severity": "",
+                    "policy_id": "",
+                    "policy_version": "",
+                    "checked_at": "",
+                    "evidence": d["detail"],
+                }
+            )
+    return rows
+
+
+def evidence_csv(rows: list[dict]) -> str:
+    if not rows:
+        return ""
+    buf = io.StringIO()
+    writer = csv.DictWriter(buf, fieldnames=list(rows[0].keys()))
+    writer.writeheader()
+    writer.writerows(rows)
+    return buf.getvalue()

@@ -1,0 +1,141 @@
+{% extends "base.html" %}
+{% block title %}Settings · Alderson Fleet{% endblock %}
+{% block heading %}Settings{% endblock %}
+{% block subheading %}Enrollment agent, user dan role, konfigurasi grup (FIM/SCA/vuln/active response), retensi dan backup.{% endblock %}
+
+{% block content %}
+{% if state.new_token %}
+<section class="card card-highlight" id="enroll-token">
+  <div class="card-head"><h2>Enrollment token (tampil sekali)</h2></div>
+  <p class="small">Tempel token ini ke perintah enroll agent. Berakhir {{ settings.enrollment_ttl_hours }} jam setelah dibuat, sekali pakai.</p>
+  <pre class="mono code-block copy">{{ state.new_token }}</pre>
+  <p class="hint muted small">Simpan sekarang; token tidak ditampilkan lagi setelah halaman ditutup.</p>
+</section>
+{% endif %}
+{% if state.new_secret %}
+<section class="card card-highlight">
+  <div class="card-head"><h2>Secret agent baru (tampil sekali)</h2></div>
+  <pre class="mono code-block copy">{{ state.new_secret }}</pre>
+</section>
+{% endif %}
+
+<section class="two-col">
+  <article class="card">
+    <div class="card-head"><h2>Buat enrollment token</h2></div>
+    <form method="post" action="/settings/token" class="inline-form wrap">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <select class="input input-sm" name="group" aria-label="Grup">
+        {% for g in groups %}<option value="{{ g.name }}">{{ g.name }}</option>{% endfor %}
+      </select>
+      <input class="input input-sm" name="ttl_hours" type="number" value="{{ settings.enrollment_ttl_hours }}" min="1" max="168" aria-label="TTL jam">
+      <button class="btn btn-primary" type="submit">Buat token</button>
+    </form>
+    <ul class="row-list">
+      {% for t in tokens %}
+      <li class="row-item">
+        <span class="mono small grow">#{{ t.id }} · {{ t.group_name }} · oleh {{ t.created_by }}</span>
+        <span class="mono small muted">{% if t.used_at %}dipakai {{ t.used_by }}{% else %}berakhir {{ t.expires_at | ts }}{% endif %}</span>
+      </li>
+      {% else %}
+      <li class="row-item muted small">belum ada token</li>
+      {% endfor %}
+    </ul>
+    <p class="hint muted small">Perintah di VM kantor: <span class="mono">alderson-fleet agent enroll --manager URL --token TOKEN</span></p>
+  </article>
+
+  <article class="card">
+    <div class="card-head"><h2>User dan role</h2></div>
+    <form method="post" action="/settings/user" class="inline-form wrap">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input class="input input-sm" name="username" placeholder="username" required aria-label="Username">
+      <input class="input input-sm" name="password" type="password" placeholder="password (12+, huruf+angka)" required minlength="12" aria-label="Password">
+      <select class="input input-sm" name="role" aria-label="Role">
+        {% for r in roles %}<option value="{{ r }}">{{ r }}</option>{% endfor %}
+      </select>
+      <button class="btn btn-primary" type="submit">Tambah user</button>
+    </form>
+    <div class="table-wrap">
+      <table class="table table-compact">
+        <thead><tr><th>User</th><th>Role</th><th>Login terakhir</th></tr></thead>
+        <tbody>
+          {% for u in users %}
+          <tr>
+            <td class="mono small">{{ u.username }}</td>
+            <td class="mono small">{{ u.role }}</td>
+            <td class="mono small muted">{{ u.last_login_at | ago or 'belum pernah' }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </article>
+</section>
+
+<section class="card">
+  <div class="card-head"><h2>Konfigurasi grup</h2><span class="muted mono small">{{ groups | length }} grup</span></div>
+  {% for g in groups %}
+  <details class="config-details" {% if loop.first %}open{% endif %}>
+    <summary class="mono small">{{ g.name }} · rev terakhir {{ g.updated_at | ts }}</summary>
+    <form method="post" action="/settings/group" class="config-form">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="group" value="{{ g.name }}">
+      <textarea class="input mono small" name="config_text" rows="18" spellcheck="false" aria-label="Config JSON grup {{ g.name }}">{{ g.config | tojson(indent=2) }}</textarea>
+      <button class="btn btn-secondary" type="submit">Simpan config {{ g.name }}</button>
+    </form>
+  </details>
+  {% endfor %}
+  <p class="hint muted small">Menyimpan config menaikkan config_rev; agent mengambil config baru pada heartbeat berikutnya.</p>
+</section>
+
+<section class="two-col">
+  <article class="card">
+    <div class="card-head"><h2>Retensi</h2></div>
+    <form method="post" action="/settings/maintenance" class="inline-form">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="action" value="retention">
+      <button class="btn btn-secondary" type="submit">Jalankan retensi sekarang</button>
+    </form>
+    <ul class="row-list small">
+      <li class="row-item"><span class="grow">events</span><span class="mono">{{ settings.event_retention_days }} hari</span></li>
+      <li class="row-item"><span class="grow">alert</span><span class="mono">{{ settings.alert_retention_days }} hari</span></li>
+      <li class="row-item"><span class="grow">FIM perubahan</span><span class="mono">{{ settings.fim_change_retention_days }} hari</span></li>
+      <li class="row-item"><span class="grow">scan SCA/vuln</span><span class="mono">{{ settings.scan_retention_days }} hari</span></li>
+      <li class="row-item"><span class="grow">audit log</span><span class="mono">{{ settings.audit_retention_days }} hari</span></li>
+    </ul>
+    <p class="hint muted small">Retensi diatur lewat environment manager (<span class="mono">ALDFLEET_EVENT_RETENTION_DAYS</span> dll). Terakhir jalan: {{ state.retention | ago or 'belum' }}.</p>
+  </article>
+
+  <article class="card">
+    <div class="card-head"><h2>Backup dan restore</h2></div>
+    <form method="post" action="/settings/maintenance" class="inline-form wrap">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="btn btn-secondary" name="action" value="backup" type="submit">Backup sekarang</button>
+      <button class="btn btn-secondary" name="action" value="restore_drill" type="submit">Uji restore</button>
+    </form>
+    <ul class="row-list small">
+      <li class="row-item"><span class="grow">backup terakhir</span><span class="mono">{{ state.backup | ago or 'belum ada' }}</span></li>
+      <li class="row-item"><span class="grow">file</span><span class="mono xsmall">{{ state.backup_file or '-' }}</span></li>
+      <li class="row-item"><span class="grow">uji restore terakhir</span><span class="mono">{{ state.restore_ts | ago or 'belum' }} · {{ 'match' if state.restore_ok == '1' else ('mismatch' if state.restore_ok == '0' else '-') }}</span></li>
+    </ul>
+  </article>
+</section>
+
+<section class="card">
+  <div class="card-head"><h2>Agent terdaftar</h2></div>
+  <div class="table-wrap">
+    <table class="table table-compact">
+      <thead><tr><th>Host</th><th>Agent ID</th><th>Group</th><th>Status</th></tr></thead>
+      <tbody>
+        {% for a in agents %}
+        <tr>
+          <td><a class="link" href="/hosts/{{ a.agent_id }}">{{ a.host }}</a></td>
+          <td class="mono small">{{ a.agent_id }}</td>
+          <td class="mono small">{{ a.group_name }}</td>
+          <td><span class="status-txt mono small">{{ a.status }}</span></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

@@ -1,0 +1,275 @@
+# Alderson Fleet SCA policy: RHEL 9 CIS Level 1 (internal subset).
+#
+# Check IDs are internal. They are aligned with common RHEL 9 hardening items but
+# are NOT a certified reproduction of a CIS Benchmark; the control owner must
+# review the mapping before it is used as audit evidence.
+id: rhel9-cis-l1
+version: "1.0.0"
+os_family: rhel
+title: "RHEL 9 hardening baseline (CIS L1 subset)"
+checks:
+  - id: RHEL9-SSH-01
+    title: "SSH root login dinonaktifkan"
+    severity: high
+    compliance: ["pci_dss:2.2.7", "pci_dss:8.2.1", "iso_27001:A.8.5"]
+    type: file_glob_regex
+    paths: ["/etc/ssh/sshd_config", "/etc/ssh/sshd_config.d/*.conf"]
+    pattern: '(?im)^\s*PermitRootLogin\s+(no|prohibit-password)\b'
+    remediation: "Set PermitRootLogin no di /etc/ssh/sshd_config lalu reload sshd."
+  - id: RHEL9-SSH-02
+    title: "SSH password authentication dimatikan"
+    severity: medium
+    compliance: ["pci_dss:8.3.1", "iso_27001:A.8.5"]
+    type: file_glob_regex
+    paths: ["/etc/ssh/sshd_config", "/etc/ssh/sshd_config.d/*.conf"]
+    pattern: '(?im)^\s*PasswordAuthentication\s+no\b'
+    remediation: "Set PasswordAuthentication no; gunakan key-based auth."
+  - id: RHEL9-SSH-03
+    title: "SSH MaxAuthTries <= 4"
+    severity: medium
+    compliance: ["pci_dss:8.3.1", "iso_27001:A.8.5"]
+    type: file_glob_regex
+    paths: ["/etc/ssh/sshd_config", "/etc/ssh/sshd_config.d/*.conf"]
+    pattern: '(?im)^\s*MaxAuthTries\s+[1-4]\b'
+    remediation: "Set MaxAuthTries 4."
+  - id: RHEL9-SSH-04
+    title: "SSH X11 forwarding dimatikan"
+    severity: low
+    compliance: ["iso_27001:A.8.20"]
+    type: file_glob_regex
+    paths: ["/etc/ssh/sshd_config", "/etc/ssh/sshd_config.d/*.conf"]
+    pattern: '(?im)^\s*X11Forwarding\s+no\b'
+    remediation: "Set X11Forwarding no."
+  - id: RHEL9-SSH-05
+    title: "SSH LoginGraceTime <= 60 detik"
+    severity: low
+    compliance: ["iso_27001:A.8.5"]
+    type: file_glob_regex
+    paths: ["/etc/ssh/sshd_config", "/etc/ssh/sshd_config.d/*.conf"]
+    pattern: '(?im)^\s*LoginGraceTime\s+([1-9]|[1-5][0-9]|60)\b'
+    remediation: "Set LoginGraceTime 60."
+  - id: RHEL9-PWD-01
+    title: "Password maksimal 365 hari"
+    severity: high
+    compliance: ["iso_27001:A.5.17"]
+    type: file_regex
+    path: "/etc/login.defs"
+    pattern: '(?m)^\s*PASS_MAX_DAYS\s+[1-9][0-9]{0,2}\b'
+    remediation: "Set PASS_MAX_DAYS 365 (atau lebih rendah, mis. 90) di /etc/login.defs."
+  - id: RHEL9-PWD-02
+    title: "Password minimal 8 karakter (login.defs)"
+    severity: high
+    compliance: ["pci_dss:8.3.6", "iso_27001:A.5.17"]
+    type: file_regex
+    path: "/etc/login.defs"
+    pattern: '(?m)^\s*PASS_MIN_LEN\s+([8-9]|[1-9][0-9]+)\b'
+    remediation: "Set PASS_MIN_LEN 8 atau lebih tinggi."
+  - id: RHEL9-PWD-03
+    title: "Password minimal 12 karakter (pwquality)"
+    severity: high
+    compliance: ["pci_dss:8.3.6", "iso_27001:A.5.17"]
+    type: file_glob_regex
+    paths: ["/etc/security/pwquality.conf", "/etc/security/pwquality.conf.d/*.conf"]
+    pattern: '(?im)^\s*minlen\s*=\s*(1[2-9]|[2-9][0-9])\b'
+    remediation: "Set minlen = 12 di /etc/security/pwquality.conf."
+  - id: RHEL9-PWD-04
+    title: "Password perubahan minimal 1 hari"
+    severity: low
+    compliance: ["iso_27001:A.5.17"]
+    type: file_regex
+    path: "/etc/login.defs"
+    pattern: '(?m)^\s*PASS_MIN_DAYS\s+[1-9]\b'
+    remediation: "Set PASS_MIN_DAYS 1."
+  - id: RHEL9-ACC-01
+    title: "pam_faillock aktif di PAM"
+    severity: high
+    compliance: ["pci_dss:8.3.1", "iso_27001:A.8.5"]
+    type: pam_contains
+    pattern: '(?m)^\s*auth\s+required\s+pam_faillock\.so'
+    files: ["system-auth", "password-auth"]
+    remediation: "Aktifkan pam_faillock di /etc/pam.d/system-auth dan password-auth."
+  - id: RHEL9-ACC-02
+    title: "Hanya root yang punya UID 0"
+    severity: high
+    compliance: ["pci_dss:2.2.1", "iso_27001:A.8.2"]
+    type: passwd_uid0_unique
+    remediation: "Hapus akun lain yang punya UID 0."
+  - id: RHEL9-ACC-03
+    title: "Tidak ada akun dengan field password kosong di /etc/shadow"
+    severity: medium
+    compliance: ["pci_dss:8.2.1", "iso_27001:A.5.16"]
+    type: shadow_no_empty
+    remediation: "Kunci akun yang tidak dipakai: usermod -L <user>."
+  - id: RHEL9-AUD-01
+    title: "auditd terinstal"
+    severity: high
+    compliance: ["pci_dss:10.2.1", "pci_dss:10.2.2", "iso_27001:A.8.15"]
+    type: package_installed
+    package: audit
+    remediation: "dnf install audit"
+  - id: RHEL9-AUD-02
+    title: "auditd aktif"
+    severity: high
+    compliance: ["pci_dss:10.2.1", "iso_27001:A.8.15"]
+    type: service_active
+    unit: auditd
+    remediation: "systemctl enable --now auditd"
+  - id: RHEL9-AUD-03
+    title: "audit rules memantau identitas dan eksekusi"
+    severity: medium
+    compliance: ["pci_dss:10.2.2", "iso_27001:A.8.15"]
+    type: dir_regex_any
+    dir: "/etc/audit/rules.d"
+    pattern: '(?im)(-w\s+/etc/passwd|-a\s+always,exit.*execve)'
+    remediation: "Tambahkan rule audit untuk /etc/passwd dan execve di /etc/audit/rules.d."
+  - id: RHEL9-FW-01
+    title: "firewalld terinstal"
+    severity: high
+    compliance: ["pci_dss:1.2.1", "iso_27001:A.8.20"]
+    type: package_installed
+    package: firewalld
+    remediation: "dnf install firewalld"
+  - id: RHEL9-FW-02
+    title: "firewalld aktif"
+    severity: high
+    compliance: ["pci_dss:1.2.1", "iso_27001:A.8.20"]
+    type: service_active
+    unit: firewalld
+    remediation: "systemctl enable --now firewalld"
+  - id: RHEL9-SVC-01
+    title: "cups tidak terinstal"
+    severity: low
+    compliance: ["pci_dss:2.2.4", "iso_27001:A.8.9"]
+    type: package_not_installed
+    package: cups
+    remediation: "dnf remove cups"
+  - id: RHEL9-SVC-02
+    title: "avahi tidak terinstal"
+    severity: low
+    compliance: ["pci_dss:2.2.4", "iso_27001:A.8.9"]
+    type: package_not_installed
+    package: avahi
+    remediation: "dnf remove avahi"
+  - id: RHEL9-SVC-03
+    title: "telnet server tidak terinstal"
+    severity: high
+    compliance: ["pci_dss:2.2.7", "pci_dss:4.2.1", "iso_27001:A.8.5"]
+    type: package_not_installed
+    package: telnet-server
+    remediation: "dnf remove telnet-server"
+  - id: RHEL9-KRN-01
+    title: "IP forwarding dimatikan"
+    severity: medium
+    compliance: ["iso_27001:A.8.20"]
+    type: sysctl
+    key: net.ipv4.ip_forward
+    value: "0"
+    remediation: "Set net.ipv4.ip_forward = 0 di /etc/sysctl.d/."
+  - id: RHEL9-KRN-02
+    title: "ICMP redirects tidak diterima"
+    severity: medium
+    compliance: ["iso_27001:A.8.20"]
+    type: sysctl
+    key: net.ipv4.conf.all.accept_redirects
+    value: "0"
+    remediation: "Set net.ipv4.conf.all.accept_redirects = 0."
+  - id: RHEL9-KRN-03
+    title: "Source routing tidak diterima"
+    severity: medium
+    compliance: ["iso_27001:A.8.20"]
+    type: sysctl
+    key: net.ipv4.conf.all.accept_source_route
+    value: "0"
+    remediation: "Set net.ipv4.conf.all.accept_source_route = 0."
+  - id: RHEL9-KRN-04
+    title: "Log martian packets aktif"
+    severity: low
+    compliance: ["iso_27001:A.8.16"]
+    type: sysctl
+    key: net.ipv4.conf.all.log_martians
+    value: "1"
+    remediation: "Set net.ipv4.conf.all.log_martians = 1."
+  - id: RHEL9-KRN-05
+    title: "Randomize virtual address space aktif"
+    severity: low
+    compliance: ["iso_27001:A.8.9"]
+    type: sysctl
+    key: kernel.randomize_va_space
+    value: "2"
+    remediation: "Set kernel.randomize_va_space = 2."
+  - id: RHEL9-SEL-01
+    title: "SELinux enforcing"
+    severity: high
+    compliance: ["pci_dss:2.2.1", "iso_27001:A.8.9"]
+    type: selinux_enforcing
+    remediation: "Set SELINUX=enforcing di /etc/selinux/config dan reboot."
+  - id: RHEL9-TIM-01
+    title: "chronyd aktif (sinkronisasi waktu)"
+    severity: medium
+    compliance: ["pci_dss:10.6.1", "iso_27001:A.8.17"]
+    type: service_active
+    unit: chronyd
+    remediation: "systemctl enable --now chronyd"
+  - id: RHEL9-FS-01
+    title: "/tmp berada di mount terpisah"
+    severity: medium
+    compliance: ["iso_27001:A.8.9"]
+    type: mount_separate
+    path: "/tmp"
+    remediation: "Pasang /tmp sebagai mount/tmpfs terpisah."
+  - id: RHEL9-FS-02
+    title: "/var/log berada di mount terpisah"
+    severity: low
+    compliance: ["pci_dss:10.3.2", "iso_27001:A.8.15"]
+    type: mount_separate
+    path: "/var/log"
+    remediation: "Pasang /var/log sebagai mount terpisah."
+  - id: RHEL9-PERM-01
+    title: "Izin /etc/passwd maksimal 0644"
+    severity: medium
+    compliance: ["pci_dss:2.2.1", "iso_27001:A.8.9"]
+    type: file_mode
+    path: "/etc/passwd"
+    max_mode: "0644"
+    remediation: "chmod 0644 /etc/passwd"
+  - id: RHEL9-PERM-02
+    title: "Izin /etc/shadow maksimal 0000 (owner root)"
+    severity: high
+    compliance: ["pci_dss:2.2.1", "pci_dss:8.2.1", "iso_27001:A.5.17"]
+    type: file_mode
+    path: "/etc/shadow"
+    max_mode: "0000"
+    owner: root
+    remediation: "chmod 0000 /etc/shadow; chown root:root /etc/shadow"
+  - id: RHEL9-PERM-03
+    title: "Izin /etc/group maksimal 0644"
+    severity: low
+    compliance: ["iso_27001:A.8.9"]
+    type: file_mode
+    path: "/etc/group"
+    max_mode: "0644"
+    remediation: "chmod 0644 /etc/group"
+  - id: RHEL9-PKG-01
+    title: "gpgcheck aktif di dnf"
+    severity: medium
+    compliance: ["pci_dss:2.2.1", "iso_27001:A.8.9"]
+    type: file_glob_regex
+    paths: ["/etc/dnf/dnf.conf"]
+    pattern: '(?im)^\s*gpgcheck\s*=\s*(1|True)\b'
+    remediation: "Set gpgcheck=1 di /etc/dnf/dnf.conf."
+  - id: RHEL9-BAN-01
+    title: "Banner login tersedia"
+    severity: low
+    compliance: ["iso_27001:A.8.5"]
+    type: file_glob_regex
+    paths: ["/etc/issue.net", "/etc/issue"]
+    pattern: '(?im)\S'
+    remediation: "Tambahkan banner peringatan di /etc/issue.net."
+  - id: RHEL9-LOG-01
+    title: "systemd-journald persisten"
+    severity: low
+    compliance: ["pci_dss:10.2.2", "iso_27001:A.8.15"]
+    type: file_glob_regex
+    paths: ["/etc/systemd/journald.conf", "/etc/systemd/journald.conf.d/*.conf"]
+    pattern: '(?im)^\s*Storage\s*=\s*(persistent|auto)\b'
+    remediation: "Set Storage=persistent di journald.conf."

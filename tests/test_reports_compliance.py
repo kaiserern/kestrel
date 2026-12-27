@@ -1,0 +1,153 @@
+from datetime import timedelta
+
+from alderson_fleet.manager import agents as agent_svc
+from alderson_fleet.manager import compliance, maintenance, reports
+from alderson_fleet.store import utcnow
+
+
+def _agent(store, settings, host="vm-office-20"):
+    tok = agent_svc.create_enroll_token(store, created_by="tester")
+    return agent_svc.enroll(store, {"token": tok["token"], "host": host, "site": "office"}, settings)["agent_id"]
+
+
+def _sca(store, settings, aid, checks, policy="rhel9-cis-l1", version="1.0.0"):
+    return reports.report_sca(store, settings, aid, {
+        "policy_id": policy, "policy_version": version, "title": "test policy", "os_family": "rhel",
+        "started_at": 1_800_000_000, "finished_at": 1_800_000_010, "checks": checks,
+    })
+
+
+def test_sca_report_and_posture(store, settings):
+    aid = _agent(store, settings)
+    store.execute("INSERT INTO audit_log(actor, action) VALUES ('tester', 'login.ok')")
+    out = _sca(store, settings, aid, [
+        {"id": "RHEL9-AUD-01", "title": "auditd terinstal", "result": "pass", "severity": "high",
+         "compliance": ["pci_dss:10.2.1", "iso_27001:A.8.15"]},
+        {"id": "RHEL9-PWD-02", "title": "password minimal 8", "result": "fail", "severity": "high",
+         "compliance": ["pci_dss:8.3.6"], "evidence": "tidak cocok"},
+    ])
+    assert out["score"] == 50 and out["passed"] == 1 and out["failed"] == 1
+
+    post = compliance.posture(store, settings, "pci_dss")
+    reqs = {r["id"]: r for r in post["requirements"]}
+    assert reqs["10.2.1"]["status"] == "pass"
+    assert reqs["8.3.6"]["status"] == "fail"
+    # 10.5.1 derived retention: 30 days < 365 -> fail
+    assert reqs["10.5.1"]["status"] == "fail"
+    assert "30 hari" in reqs["10.5.1"]["derived"][0]["detail"]
+    # 11.3.1 vuln_fresh: no vuln scans -> not verified
+    assert reqs["11.3.1"]["status"] == "not_verified"
+    assert post["summary"]["pass"] >= 1 and post["summary"]["fail"] >= 2
+
+    longer = settings.__class__(**{**settings.__dict__, "event_retention_days": 365})
+    post2 = compliance.posture(store, longer, "pci_dss")
+    assert {r["id"]: r for r in post2["requirements"]}["10.5.1"]["status"] == "pass"
+
+    # offline agent -> mapped checks become not_verified, never pass
+    store.execute("UPDATE agents SET last_seen_at = %s WHERE agent_id = %s", (utcnow() - timedelta(minutes=30), aid))
+    post3 = compliance.posture(store, settings, "pci_dss")
+    assert {r["id"]: r for r in post3["requirements"]}["10.2.1"]["status"] == "not_verified"
+
+    rows = compliance.evidence_rows(store, settings, "pci_dss")
+    assert any(r["check_id"] == "RHEL9-AUD-01" and r["requirement"] == "10.2.1" for r in rows)
+    csv_text = compliance.evidence_csv(rows)
+    assert "framework,requirement" in csv_text and "check_id" in csv_text and "pci_dss" in csv_text
+
+
+def test_iso_posture_uses_same_scan(store, settings):
+    aid = _agent(store, settings)
+    _sca(store, settings, aid, [
+        {"id": "X1", "title": "logging", "result": "pass", "severity": "high",
+         "compliance": ["iso_27001:A.8.15"]},
+    ])
+    post = compliance.posture(store, settings, "iso_27001")
+    reqs = {r["id"]: r for r in post["requirements"]}
+    assert reqs["A.8.15"]["status"] == "pass"
+
+
+def test_fim_baseline_changes_and_alerts(store, settings):
+    aid = _agent(store, settings)
+    out = reports.report_fim_baseline(store, settings, aid, {
+        "replace": True,
+        "files": [
+            {"path": "/etc/passwd", "sha256": "a" * 64, "size": 100, "mode": "0644", "uid": 0, "gid": 0, "mtime": 1},
+            {"path": "/opt/app/data.txt", "sha256": "b" * 64, "size": 10, "mode": "0644", "uid": 0, "gid": 0, "mtime": 1},
+        ],
+    })
+    assert out["upserted"] == 2
+    assert store.scalar("SELECT count(*) FROM fim_baseline WHERE agent_id = %s", (aid,)) == 2
+
+    out = reports.report_fim_changes(store, settings, aid, {"changes": [
+        {"ts": 1_800_000_100, "path": "/etc/passwd", "change": "modified", "sha256": "c" * 64, "old_sha256": "a" * 64, "size": 101, "mode": "0644"},
+        {"ts": 1_800_000_101, "path": "/etc/new.conf", "change": "created", "sha256": "d" * 64, "size": 5, "mode": "0600"},
+        {"ts": 1_800_000_102, "path": "/opt/app/data.txt", "change": "modified", "sha256": "e" * 64, "old_sha256": "b" * 64, "size": 11, "mode": "0644"},
+    ]})
+    assert out["recorded"] == 3
+    assert out["alerts"] == 2  # /etc/passwd + /etc/new.conf are in critical prefixes, /opt/app is not
+    assert store.scalar("SELECT count(*) FROM alerts WHERE category = 'fim' AND agent_id = %s", (aid,)) == 2
+    row = store.query_one("SELECT sha256 FROM fim_baseline WHERE agent_id = %s AND path = '/etc/passwd'", (aid,))
+    assert row["sha256"] == "c" * 64
+
+    out = reports.report_fim_changes(store, settings, aid, {"changes": [
+        {"ts": 1_800_000_200, "path": "/etc/new.conf", "change": "deleted"},
+    ]})
+    assert out["recorded"] == 1
+    assert store.scalar("SELECT count(*) FROM fim_baseline WHERE agent_id = %s AND path = '/etc/new.conf'", (aid,)) == 0
+
+
+def test_vuln_report_marks_resolved(store, settings):
+    aid = _agent(store, settings)
+    out = reports.report_vulns(store, settings, aid, {
+        "scanner": "trivy", "scanner_version": "0.99", "started_at": 1_800_000_000,
+        "findings": [
+            {"cve_id": "CVE-2026-0001", "package": "openssl", "installed_version": "1.0",
+             "fixed_version": "1.1", "severity": "HIGH", "cvss": 8.1, "title": "test"},
+            {"cve_id": "CVE-2026-0002", "package": "curl", "installed_version": "2.0", "severity": "LOW"},
+        ],
+    })
+    assert out["findings"] == 2 and out["severity"]["HIGH"] == 1
+    assert store.scalar("SELECT count(*) FROM alerts WHERE category = 'vulnerability'") == 1
+    assert store.scalar("SELECT count(*) FROM vulns WHERE agent_id = %s AND resolved_at IS NULL", (aid,)) == 2
+
+    # next scan without CVE-2026-0002 resolves it
+    reports.report_vulns(store, settings, aid, {
+        "scanner": "trivy", "findings": [
+            {"cve_id": "CVE-2026-0001", "package": "openssl", "installed_version": "1.0", "severity": "HIGH"},
+        ],
+    })
+    open_vulns = store.query("SELECT cve_id FROM vulns WHERE agent_id = %s AND resolved_at IS NULL", (aid,))
+    assert [r["cve_id"] for r in open_vulns] == ["CVE-2026-0001"]
+
+
+def test_inventory_report(store, settings):
+    aid = _agent(store, settings)
+    out = reports.report_inventory(store, aid, {"packages": [
+        {"name": "bash", "version": "5.1", "arch": "x86_64", "source": "rpm"},
+        {"name": "openssh", "version": "8.7", "arch": "x86_64", "source": "rpm"},
+    ]})
+    assert out["packages"] == 2
+    assert store.scalar("SELECT count(*) FROM inventory WHERE agent_id = %s", (aid,)) == 2
+
+
+def test_retention_purges_old_rows(store, settings):
+    from datetime import datetime, timezone
+
+    old = datetime(2025, 1, 1, tzinfo=timezone.utc)
+    store.execute(
+        "INSERT INTO events(agent_id, ts, seq, raw) VALUES ('a', %s, 1, 'old'), ('a', now(), 2, 'new')", (old,)
+    )
+    store.execute("INSERT INTO fim_changes(ts, agent_id, path, change) VALUES (%s, 'a', '/etc/x', 'created')", (old,))
+    store.execute("INSERT INTO alerts(ts, agent_id, tier, severity, category) VALUES (%s, 'a', 'incident_page', 'HIGH', 'auth')", (old,))
+    counts = maintenance.run_retention(store, settings)
+    assert counts["events"] == 1 and counts["fim_changes"] == 1 and counts["alerts"] == 1
+    assert [r["raw"] for r in store.query("SELECT raw FROM events")] == ["new"]
+    assert store.get_meta("last_retention_ts")
+
+
+def test_digest_text(store, settings):
+    aid = _agent(store, settings)
+    text = maintenance.daily_digest(store, settings)
+    assert "[ALDERSON FLEET DAILY DIGEST]" in text
+    assert "agent online: 1/1" in text
+    assert "posture pci_dss" in text
+    _ = aid

@@ -1,0 +1,96 @@
+---
+- name: Alderson Fleet manager (RHEL 9 / Ubuntu 24.04)
+  hosts: manager
+  become: true
+  vars:
+    repo_src: "{{ playbook_dir }}/../.."
+    required_python: "3.11"
+  tasks:
+    - name: Check python version
+      ansible.builtin.command: "{{ aldfleet_python_bin }} -c 'import sys; assert sys.version_info[:2] >= (3,11)'"
+      changed_when: false
+
+    - name: Install OS packages (venv + pg client)
+      ansible.builtin.package:
+        name:
+          - python3-venv
+          - postgresql-client
+        state: present
+      failed_when: false   # paket nama bisa beda antara RHEL/Ubuntu; venv tetap dibuat di tugas berikut
+
+    - name: Copy source to prefix
+      ansible.builtin.copy:
+        src: "{{ repo_src }}/"
+        dest: "{{ aldfleet_prefix }}/"
+        mode: preserve
+        remote_src: false
+      notify: restart manager
+
+    - name: Create venv + install requirements
+      ansible.builtin.shell: |
+        set -e
+        [ -x "{{ aldfleet_prefix }}/.venv/bin/python" ] || {{ aldfleet_python_bin }} -m venv "{{ aldfleet_prefix }}/.venv"
+        "{{ aldfleet_prefix }}/.venv/bin/pip" install -q -r "{{ aldfleet_prefix }}/requirements.txt"
+
+    - name: Create dirs
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        mode: "0750"
+      loop:
+        - /etc/alderson-fleet
+        - /var/backups/alderson-fleet
+        - /var/lib/alderson-fleet
+
+    - name: Write manager.env
+      ansible.builtin.copy:
+        dest: /etc/alderson-fleet/manager.env
+        mode: "0600"
+        content: |
+          ALDFLEET_PG_DSN={{ aldfleet_pg_dsn }}
+          ALDFLEET_SIDECAR_URL={{ aldfleet_sidecar_url }}
+          ALDFLEET_SITE={{ aldfleet_site }}
+          ALDFLEET_TENANT={{ aldfleet_tenant }}
+          ALDFLEET_EVENT_RETENTION_DAYS={{ aldfleet_event_retention_days | default(3) }}
+          ALDFLEET_ALERT_RETENTION_DAYS={{ aldfleet_alert_retention_days | default(180) }}
+          ALDFLEET_BACKUP_DIR=/var/backups/alderson-fleet
+      no_log: true
+
+    - name: Migrate schema and create admin
+      ansible.builtin.shell: |
+        set -e
+        set -a; . /etc/alderson-fleet/manager.env; set +a
+        cd {{ aldfleet_prefix }}
+        ALDFLEET_ADMIN_PASSWORD="{{ aldfleet_admin_password }}" \
+          .venv/bin/python -m alderson_fleet manager create-admin --username admin
+      changed_when: true
+
+    - name: Install systemd unit
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/alderson-fleet-manager.service.j2"
+        dest: /etc/systemd/system/alderson-fleet-manager.service
+        mode: "0644"
+      notify: restart manager
+
+    - name: Enable + start manager
+      ansible.builtin.systemd:
+        name: alderson-fleet-manager
+        enabled: true
+        state: started
+        daemon_reload: true
+
+    - name: Wait for healthz
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ aldfleet_port }}/healthz"
+        return_content: true
+      register: healthz
+      retries: 10
+      delay: 2
+      until: healthz.status == 200
+
+  handlers:
+    - name: restart manager
+      ansible.builtin.systemd:
+        name: alderson-fleet-manager
+        state: restarted
+        daemon_reload: true

@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Masuk · Alderson Fleet</title>
+  <link rel="stylesheet" href="/static/console.css">
+</head>
+<body class="login-body">
+  <main class="login-panel">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <div>
+        <div class="brand-name">Alderson Fleet</div>
+        <div class="brand-sub mono">security telemetry · compliance</div>
+      </div>
+    </div>
+    {% if error == '1' %}<div class="flash err" role="alert">Username atau password salah.</div>{% endif %}
+    {% if error == 'csrf' %}<div class="flash err" role="alert">Sesi login tidak valid, coba lagi.</div>{% endif %}
+    <form method="post" action="/login" class="login-form" autocomplete="on">
+      <input type="hidden" name="precsrf" value="{{ precsrf }}">
+      <input type="hidden" name="next" value="{{ next }}">
+      <label for="u" class="field-label">Username</label>
+      <input id="u" name="username" class="input" required autofocus autocapitalize="none" spellcheck="false">
+      <label for="p" class="field-label">Password</label>
+      <input id="p" name="password" type="password" class="input" required minlength="12">
+      <button class="btn btn-primary" type="submit">Masuk</button>
+    </form>
+    <p class="login-note muted">Akses tercatat di audit log. Password minimal 12 karakter, mengandung huruf dan angka.</p>
+  </main>
+</body>
+</html>

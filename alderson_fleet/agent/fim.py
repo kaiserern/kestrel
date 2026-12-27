@@ -1,0 +1,253 @@
+"""File integrity monitoring: baseline scan, hashing and an inotify watcher."""
+from __future__ import annotations
+
+import ctypes
+import errno
+import fnmatch
+import hashlib
+import json
+import os
+import select
+import stat
+import struct
+import time
+from pathlib import Path
+
+from .spool import Spool
+
+IN_MODIFY = 0x00000002
+IN_ATTRIB = 0x00000004
+IN_CLOSE_WRITE = 0x00000008
+IN_MOVED_FROM = 0x00000040
+IN_MOVED_TO = 0x00000080
+IN_CREATE = 0x00000100
+IN_DELETE = 0x00000200
+IN_DELETE_SELF = 0x00000400
+IN_MOVE_SELF = 0x00000800
+IN_Q_OVERFLOW = 0x00004000
+IN_ISDIR = 0x40000000
+IN_NONBLOCK = 0x00000800
+IN_CLOEXEC = 0x00080000
+WATCH_MASK = (
+    IN_MODIFY | IN_ATTRIB | IN_CLOSE_WRITE | IN_MOVED_FROM | IN_MOVED_TO | IN_CREATE | IN_DELETE
+    | IN_DELETE_SELF | IN_MOVE_SELF
+)
+EVENT_STRUCT = struct.Struct("iIII")
+
+
+def is_excluded(path: str, exclude: list[str]) -> bool:
+    for pattern in exclude:
+        if path == pattern or path.startswith(pattern.rstrip("/") + "/") or fnmatch.fnmatch(path, pattern):
+            return True
+    return False
+
+
+def hash_file(path: str, max_bytes: int = 5 * 1024 * 1024) -> str | None:
+    try:
+        st = os.stat(path)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > max_bytes:
+            return None
+        digest = hashlib.sha256()
+        with open(path, "rb") as fh:
+            for chunk in iter(lambda: fh.read(65536), b""):
+                digest.update(chunk)
+        return digest.hexdigest()
+    except OSError:
+        return None
+
+
+def file_entry(path: str, max_bytes: int = 5 * 1024 * 1024) -> dict | None:
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    if not stat.S_ISREG(st.st_mode) or st.st_size > max_bytes:
+        return None
+    sha = hash_file(path, max_bytes)
+    if sha is None:
+        return None
+    return {
+        "path": path,
+        "sha256": sha,
+        "size": st.st_size,
+        "mode": oct(stat.S_IMODE(st.st_mode))[2:].zfill(4),
+        "uid": st.st_uid,
+        "gid": st.st_gid,
+        "mtime": st.st_mtime,
+    }
+
+
+def iter_files(paths: list[str], exclude: list[str], max_bytes: int):
+    for base in paths:
+        if os.path.isfile(base):
+            if not is_excluded(base, exclude):
+                entry = file_entry(base, max_bytes)
+                if entry:
+                    yield entry
+            continue
+        if not os.path.isdir(base):
+            continue
+        for root, dirs, files in os.walk(base, followlinks=False):
+            dirs[:] = [d for d in dirs if not is_excluded(os.path.join(root, d), exclude)]
+            for name in files:
+                path = os.path.join(root, name)
+                if is_excluded(path, exclude):
+                    continue
+                entry = file_entry(path, max_bytes)
+                if entry:
+                    yield entry
+
+
+def full_scan(spool: Spool, paths: list[str], exclude: list[str], max_bytes: int = 5 * 1024 * 1024) -> tuple[list[dict], list[dict]]:
+    """Compare the filesystem against the stored baseline; update the baseline.
+
+    Returns (entries, changes). Each change: {ts, path, change, sha256, old_sha256, size, mode}.
+    """
+    now = time.time()
+    baseline = spool.fim_rows()
+    seen: set[str] = set()
+    entries: list[dict] = []
+    changes: list[dict] = []
+    first_run = not baseline
+    for entry in iter_files(paths, exclude, max_bytes):
+        if first_run:
+            # baseline pertama kali: catat semua file, jangan dilaporkan sebagai "created"
+            entries.append(entry)
+            spool.fim_upsert(entry)
+            continue
+        path = entry["path"]
+        seen.add(path)
+        entries.append(entry)
+        old = baseline.get(path)
+        if old is None:
+            changes.append(_change(now, path, "created", entry["sha256"], "", entry))
+        elif old["sha256"] != entry["sha256"]:
+            changes.append(_change(now, path, "modified", entry["sha256"], old["sha256"], entry))
+        elif old["mode"] != entry["mode"]:
+            changes.append(_change(now, path, "permission", entry["sha256"], old["sha256"], entry))
+        else:
+            continue
+        spool.fim_upsert(entry)
+    if first_run:
+        return entries, []
+    for path, old in baseline.items():
+        if path in seen:
+            continue
+        changes.append(
+            {"ts": now, "path": path, "change": "deleted", "sha256": "", "old_sha256": old["sha256"],
+             "size": 0, "mode": old.get("mode", "")}
+        )
+        spool.fim_delete(path)
+    return entries, changes
+
+
+def _change(ts: float, path: str, kind: str, sha: str, old_sha: str, entry: dict) -> dict:
+    return {"ts": ts, "path": path, "change": kind, "sha256": sha, "old_sha256": old_sha,
+            "size": entry.get("size", 0), "mode": entry.get("mode", ""), "uid": entry.get("uid"),
+            "gid": entry.get("gid"), "mtime": entry.get("mtime")}
+
+
+def check_path(spool: Spool, path: str, max_bytes: int = 5 * 1024 * 1024) -> dict | None:
+    """Compare a single path to the baseline (used after an inotify event)."""
+    baseline = spool.fim_rows()
+    now = time.time()
+    if not os.path.lexists(path):
+        old = baseline.get(path)
+        if not old:
+            return None
+        spool.fim_delete(path)
+        return {"ts": now, "path": path, "change": "deleted", "sha256": "", "old_sha256": old["sha256"], "size": 0,
+                "mode": old.get("mode", "")}
+    entry = file_entry(path, max_bytes)
+    if entry is None:
+        return None
+    old = baseline.get(path)
+    if old is None:
+        spool.fim_upsert(entry)
+        return _change(now, path, "created", entry["sha256"], "", entry)
+    if old["sha256"] != entry["sha256"]:
+        spool.fim_upsert(entry)
+        return _change(now, path, "modified", entry["sha256"], old["sha256"], entry)
+    if old["mode"] != entry["mode"]:
+        spool.fim_upsert(entry)
+        return _change(now, path, "permission", entry["sha256"], old["sha256"], entry)
+    return None
+
+
+class InotifyWatcher:
+    """Minimal recursive inotify watcher using libc through ctypes (no extra deps)."""
+
+    def __init__(self, paths: list[str], exclude: list[str], max_watches: int = 20000):
+        self.libc = ctypes.CDLL("libc.so.6", use_errno=True)
+        self.fd = self.libc.inotify_init1(IN_NONBLOCK | IN_CLOEXEC)
+        if self.fd < 0:
+            raise OSError(ctypes.get_errno(), "inotify_init1 failed")
+        self.wd_to_dir: dict[int, str] = {}
+        self.exclude = exclude
+        self.max_watches = max_watches
+        for base in paths:
+            if os.path.isdir(base):
+                self._add_tree(base)
+            elif os.path.isfile(base):
+                self._add_watch(os.path.dirname(base) or "/")
+
+    def _add_watch(self, directory: str) -> int:
+        if len(self.wd_to_dir) >= self.max_watches:
+            return -1
+        wd = self.libc.inotify_add_watch(self.fd, directory.encode(), WATCH_MASK)
+        if wd < 0:
+            return -1
+        self.wd_to_dir[wd] = directory
+        return wd
+
+    def _add_tree(self, base: str) -> None:
+        for root, dirs, _files in os.walk(base, followlinks=False):
+            dirs[:] = [d for d in dirs if not is_excluded(os.path.join(root, d), self.exclude)]
+            self._add_watch(root)
+
+    def close(self) -> None:
+        try:
+            os.close(self.fd)
+        except OSError:
+            pass
+
+    def drain(self, timeout: float = 0.5) -> list[str]:
+        """Return paths touched within the timeout window."""
+        ready, _, _ = select.select([self.fd], [], [], timeout)
+        if not ready:
+            return []
+        touched: list[str] = []
+        while True:
+            try:
+                buf = os.read(self.fd, 65536)
+            except OSError as exc:
+                if exc.errno in (errno.EAGAIN, errno.EWOULDBLOCK):
+                    break
+                break
+            if not buf:
+                break
+            offset = 0
+            while offset < len(buf):
+                if len(buf) - offset < EVENT_STRUCT.size:
+                    break
+                wd, mask, _cookie, name_len = EVENT_STRUCT.unpack_from(buf, offset)
+                offset += EVENT_STRUCT.size
+                name_raw = buf[offset : offset + name_len]
+                offset += name_len
+                name = name_raw.split(b"\x00", 1)[0].decode("utf-8", "replace")
+                if mask & IN_Q_OVERFLOW:
+                    continue
+                directory = self.wd_to_dir.get(wd)
+                if not directory:
+                    continue
+                if name:
+                    full = os.path.join(directory, name)
+                else:
+                    full = directory
+                if mask & IN_ISDIR:
+                    if mask & (IN_CREATE | IN_MOVED_TO) and name and not is_excluded(full, self.exclude):
+                        self._add_tree(full)
+                    continue
+                if not is_excluded(full, self.exclude):
+                    touched.append(full)
+        return touched

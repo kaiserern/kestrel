@@ -1,0 +1,153 @@
+"""Command line entry point: python -m alderson_fleet <command>."""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import time
+
+# Manager-only imports are done lazily inside cmd_manager so the agent install
+# works with only PyYAML (no psycopg needed on agent hosts).
+
+
+def cmd_agent(args) -> int:
+    from .agent.config import AgentConfig
+    from .agent.main import Agent, install_signal_handlers
+
+    cfg = AgentConfig.load(args.config)
+    if args.manager:
+        cfg.manager_url = args.manager
+    if args.token:
+        cfg.enroll_token = args.token
+    if args.site:
+        cfg.site = args.site
+    if args.host:
+        cfg.host = args.host
+    if args.no_tls_verify:
+        cfg.tls_verify = False
+    if getattr(args, "ca_bundle", ""):
+        cfg.ca_bundle = args.ca_bundle
+    if args.state_dir:
+        cfg.state_dir = args.state_dir
+    if args.log_dir:
+        cfg.log_dir = args.log_dir
+    agent = Agent(cfg, args.config, dry_run=args.dry_run)
+    if args.subcommand == "enroll":
+        out = agent.client.enroll(cfg.enroll_token)
+        cfg.agent_id = out["agent_id"]
+        cfg.secret = out["secret"]
+        cfg.enroll_token = ""
+        cfg.config_rev = int(out.get("config_rev") or 0)
+        cfg.save(args.config)
+        agent.refresh_config(force=True)
+        print(json.dumps({"agent_id": cfg.agent_id, "group": out.get("group")}, indent=2))
+        return 0
+    if args.subcommand == "once":
+        print(json.dumps(agent.once(with_vuln=args.vuln), indent=2, default=str))
+        return 0
+    install_signal_handlers(agent)
+    return agent.run()
+
+
+def cmd_manager(args) -> int:
+    import uvicorn
+
+    from .config import Settings
+    from .store import get_store
+
+    if args.subcommand == "run":
+        uvicorn.run("alderson_fleet.manager.app:app", host=args.host, port=args.port, log_level=args.log_level)
+        return 0
+    settings = Settings.from_env()
+    store = get_store(settings.dsn or None)
+    store.migrate()
+    if args.subcommand == "create-admin":
+        from .manager import security
+
+        password = os.environ.get("ALDFLEET_ADMIN_PASSWORD") or args.password
+        if not password:
+            print("set ALDFLEET_ADMIN_PASSWORD atau --password", file=sys.stderr)
+            return 2
+        err = security.password_policy_error(password)
+        if err:
+            print(f"password ditolak: {err}", file=sys.stderr)
+            return 2
+        row = store.insert(
+            "INSERT INTO users(username, password_hash, role) VALUES (%s, %s, 'admin') "
+            "ON CONFLICT (username) DO UPDATE SET password_hash = EXCLUDED.password_hash, role = 'admin'",
+            (args.username.lower(), security.hash_password(password)),
+        )
+        print(json.dumps({"username": args.username.lower(), "id": (row or {}).get("id")}))
+        return 0
+    if args.subcommand == "token":
+        from .manager import agents as agent_svc
+
+        out = agent_svc.create_enroll_token(store, group_name=args.group, created_by="cli", ttl_hours=args.ttl_hours)
+        print(json.dumps({"token": out["token"], "group": out["group"], "expires_at": out["expires_at"]}))
+        return 0
+    if args.subcommand == "digest":
+        from .manager.maintenance import daily_digest
+
+        print(daily_digest(store, settings))
+        return 0
+    if args.subcommand == "retention":
+        from .manager.maintenance import run_retention
+
+        print(json.dumps(run_retention(store, settings)))
+        return 0
+    if args.subcommand == "backup":
+        from .manager.maintenance import backup_now
+
+        print(json.dumps(backup_now(settings, keep=args.keep)))
+        return 0
+    if args.subcommand == "restore-drill":
+        from .manager.maintenance import restore_drill
+
+        out = restore_drill(settings, args.dump or None)
+        print(json.dumps(out, indent=2, default=str))
+        return 0 if out["match"] else 1
+    return 2
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="alderson-fleet", description="Alderson Fleet manager/agent CLI")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_agent = sub.add_parser("agent", help="agent commands")
+    p_agent.add_argument("subcommand", choices=["run", "enroll", "once"], nargs="?", default="run")
+    p_agent.add_argument("--config", default="/etc/alderson-fleet/agent.json")
+    p_agent.add_argument("--manager")
+    p_agent.add_argument("--token")
+    p_agent.add_argument("--site")
+    p_agent.add_argument("--host")
+    p_agent.add_argument("--state-dir")
+    p_agent.add_argument("--log-dir")
+    p_agent.add_argument("--no-tls-verify", action="store_true")
+    p_agent.add_argument("--ca-bundle", default="")
+    p_agent.add_argument("--dry-run", action="store_true")
+    p_agent.add_argument("--vuln", action="store_true")
+
+    p_mgr = sub.add_parser("manager", help="manager commands")
+    p_mgr.add_argument(
+        "subcommand",
+        choices=["run", "create-admin", "token", "digest", "retention", "backup", "restore-drill"],
+    )
+    p_mgr.add_argument("--host", default="127.0.0.1")
+    p_mgr.add_argument("--port", type=int, default=8100)
+    p_mgr.add_argument("--log-level", default="info")
+    p_mgr.add_argument("--username", default="admin")
+    p_mgr.add_argument("--password", default="")
+    p_mgr.add_argument("--keep", type=int, default=7)
+    p_mgr.add_argument("--dump", default="")
+    p_mgr.add_argument("--group", default="default")
+    p_mgr.add_argument("--ttl-hours", type=int, default=24)
+
+    args = parser.parse_args(argv)
+    if args.command == "agent":
+        return cmd_agent(args)
+    return cmd_manager(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

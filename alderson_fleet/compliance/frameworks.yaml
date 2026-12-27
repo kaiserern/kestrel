@@ -1,0 +1,43 @@
+# Framework requirement titles and derived controls.
+#
+# Control -> requirement mapping comes from the `compliance` list on every SCA
+# check (for example "pci_dss:10.2.1"). Requirements listed here only add a
+# title plus fleet-wide derived controls that are not SCA checks.
+#
+# NOTE: this mapping is an internal working map, reviewed by the control owner
+# before it is used as audit evidence.
+frameworks:
+  pci_dss:
+    title: "PCI DSS v4.0"
+    requirements:
+      "1.2.1": {title: "Network security controls diimplementasikan dan dipelihara"}
+      "2.2.1": {title: "Configuration standard untuk semua komponen sistem"}
+      "2.2.4": {title: "Hanya layanan dan port yang diperlukan aktif"}
+      "2.2.7": {title: "Akses admin non-konsol terenkripsi"}
+      "4.2.1": {title: "Kriptografi kuat untuk data saat transit"}
+      "8.2.1": {title: "Akun pengguna dikelola dengan benar"}
+      "8.3.1": {title: "Autentikasi multifaktor untuk akses admin"}
+      "8.3.6": {title: "Password memenuhi kompleksitas minimum"}
+      "10.2.1": {title: "Audit log mencatat event keamanan"}
+      "10.2.2": {title: "Detail audit log lengkap"}
+      "10.3.2": {title: "Audit log dilindungi dari perubahan tidak sah"}
+      "10.5.1": {title: "Audit log disimpan 12 bulan, 3 bulan terbaru langsung tersedia",
+                 derived: ["event_retention_12m"]}
+      "10.6.1": {title: "Sinkronisasi waktu untuk semua sistem"}
+      "11.3.1": {title: "Scan kerentanan internal dilakukan berkala",
+                 derived: ["vuln_fresh"]}
+  iso_27001:
+    title: "ISO/IEC 27001:2022 Annex A"
+    requirements:
+      "A.5.15": {title: "Kontrol akses"}
+      "A.5.16": {title: "Manajemen identitas"}
+      "A.5.17": {title: "Informasi autentikasi"}
+      "A.5.18": {title: "Hak akses"}
+      "A.8.2": {title: "Hak akses istimewa"}
+      "A.8.5": {title: "Autentikasi aman"}
+      "A.8.8": {title: "Manajemen kerentanan teknis", derived: ["vuln_fresh"]}
+      "A.8.9": {title: "Manajemen konfigurasi"}
+      "A.8.15": {title: "Logging", derived: ["audit_logging", "sca_fresh"]}
+      "A.8.16": {title: "Aktivitas pemantauan", derived: ["agent_coverage"]}
+      "A.8.17": {title: "Sinkronisasi waktu"}
+      "A.8.20": {title: "Keamanan jaringan"}

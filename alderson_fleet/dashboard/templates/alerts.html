@@ -1,0 +1,83 @@
+{% extends "base.html" %}
+{% block title %}Alerts · Alderson Fleet{% endblock %}
+{% block heading %}Alerts{% endblock %}
+{% block subheading %}{{ total }} alert cocok filter. Maksimum 60 per halaman.{% endblock %}
+
+{% block content %}
+<section class="card">
+  <form method="get" action="/alerts" class="filter-row">
+    <select name="status" class="input input-sm" aria-label="Status">
+      <option value="">semua status</option>
+      {% for s in ['new', 'acked', 'snoozed', 'false_positive', 'resolved'] %}
+        <option value="{{ s }}" {% if filters.status == s %}selected{% endif %}>{{ s }}</option>
+      {% endfor %}
+    </select>
+    <select name="severity" class="input input-sm" aria-label="Severity">
+      <option value="">semua severity</option>
+      {% for s in ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'] %}
+        <option value="{{ s }}" {% if filters.severity == s %}selected{% endif %}>{{ s }}</option>
+      {% endfor %}
+    </select>
+    <select name="category" class="input input-sm" aria-label="Kategori">
+      <option value="">semua kategori</option>
+      {% for c in cats %}<option value="{{ c.category }}" {% if filters.category == c.category %}selected{% endif %}>{{ c.category }}</option>{% endfor %}
+    </select>
+    <select name="agent" class="input input-sm" aria-label="Host">
+      <option value="">semua host</option>
+      {% for a in agents %}<option value="{{ a.agent_id }}" {% if filters.agent == a.agent_id %}selected{% endif %}>{{ a.host }}</option>{% endfor %}
+    </select>
+    <input class="input input-sm grow" name="q" value="{{ filters.q }}" placeholder="cari judul / IP / raw">
+    <button class="btn btn-secondary" type="submit">Terapkan</button>
+  </form>
+</section>
+
+<section class="card">
+  {% if not alerts %}
+    <div class="empty">Tidak ada alert untuk filter ini.</div>
+  {% else %}
+  <div class="swipe" aria-hidden="true">geser tabel →</div>
+  <div class="table-wrap">
+    <table class="table">
+      <thead>
+        <tr><th>Waktu</th><th>Severity</th><th>Alert</th><th>Host</th><th>Entity</th><th>Status</th><th>Aksi</th></tr>
+      </thead>
+      <tbody>
+        {% for a in alerts %}
+        <tr>
+          <td class="mono small nowrap">{{ a.ts | ago }}</td>
+          <td><span class="sev-chip {{ a.severity | lower }}">{{ a.severity }}</span></td>
+          <td class="title-cell">
+            <div class="alert-title">{{ a.title }}</div>
+            <div class="mono muted small">{{ a.category }} · tier {{ a.tier }}{% if a.case_id %} · <a class="link" href="/cases/{{ a.case_id }}">case #{{ a.case_id }}</a>{% endif %}</div>
+          </td>
+          <td><a class="link mono small" href="/hosts/{{ a.agent_id }}">{{ a.agent_id }}</a></td>
+          <td class="mono small">{{ a.entity_id }}</td>
+          <td><span class="status-txt mono small">{{ a.status }}</span></td>
+          <td>
+            <form method="post" action="/alerts/{{ a.id }}/action" class="inline-form">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <select name="action" class="input input-xs" aria-label="Aksi alert">
+                <option value="ack">ack</option>
+                <option value="false_positive">false positive</option>
+                <option value="snooze">snooze 60m</option>
+                <option value="resolve">resolve</option>
+                <option value="reopen">reopen</option>
+              </select>
+              <button class="btn btn-quiet btn-xs" type="submit">OK</button>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if pages > 1 %}
+  <nav class="pager" aria-label="Halaman">
+    {% if page_no > 1 %}<a class="btn btn-quiet btn-xs" href="?page_no={{ page_no - 1 }}&status={{ filters.status }}&severity={{ filters.severity }}&category={{ filters.category }}&agent={{ filters.agent }}&q={{ filters.q }}">‹ sebelumnya</a>{% endif %}
+    <span class="mono small muted">hal {{ page_no }} / {{ pages }}</span>
+    {% if page_no < pages %}<a class="btn btn-quiet btn-xs" href="?page_no={{ page_no + 1 }}&status={{ filters.status }}&severity={{ filters.severity }}&category={{ filters.category }}&agent={{ filters.agent }}&q={{ filters.q }}">berikutnya ›</a>{% endif %}
+  </nav>
+  {% endif %}
+  {% endif %}
+</section>
+{% endblock %}

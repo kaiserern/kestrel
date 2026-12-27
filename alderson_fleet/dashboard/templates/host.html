@@ -1,0 +1,197 @@
+{% extends "base.html" %}
+{% block title %}{{ host.host }} · Alderson Fleet{% endblock %}
+{% block heading %}{{ host.host }}{% endblock %}
+{% block subheading %}<span class="mono">{{ host.agent_id }}</span> · {{ host.os_family }} {{ host.os_version }} · group {{ host.group_name }} · agent {{ host.agent_version }} · terakhir terlihat {{ host.last_seen_at | ago }}{% endblock %}
+
+{% block tools %}
+<form method="post" action="/hosts/{{ host.agent_id }}/task" class="inline-form">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <select name="task_type" class="input input-sm" aria-label="Jenis task">
+    <option value="sca_scan">SCA scan</option>
+    <option value="fim_scan">FIM scan</option>
+    <option value="vuln_scan">Vuln scan</option>
+    <option value="inventory">Inventory</option>
+  </select>
+  <button class="btn btn-secondary" type="submit">Kirim task</button>
+</form>
+{% endblock %}
+
+{% block content %}
+<section class="strip" aria-label="Ringkasan host">
+  <div class="metric">
+    <span class="metric-label">Status</span>
+    <span class="status {{ host.derived_status }}">
+      <span class="dot {{ 'ok' if host.derived_status == 'online' else ('faint' if host.derived_status == 'offline' else 'off') }}" aria-hidden="true"></span>{{ host.derived_status }}
+    </span>
+  </div>
+  <div class="metric">
+    <span class="metric-label">SCA score</span>
+    <span class="metric-value mono">{{ sca.scan.score if sca.scan else '-' }}{% if sca.scan %}<span class="metric-of">%</span>{% endif %}</span>
+  </div>
+  <div class="metric">
+    <span class="metric-label">Vuln open</span>
+    <span class="metric-value mono">{{ vuln_count }}</span>
+  </div>
+  <div class="metric">
+    <span class="metric-label">File baseline FIM</span>
+    <span class="metric-value mono">{{ fim_count }}</span>
+  </div>
+  <div class="metric">
+    <span class="metric-label">Paket terinventaris</span>
+    <span class="metric-value mono">{{ pkg_count }}</span>
+  </div>
+</section>
+
+<section class="two-col">
+  <article class="card">
+    <div class="card-head">
+      <h2>SCA — {{ sca.scan.policy_id if sca.scan else 'belum ada scan' }}</h2>
+      {% if sca.scan %}<span class="mono small muted">{{ sca.scan.policy_version }} · {{ sca.scan.finished_at | ts }}</span>{% endif %}
+    </div>
+    {% if not sca.scan %}
+      <div class="empty">Belum ada hasil SCA. Kirim task SCA scan dari tombol di atas.</div>
+    {% else %}
+      <div class="sca-bar">
+        <span class="pass mono">pass {{ sca.scan.passed }}</span>
+        <span class="fail mono">fail {{ sca.scan.failed }}</span>
+        <span class="muted mono">n/a {{ sca.scan.not_applicable }}</span>
+      </div>
+      <div class="table-wrap">
+        <table class="table table-compact">
+          <thead><tr><th>Check</th><th>Hasil</th><th>Severity</th><th>Bukti</th></tr></thead>
+          <tbody>
+          {% for c in sca.results %}
+            <tr class="row-{{ c.result }}">
+              <td>
+                <div class="check-title">{{ c.title }}</div>
+                <div class="mono muted small">{{ c.check_id }} · {{ c.compliance | join(', ') }}</div>
+              </td>
+              <td><span class="res-chip {{ c.result }}">{{ c.result }}</span></td>
+              <td class="mono small">{{ c.severity }}</td>
+              <td class="small evidence">{{ c.evidence }}</td>
+            </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% endif %}
+  </article>
+
+  <div class="stack">
+    <article class="card">
+      <div class="card-head"><h2>Alert host ini</h2><span class="muted mono small">{{ alerts | length }} terakhir</span></div>
+      {% if not alerts %}
+        <div class="empty">Tidak ada alert.</div>
+      {% else %}
+      <ul class="row-list">
+        {% for a in alerts %}
+        <li class="row-item">
+          <span class="sev-chip {{ a.severity | lower }}">{{ a.severity }}</span>
+          <a class="link grow" href="/alerts?agent={{ host.agent_id }}">{{ a.title }}</a>
+          <span class="mono small muted">{{ a.ts | ago }}</span>
+          {% if a.case_id %}<a class="link mono small" href="/cases/{{ a.case_id }}">case #{{ a.case_id }}</a>{% endif %}
+        </li>
+        {% endfor %}
+      </ul>
+      {% endif %}
+    </article>
+
+    <article class="card">
+      <div class="card-head"><h2>Task terakhir</h2></div>
+      <ul class="row-list">
+        {% for t in tasks %}
+        <li class="row-item">
+          <span class="mono small">{{ t.type }}</span>
+          <span class="res-chip {{ 'pass' if t.status == 'done' else ('fail' if t.status == 'failed' else 'not_verified') }}">{{ t.status }}</span>
+          <span class="mono small muted grow">{{ t.created_at | ts }}</span>
+        </li>
+        {% else %}
+        <li class="row-item muted small">belum ada task</li>
+        {% endfor %}
+      </ul>
+    </article>
+
+    <article class="card">
+      <div class="card-head"><h2>Vulnerabilitas terbuka</h2><span class="muted mono small">{{ vuln_count }}</span></div>
+      {% if not vulns %}
+        <div class="empty">Tidak ada temuan vuln terbuka.</div>
+      {% else %}
+      <div class="table-wrap">
+        <table class="table table-compact">
+          <thead><tr><th>CVE</th><th>Paket</th><th>Terpasang → fix</th><th>Severity</th></tr></thead>
+          <tbody>
+          {% for v in vulns %}
+            <tr>
+              <td class="mono small">{{ v.cve_id }}</td>
+              <td class="mono small">{{ v.package }}</td>
+              <td class="mono small">{{ v.installed_version }}{% if v.fixed_version %} → {{ v.fixed_version }}{% endif %}</td>
+              <td><span class="sev-chip {{ v.severity | lower }}">{{ v.severity }}</span></td>
+            </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% endif %}
+    </article>
+  </div>
+</section>
+
+<section class="card">
+  <div class="card-head"><h2>Perubahan file (FIM)</h2><span class="muted mono small">{{ fim_count }} file di baseline</span></div>
+  {% if not fim %}
+    <div class="empty">Belum ada perubahan file yang tercatat.</div>
+  {% else %}
+  <div class="table-wrap">
+    <table class="table table-compact">
+      <thead><tr><th>Waktu</th><th>Path</th><th>Perubahan</th><th>sha256 lama → baru</th></tr></thead>
+      <tbody>
+        {% for f in fim %}
+        <tr>
+          <td class="mono small">{{ f.ts | ts }}</td>
+          <td class="mono small path">{{ f.path }}</td>
+          <td><span class="res-chip {{ 'fail' if f.change == 'deleted' else 'not_verified' if f.change == 'permission' else 'pass' }}">{{ f.change }}</span></td>
+          <td class="mono small muted">{{ (f.old_sha256 or '-')[:12] }} → {{ (f.sha256 or '-')[:12] }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+</section>
+
+<section class="card">
+  <div class="card-head">
+    <h2>Active response</h2>
+    <span class="muted mono small">{{ 'diizinkan grup' if (cfg.config.active_response and cfg.config.active_response.enabled) else 'tidak aktif untuk grup ini' }}</span>
+  </div>
+  <form method="post" action="/hosts/{{ host.agent_id }}/response" class="inline-form wrap">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input class="input input-sm" name="target" placeholder="IP publik, mis. 203.0.113.9" aria-label="Target IP" required>
+    <input class="input input-sm" name="ttl_sec" type="number" value="300" min="30" max="900" aria-label="TTL detik">
+    <button class="btn btn-secondary" type="submit" {% if not (cfg.config.active_response and cfg.config.active_response.enabled) %}disabled{% endif %}>Block IP (TTL)</button>
+  </form>
+  <p class="hint muted small">Blokir sementara via nftables di host, TTL dibatasi oleh konfigurasi grup (maks 900 detik). Butuh role admin.</p>
+</section>
+
+{% if user.role == 'admin' %}
+<section class="card">
+  <div class="card-head"><h2>Administrasi agent</h2></div>
+  <div class="inline-form wrap">
+    <form method="post" action="/settings/agent/{{ host.agent_id }}/revoke">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="btn btn-danger" type="submit">Cabut agent</button>
+    </form>
+    <form method="post" action="/settings/agent/{{ host.agent_id }}/rotate">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="btn btn-secondary" type="submit">Rotasi secret</button>
+    </form>
+  </div>
+  <p class="hint muted small">Cabut = agent langsung ditolak. Rotasi = secret baru; agent lama harus enroll ulang.</p>
+</section>
+{% endif %}
+
+<details class="card config-details">
+  <summary>Konfigurasi grup {{ cfg.group }} (config rev {{ cfg.config_rev }})</summary>
+  <pre class="mono small code-block">{{ cfg.config | tojson(indent=2) }}</pre>
+</details>
+{% endblock %}

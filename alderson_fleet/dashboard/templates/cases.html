@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}Cases · Alderson Fleet{% endblock %}
+{% block heading %}Cases{% endblock %}
+{% block subheading %}Satu kasus mengelompokkan alert dengan host, kategori, dan entity yang sama selama masih open.{% endblock %}
+
+{% block tools %}
+<div class="seg" role="group" aria-label="Filter status kasus">
+  <a class="seg-item {% if status == 'open' %}is-active{% endif %}" href="/cases?status=open">open</a>
+  <a class="seg-item {% if status == 'resolved' %}is-active{% endif %}" href="/cases?status=resolved">resolved</a>
+  <a class="seg-item {% if not status %}is-active{% endif %}" href="/cases">semua</a>
+</div>
+{% endblock %}
+
+{% block content %}
+<section class="card">
+  {% if not cases %}
+    <div class="empty">Belum ada kasus untuk filter ini.</div>
+  {% else %}
+  <div class="table-wrap">
+    <table class="table">
+      <thead><tr><th>#</th><th>Judul</th><th>Severity</th><th>Host</th><th class="num">Alert</th><th>Status</th><th>Update</th></tr></thead>
+      <tbody>
+        {% for c in cases %}
+        <tr>
+          <td class="mono small">#{{ c.id }}</td>
+          <td><a class="link" href="/cases/{{ c.id }}">{{ c.title }}</a></td>
+          <td><span class="sev-chip {{ c.severity | lower }}">{{ c.severity }}</span></td>
+          <td><a class="link mono small" href="/hosts/{{ c.agent_id }}">{{ c.agent_id }}</a></td>
+          <td class="num mono">{{ c.alert_count }}</td>
+          <td><span class="status-txt mono small">{{ c.status }}</span></td>
+          <td class="mono small muted">{{ c.updated_at | ago }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+</section>
+{% endblock %}

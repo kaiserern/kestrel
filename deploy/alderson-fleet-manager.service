@@ -1,0 +1,26 @@
+[Unit]
+Description=Alderson Fleet manager (API + dashboard)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+Group=root
+WorkingDirectory=/root/src/alderson-fleet
+Environment=PYTHONDONTWRITEBYTECODE=1
+EnvironmentFile=/etc/alderson-fleet/manager.env
+ExecStart=/root/src/alderson-fleet/.venv/bin/python -m alderson_fleet manager run --host 127.0.0.1 --port 8100
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/var/backups/alderson-fleet /var/lib/alderson-fleet
+MemoryHigh=700M
+MemoryMax=1200M
+TimeoutStopSec=20
+
+[Install]
+WantedBy=multi-user.target

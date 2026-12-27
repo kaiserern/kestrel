@@ -1,0 +1,181 @@
+"""Retention, backups, restore drill and the daily digest."""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import time
+from pathlib import Path
+from urllib.parse import urlparse, urlunparse
+
+from ..config import Settings
+from ..store import Store, utcnow
+
+
+def run_retention(store: Store, settings: Settings) -> dict:
+    counts = {}
+    with store.conn() as c:
+        counts["events"] = c.execute(
+            "DELETE FROM events WHERE ts < now() - (%s * interval '1 day')", (settings.event_retention_days,)
+        ).rowcount
+        counts["fim_changes"] = c.execute(
+            "DELETE FROM fim_changes WHERE ts < now() - (%s * interval '1 day')", (settings.fim_change_retention_days,)
+        ).rowcount
+        counts["alerts"] = c.execute(
+            "DELETE FROM alerts WHERE ts < now() - (%s * interval '1 day')", (settings.alert_retention_days,)
+        ).rowcount
+        counts["sca_scans"] = c.execute(
+            "DELETE FROM sca_scans WHERE finished_at < now() - (%s * interval '1 day')", (settings.scan_retention_days,)
+        ).rowcount
+        counts["vuln_scans"] = c.execute(
+            "DELETE FROM vuln_scans WHERE finished_at < now() - (%s * interval '1 day')", (settings.scan_retention_days,)
+        ).rowcount
+        counts["audit_log"] = c.execute(
+            "DELETE FROM audit_log WHERE ts < now() - (%s * interval '1 day')", (settings.audit_retention_days,)
+        ).rowcount
+        counts["sessions"] = c.execute("DELETE FROM sessions WHERE expires_at < now()").rowcount
+        counts["enroll_tokens"] = c.execute(
+            "DELETE FROM enroll_tokens WHERE expires_at < now() - interval '7 days'"
+        ).rowcount
+        c.commit()
+    store.set_meta("last_retention_ts", str(time.time()))
+    store.set_meta("last_retention_counts", json.dumps(counts))
+    return counts
+
+
+def _pg_bin(name: str) -> str:
+    found = shutil.which(name)
+    if found:
+        return found
+    for candidate in Path("/usr/lib/postgresql").glob(f"*/bin/{name}"):
+        return str(candidate)
+    raise RuntimeError(f"{name} tidak ditemukan")
+
+
+def backup_now(settings: Settings, keep: int = 7) -> dict:
+    """pg_dump -Fc + sha256 + rotation; records meta.last_backup_ts in the DB."""
+    from ..store import get_store
+
+    backup_dir = Path(settings.backup_dir)
+    backup_dir.mkdir(parents=True, exist_ok=True)
+    os.chmod(backup_dir, 0o700)
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    dump_path = backup_dir / f"alderson-fleet-{stamp}.dump"
+    subprocess.run(
+        [_pg_bin("pg_dump"), "--format=custom", "--no-owner", "--dbname", settings.dsn, "--file", str(dump_path)],
+        check=True, capture_output=True, text=True, timeout=1800, env={**os.environ, "PGPASSWORD": _password(settings.dsn)},
+    )
+    os.chmod(dump_path, 0o600)
+    digest = hashlib.sha256(dump_path.read_bytes()).hexdigest()
+    (backup_dir / (dump_path.name + ".sha256")).write_text(f"{digest}  {dump_path.name}\n")
+    os.chmod(backup_dir / (dump_path.name + ".sha256"), 0o600)
+    listing = subprocess.run(
+        [_pg_bin("pg_restore"), "--list", str(dump_path)], check=True, capture_output=True, text=True, timeout=300
+    )
+    dumps = sorted(backup_dir.glob("alderson-fleet-*.dump"))
+    pruned = []
+    for old in dumps[:-keep] if len(dumps) > keep else []:
+        old.unlink(missing_ok=True)
+        Path(str(old) + ".sha256").unlink(missing_ok=True)
+        pruned.append(old.name)
+    store = get_store()
+    store.set_meta("last_backup_ts", str(time.time()))
+    store.set_meta("last_backup_file", str(dump_path))
+    store.set_meta("last_backup_sha256", digest)
+    return {
+        "file": str(dump_path),
+        "sha256": digest,
+        "bytes": dump_path.stat().st_size,
+        "toc_entries": len(listing.stdout.splitlines()),
+        "pruned": pruned,
+    }
+
+
+def _password(dsn: str) -> str:
+    parsed = urlparse(dsn)
+    return parsed.password or ""
+
+
+def _swap_db(dsn: str, dbname: str) -> str:
+    parsed = urlparse(dsn)
+    return urlunparse(parsed._replace(path="/" + dbname))
+
+
+def restore_drill(settings: Settings, dump_path: str | None = None) -> dict:
+    """Restore the newest dump into a scratch database and compare core row counts."""
+    from ..store import Store, get_store
+
+    store = get_store()
+    if not dump_path:
+        dump_path = store.get_meta("last_backup_file") or ""
+    if not dump_path or not Path(dump_path).exists():
+        raise RuntimeError("dump backup tidak ditemukan")
+    scratch = f"alderson_fleet_restore_{int(time.time())}"
+    parsed = urlparse(settings.dsn)
+    admin_dsn = urlunparse(parsed._replace(path="/postgres"))
+    os.environ.setdefault("PGPASSWORD", _password(settings.dsn))
+    import psycopg
+
+    with psycopg.connect(admin_dsn, autocommit=True) as admin:
+        admin.execute(f'CREATE DATABASE "{scratch}"')
+    scratch_dsn = _swap_db(settings.dsn, scratch)
+    try:
+        subprocess.run(
+            [_pg_bin("pg_restore"), "--no-owner", "--dbname", scratch_dsn, dump_path],
+            check=True, capture_output=True, text=True, timeout=1800,
+        )
+        scratch_store = Store(scratch_dsn)
+        tables = ["agents", "events", "alerts", "cases", "sca_results", "fim_baseline", "vulns",
+                  "inventory", "audit_log", "users"]
+        compared = {}
+        same = True
+        for table in tables:
+            live = int(store.scalar(f"SELECT count(*) FROM {table}") or 0)
+            restored = int(scratch_store.scalar(f"SELECT count(*) FROM {table}") or 0)
+            compared[table] = {"live": live, "restored": restored, "match": live == restored}
+            same = same and live == restored
+        scratch_store.close()
+    finally:
+        with psycopg.connect(admin_dsn, autocommit=True) as admin:
+            admin.execute(f'DROP DATABASE IF EXISTS "{scratch}" WITH (FORCE)')
+    store.set_meta("last_restore_drill_ts", str(time.time()))
+    store.set_meta("last_restore_drill_ok", "1" if same else "0")
+    return {"dump": dump_path, "match": same, "tables": compared}
+
+
+def daily_digest(store: Store, settings: Settings) -> str:
+    since = "now() - interval '24 hours'"
+    events = int(store.scalar(f"SELECT count(*) FROM events WHERE ts > {since}") or 0)
+    alerts = int(store.scalar(f"SELECT count(*) FROM alerts WHERE ts > {since}") or 0)
+    critical = int(store.scalar(f"SELECT count(*) FROM alerts WHERE ts > {since} AND severity = 'CRITICAL'") or 0)
+    high = int(store.scalar(f"SELECT count(*) FROM alerts WHERE ts > {since} AND severity = 'HIGH'") or 0)
+    cases_open = int(store.scalar("SELECT count(*) FROM cases WHERE status = 'open'") or 0)
+    agents = store.query(
+        "SELECT count(*) AS total, count(*) FILTER (WHERE last_seen_at > now() - (%s * interval '1 second')) AS online "
+        "FROM agents WHERE status = 'active'",
+        (settings.agent_stale_sec,),
+    )[0]
+    top = store.query(
+        f"SELECT category, count(*) AS n FROM alerts WHERE ts > {since} GROUP BY category ORDER BY n DESC LIMIT 5"
+    )
+    from .compliance import posture
+
+    lines = [
+        "[ALDERSON FLEET DAILY DIGEST]",
+        f"site: {settings.site}  waktu: {utcnow().strftime('%Y-%m-%d %H:%M UTC')}",
+        f"agent online: {agents['online']}/{agents['total']}",
+        f"events 24 jam: {events}  alerts: {alerts} (CRITICAL {critical}, HIGH {high})  kasus open: {cases_open}",
+        "top kategori alert: " + (", ".join(f"{r['category']} {r['n']}" for r in top) or "-"),
+    ]
+    all_fw = posture(store, settings)
+    for fw in all_fw["frameworks"]:
+        s = fw["summary"]
+        lines.append(f"posture {fw['framework']}: pass {s.get('pass', 0)} fail {s.get('fail', 0)} belum terverifikasi {s.get('not_verified', 0)}")
+    last_backup = store.get_meta("last_backup_ts")
+    if last_backup:
+        age_h = (time.time() - float(last_backup)) / 3600
+        lines.append(f"backup terakhir: {age_h:.1f} jam lalu")
+    lines.append(f"retensi event: {settings.event_retention_days} hari")
+    return "\n".join(lines)

@@ -1,0 +1,281 @@
+"""Structured reports from agents: SCA scans, FIM baseline/changes, inventory, vulnerabilities."""
+from __future__ import annotations
+
+import json
+from datetime import timedelta
+
+from ..config import Settings
+from ..store import Store, ts_to_dt, utcnow
+from .alerts import create_alert, severity_for
+from .audit import log_action
+
+CRITICAL_FIM_PREFIXES = ("/etc/", "/usr/bin/", "/usr/sbin/", "/bin/", "/sbin/", "/root/.ssh/", "/var/spool/cron")
+
+
+def report_sca(store: Store, settings: Settings, agent_id: str, body: dict) -> dict:
+    policy_id = str(body.get("policy_id") or "")[:80]
+    policy_version = str(body.get("policy_version") or "")[:40]
+    checks = body.get("checks") or []
+    if not policy_id or not policy_version or not isinstance(checks, list):
+        raise ValueError("laporan SCA tidak lengkap")
+    started = ts_to_dt(body.get("started_at")) or utcnow()
+    finished = ts_to_dt(body.get("finished_at")) or utcnow()
+    passed = failed = not_applicable = 0
+    normalized = []
+    for chk in checks:
+        cid = str(chk.get("id") or "")[:80]
+        if not cid:
+            continue
+        result = str(chk.get("result") or "fail")
+        if result not in ("pass", "fail", "not_applicable"):
+            result = "fail"
+        if result == "pass":
+            passed += 1
+        elif result == "fail":
+            failed += 1
+        else:
+            not_applicable += 1
+        comp = chk.get("compliance") or []
+        if isinstance(comp, str):
+            comp = [comp]
+        normalized.append(
+            (
+                cid,
+                str(chk.get("title") or cid)[:200],
+                result,
+                str(chk.get("severity") or "medium")[:16],
+                json.dumps([str(x) for x in comp]),
+                str(chk.get("evidence") or "")[:500],
+                str(chk.get("remediation") or "")[:500],
+            )
+        )
+    total = passed + failed + not_applicable
+    score = round(100 * passed / (passed + failed)) if (passed + failed) else 0
+    scan = store.insert(
+        "INSERT INTO sca_scans(agent_id, policy_id, policy_version, started_at, finished_at, score, total, passed, "
+        "failed, not_applicable) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+        (agent_id, policy_id, policy_version, started, finished, score, total, passed, failed, not_applicable),
+    )
+    scan_id = scan["id"]
+    with store.conn() as c:
+        with c.cursor() as cur:
+            cur.executemany(
+                "INSERT INTO sca_results(scan_id, agent_id, policy_id, policy_version, check_id, title, result, severity, "
+                "compliance, evidence, remediation, checked_at) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb,%s,%s,%s) "
+                "ON CONFLICT (scan_id, check_id) DO NOTHING",
+                [
+                    (scan_id, agent_id, policy_id, policy_version, cid, title, result, sev, comp, ev, rem, finished)
+                    for cid, title, result, sev, comp, ev, rem in normalized
+                ],
+            )
+        c.commit()
+    store.execute(
+        "INSERT INTO sca_policies(policy_id, version, os_family, title, sha256, checks) VALUES (%s,%s,%s,%s,%s,%s) "
+        "ON CONFLICT (policy_id, version) DO UPDATE SET checks = EXCLUDED.checks, title = EXCLUDED.title, "
+        "sha256 = EXCLUDED.sha256, updated_at = now()",
+        (
+            policy_id,
+            policy_version,
+            str(body.get("os_family") or "rhel")[:20],
+            str(body.get("title") or policy_id)[:200],
+            str(body.get("policy_sha256") or "")[:64],
+            len(normalized),
+        ),
+    )
+    store.execute("UPDATE agents SET last_seen_at = now() WHERE agent_id = %s", (agent_id,))
+    return {"scan_id": scan_id, "score": score, "passed": passed, "failed": failed, "not_applicable": not_applicable}
+
+
+def report_fim_baseline(store: Store, settings: Settings, agent_id: str, body: dict) -> dict:
+    files = body.get("files") or []
+    if not isinstance(files, list):
+        raise ValueError("files harus list")
+    up = 0
+    with store.conn() as c:
+        for f in files[:200000]:
+            path = str(f.get("path") or "")[:500]
+            if not path.startswith("/"):
+                continue
+            mtime = ts_to_dt(f.get("mtime"))
+            c.execute(
+                "INSERT INTO fim_baseline(agent_id, path, sha256, size, mode, uid, gid, mtime, first_seen, last_seen) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,now(),now()) "
+                "ON CONFLICT (agent_id, path) DO UPDATE SET sha256=EXCLUDED.sha256, size=EXCLUDED.size, "
+                "mode=EXCLUDED.mode, uid=EXCLUDED.uid, gid=EXCLUDED.gid, mtime=EXCLUDED.mtime, last_seen=now()",
+                (
+                    agent_id, path, str(f.get("sha256") or "")[:64], int(f.get("size") or 0),
+                    str(f.get("mode") or "")[:8], _int_or_none(f.get("uid")), _int_or_none(f.get("gid")), mtime,
+                ),
+            )
+            up += 1
+        if body.get("replace"):
+            paths = [str(f.get("path") or "") for f in files]
+            c.execute(
+                "DELETE FROM fim_baseline WHERE agent_id = %s AND NOT (path = ANY(%s::text[]))", (agent_id, paths)
+            )
+        c.commit()
+    store.set_meta(f"fim_baseline_ts:{agent_id}", str(utcnow().timestamp()))
+    return {"upserted": up, "replace": bool(body.get("replace"))}
+
+
+def _int_or_none(value):
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def report_fim_changes(store: Store, settings: Settings, agent_id: str, body: dict) -> dict:
+    changes = body.get("changes") or []
+    if not isinstance(changes, list):
+        raise ValueError("changes harus list")
+    created = 0
+    alerts = 0
+    with store.conn() as c:
+        for ch in changes[:5000]:
+            path = str(ch.get("path") or "")[:500]
+            change = str(ch.get("change") or "modified")[:20]
+            if not path.startswith("/") or change not in ("created", "modified", "deleted", "permission"):
+                continue
+            ts = ts_to_dt(ch.get("ts")) or utcnow()
+            c.execute(
+                "INSERT INTO fim_changes(ts, agent_id, path, change, sha256, old_sha256, size, mode, detail) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb)",
+                (
+                    ts, agent_id, path, change, str(ch.get("sha256") or "")[:64], str(ch.get("old_sha256") or "")[:64],
+                    int(ch.get("size") or 0), str(ch.get("mode") or "")[:8], json.dumps(ch.get("detail") or {}),
+                ),
+            )
+            created += 1
+            if change == "deleted":
+                c.execute("DELETE FROM fim_baseline WHERE agent_id = %s AND path = %s", (agent_id, path))
+            else:
+                c.execute(
+                    "INSERT INTO fim_baseline(agent_id, path, sha256, size, mode, uid, gid, mtime, first_seen, last_seen) "
+                    "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,now(),now()) "
+                    "ON CONFLICT (agent_id, path) DO UPDATE SET sha256=EXCLUDED.sha256, size=EXCLUDED.size, "
+                    "mode=EXCLUDED.mode, last_seen=now()",
+                    (
+                        agent_id, path, str(ch.get("sha256") or "")[:64], int(ch.get("size") or 0),
+                        str(ch.get("mode") or "")[:8], _int_or_none(ch.get("uid")), _int_or_none(ch.get("gid")),
+                        ts_to_dt(ch.get("mtime")) or ts,
+                    ),
+                )
+        c.commit()
+    for ch in changes[:5000]:
+        path = str(ch.get("path") or "")
+        change = str(ch.get("change") or "modified")
+        if not path.startswith(CRITICAL_FIM_PREFIXES):
+            continue
+        payload = {
+            "ts": ts_to_dt(ch.get("ts")) or utcnow(),
+            "agent_id": agent_id,
+            "tier": "incident_page",
+            "severity": "HIGH",
+            "category": "fim",
+            "source": "fim",
+            "surface": "file_integrity",
+            "entity_id": f"file:{path}",
+            "template_key": f"fim:{change}",
+            "dedupe_key": f"{agent_id}|fim|{change}|{path}",
+            "title": f"Integritas file: {change} {path}",
+            "description": f"Perubahan file kritis {path} ({change}) dilaporkan agent.",
+            "syntax_evidence": change,
+            "raw": json.dumps({"path": path, "change": change, "sha256": ch.get("sha256"), "old": ch.get("old_sha256")}),
+        }
+        if create_alert(store, settings, payload) is not None:
+            alerts += 1
+    return {"recorded": created, "alerts": alerts}
+
+
+def report_inventory(store: Store, agent_id: str, body: dict) -> dict:
+    packages = body.get("packages") or []
+    if not isinstance(packages, list):
+        raise ValueError("packages harus list")
+    with store.conn() as c:
+        for p in packages[:20000]:
+            name = str(p.get("name") or "")[:200]
+            if not name:
+                continue
+            c.execute(
+                "INSERT INTO inventory(agent_id, name, version, arch, source, collected_at) "
+                "VALUES (%s,%s,%s,%s,%s,now()) "
+                "ON CONFLICT (agent_id, name, arch, source) DO UPDATE SET version=EXCLUDED.version, collected_at=now()",
+                (agent_id, name, str(p.get("version") or "")[:120], str(p.get("arch") or "")[:32], str(p.get("source") or "")[:20]),
+            )
+        c.commit()
+    return {"packages": len(packages)}
+
+
+def report_vulns(store: Store, settings: Settings, agent_id: str, body: dict) -> dict:
+    findings = body.get("findings") or []
+    if not isinstance(findings, list):
+        raise ValueError("findings harus list")
+    sev_count = {"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0}
+    seen_keys = set()
+    with store.conn() as c:
+        for f in findings[:20000]:
+            cve = str(f.get("cve_id") or "")[:40]
+            pkg = str(f.get("package") or "")[:200]
+            if not cve or not pkg:
+                continue
+            sev = str(f.get("severity") or "UNKNOWN").upper()[:16]
+            if sev in sev_count:
+                sev_count[sev] += 1
+            seen_keys.add((cve, pkg))
+            c.execute(
+                "INSERT INTO vulns(agent_id, cve_id, package, installed_version, fixed_version, severity, cvss, title, "
+                "scanner, detected_at, last_seen_at) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,now(),now()) "
+                "ON CONFLICT (agent_id, cve_id, package) DO UPDATE SET installed_version=EXCLUDED.installed_version, "
+                "fixed_version=EXCLUDED.fixed_version, severity=EXCLUDED.severity, cvss=EXCLUDED.cvss, "
+                "title=EXCLUDED.title, last_seen_at=now(), resolved_at=NULL",
+                (
+                    agent_id, cve, pkg, str(f.get("installed_version") or "")[:120],
+                    str(f.get("fixed_version") or "")[:120], sev, _float_or_none(f.get("cvss")),
+                    str(f.get("title") or "")[:400], str(f.get("scanner") or "trivy")[:20],
+                ),
+            )
+        if seen_keys:
+            c.execute(
+                "UPDATE vulns SET resolved_at = now() WHERE agent_id = %s AND resolved_at IS NULL "
+                "AND NOT ((cve_id, package) IN (SELECT * FROM unnest(%s::text[], %s::text[])))",
+                (agent_id, [k[0] for k in seen_keys], [k[1] for k in seen_keys]),
+            )
+        else:
+            c.execute("UPDATE vulns SET resolved_at = now() WHERE agent_id = %s AND resolved_at IS NULL", (agent_id,))
+        c.commit()
+    scan = store.insert(
+        "INSERT INTO vuln_scans(agent_id, started_at, finished_at, scanner, scanner_ver, findings, critical, high, medium, low, error) "
+        "VALUES (%s,%s,now(),%s,%s,%s,%s,%s,%s,%s,%s)",
+        (
+            agent_id, ts_to_dt(body.get("started_at")) or utcnow(), str(body.get("scanner") or "trivy")[:20],
+            str(body.get("scanner_version") or "")[:40], len(seen_keys), sev_count["CRITICAL"], sev_count["HIGH"],
+            sev_count["MEDIUM"], sev_count["LOW"], str(body.get("error") or "")[:300],
+        ),
+    )
+    critical = sev_count["CRITICAL"] + sev_count["HIGH"]
+    if critical:
+        payload = {
+            "ts": utcnow(),
+            "agent_id": agent_id,
+            "tier": "incident_page",
+            "severity": "HIGH",
+            "category": "vulnerability",
+            "source": "trivy",
+            "surface": "vuln_scan",
+            "entity_id": f"host:{agent_id}",
+            "template_key": f"vuln:{critical}",
+            "dedupe_key": f"{agent_id}|vulnerability|critical-high",
+            "title": f"Vulnerabilitas CRITICAL/HIGH: {critical} temuan di {agent_id}",
+            "description": "Scan kerentanan menemukan paket dengan CVE CRITICAL atau HIGH.",
+            "raw": json.dumps(sev_count),
+        }
+        create_alert(store, settings, payload)
+    return {"scan_id": scan["id"], "findings": len(seen_keys), "severity": sev_count}
+
+
+def _float_or_none(value):
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
