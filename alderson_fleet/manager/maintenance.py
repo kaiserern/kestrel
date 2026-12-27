@@ -84,6 +84,10 @@ def backup_now(settings: Settings, keep: int = 7) -> dict:
     store.set_meta("last_backup_ts", str(time.time()))
     store.set_meta("last_backup_file", str(dump_path))
     store.set_meta("last_backup_sha256", digest)
+    # Row counts at dump time: the restore drill compares against these, not against
+    # the live tables, which keep moving while the dump ages.
+    counts = {t: int(store.scalar(f"SELECT count(*) FROM {t}") or 0) for t in RESTORE_TABLES}
+    store.set_meta("last_backup_counts", json.dumps({"file": str(dump_path), "counts": counts}))
     return {
         "file": str(dump_path),
         "sha256": digest,
@@ -103,8 +107,30 @@ def _swap_db(dsn: str, dbname: str) -> str:
     return urlunparse(parsed._replace(path="/" + dbname))
 
 
+RESTORE_TABLES = ["agents", "events", "alerts", "cases", "sca_results", "fim_baseline", "vulns",
+                  "inventory", "audit_log", "users"]
+
+
+def _recorded_counts(store: Store, dump_path: str) -> dict:
+    """Counts recorded when this exact dump was taken, or {} when unknown."""
+    raw = store.get_meta("last_backup_counts")
+    if not raw:
+        return {}
+    try:
+        payload = json.loads(raw)
+    except ValueError:
+        return {}
+    if str(payload.get("file") or "") != str(dump_path):
+        return {}
+    return {k: int(v) for k, v in (payload.get("counts") or {}).items()}
+
+
 def restore_drill(settings: Settings, dump_path: str | None = None) -> dict:
-    """Restore the newest dump into a scratch database and compare core row counts."""
+    """Restore the newest dump into a scratch database and compare core row counts.
+
+    The reference is the count recorded when that dump was taken; a dump with no
+    recorded counts falls back to the live tables (only meaningful right after a backup).
+    """
     from ..store import Store, get_store
 
     store = get_store()
@@ -127,22 +153,24 @@ def restore_drill(settings: Settings, dump_path: str | None = None) -> dict:
             check=True, capture_output=True, text=True, timeout=1800,
         )
         scratch_store = Store(scratch_dsn)
-        tables = ["agents", "events", "alerts", "cases", "sca_results", "fim_baseline", "vulns",
-                  "inventory", "audit_log", "users"]
+        tables = RESTORE_TABLES
+        recorded = _recorded_counts(store, dump_path)
         compared = {}
         same = True
         for table in tables:
             live = int(store.scalar(f"SELECT count(*) FROM {table}") or 0)
             restored = int(scratch_store.scalar(f"SELECT count(*) FROM {table}") or 0)
-            compared[table] = {"live": live, "restored": restored, "match": live == restored}
-            same = same and live == restored
+            expected = int(recorded.get(table, live))
+            compared[table] = {"live": live, "expected": expected, "restored": restored,
+                               "match": expected == restored}
+            same = same and expected == restored
         scratch_store.close()
     finally:
         with psycopg.connect(admin_dsn, autocommit=True) as admin:
             admin.execute(f'DROP DATABASE IF EXISTS "{scratch}" WITH (FORCE)')
     store.set_meta("last_restore_drill_ts", str(time.time()))
     store.set_meta("last_restore_drill_ok", "1" if same else "0")
-    return {"dump": dump_path, "match": same, "tables": compared}
+    return {"dump": dump_path, "match": same, "reference": "backup" if recorded else "live", "tables": compared}
 
 
 def daily_digest(store: Store, settings: Settings) -> str:

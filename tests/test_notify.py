@@ -76,3 +76,12 @@ def test_default_retention_is_one_year():
     assert st.alert_retention_days == 365
     assert st.audit_retention_days == 365
     assert st.scan_retention_days == 365
+
+
+def test_settings_expose_configured_flags():
+    st = Settings(telegram_token="t", telegram_chat="1", teams_webhook="https://example.invalid/hook",
+                  smtp_host="smtp.example.invalid", smtp_to=["ops@example.invalid"])
+    assert st.telegram_configured and st.teams_configured and st.email_configured
+    assert st.public_dict()["telegram_configured"] is True
+    assert Settings().telegram_configured is False
+    assert Settings().teams_configured is False

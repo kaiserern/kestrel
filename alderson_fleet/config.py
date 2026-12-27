@@ -121,6 +121,18 @@ class Settings:
             cfg.frameworks = [x.strip() for x in frameworks.split(",") if x.strip()]
         return cfg
 
+    @property
+    def telegram_configured(self) -> bool:
+        return bool(self.telegram_token and self.telegram_chat)
+
+    @property
+    def teams_configured(self) -> bool:
+        return bool(self.teams_webhook)
+
+    @property
+    def email_configured(self) -> bool:
+        return bool(self.smtp_host and self.smtp_to)
+
     def public_dict(self) -> dict:
         return {
             "site": self.site,
@@ -129,7 +141,7 @@ class Settings:
             "event_retention_days": self.event_retention_days,
             "alert_retention_days": self.alert_retention_days,
             "agent_stale_sec": self.agent_stale_sec,
-            "telegram_configured": bool(self.telegram_token and self.telegram_chat),
-            "teams_configured": bool(self.teams_webhook),
-            "email_configured": bool(self.smtp_host and self.smtp_to),
+            "telegram_configured": self.telegram_configured,
+            "teams_configured": self.teams_configured,
+            "email_configured": self.email_configured,
         }
