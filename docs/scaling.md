@@ -48,14 +48,22 @@ production manager and the 4-worker sidecar pool (load average 6-7 during the ru
 | 300 | 5 | 150 EPS / 30 req/s | 4,500 | 0 | 6.6 s | 10.3 s | 138.5 EPS |
 | 300 | 10 | 300 EPS / 30 req/s | 8,300 | 0 | 11.1 s | 13.7 s | 219.9 EPS |
 | 500 | 1 | 50 EPS / 50 req/s | 1,225 | 0 | 12.0 s | 13.9 s | 33.6 EPS |
+| 500 | 1 @ 20 s | 25 EPS / 25 req/s | 1,000 | 0 | 8.2 s | 15.2 s | 22.9 EPS |
+| 500 | 1 @ 30 s | 17 EPS / 17 req/s | 500 | 0 | 8.8 s | 11.4 s | 15.2 EPS |
+| 500 | 3 @ 20 s | 75 EPS / 25 req/s | 3,000 | 0 | 9.5 s | 14.5 s | 70.4 EPS |
 
 Reading: throughput holds with zero errors up to ~300 EPS at 30 req/s, and 91 rules add
-0.55 ms/event. Latency is queueing — the bench fires every agent in the same second (the
-fleet-restart shape); the 500-agent row is request-rate bound, not event bound, so raise
-`send_interval_sec` to 20-30 s or add a second manager there. Disk at sustained 300 EPS is
-the real constraint: 300 × 86,400 × 0.66 KB ≈ 17 GB/day ≈ 6 TB at 365-day retention — size
-the volume or archive before enabling chatty sources. Do not tail `/var/log/audit/audit.log`
-on a busy host (~80 events/s each) — journald already carries auditd, sudo and sshd.
+0.55 ms/event. Latency is queueing — the bench starts every agent in the same second (the
+fleet-restart shape), so the first wave is N simultaneous requests draining at the ~35 req/s
+single-manager ingest ceiling. At 500 agents the interval knob alone does not clear that
+queue in the bench (p50 stays 8–9 s at 20 s and 30 s); real agents spread out with a
+per-agent jitter, so steady state is lower — but for 500 agents plan a second manager plus
+more sidecar workers, not only a longer interval. The shared sidecar pool is the next
+ceiling: p99 scoring latency rose from 1.45 s at 200 agents to 2.6 s at 500. Disk at
+sustained 300 EPS is the real constraint: 300 × 86,400 × 0.66 KB ≈ 17 GB/day ≈ 6 TB at
+365-day retention — size the volume or archive before enabling chatty sources. Do not tail
+`/var/log/audit/audit.log` on a busy host (~80 events/s each) — journald already carries
+auditd, sudo and sshd.
 
 ## 3. Knobs, in order
 
