@@ -71,8 +71,8 @@ def test_alert_cooldown_and_rate_cap(store, settings, fake_sidecar):
     assert out["alerts"] == 0
     assert int(store.scalar("SELECT coalesce(sum(suppressed),0) FROM alert_state WHERE dedupe_key LIKE %s", ("%" + aid + "%",))) >= 3
 
-    # global per-minute cap: fill the cap, the next distinct alert is dropped
-    for i in range(10):
+    # per-agent per-minute cap: fill the cap, the next distinct alert is dropped
+    for i in range(settings.max_alerts_per_min):
         store.execute(
             "INSERT INTO alerts(agent_id, tier, severity, category, dedupe_key, title) VALUES (%s, 'incident_page', 'HIGH', 'auth', %s, %s)",
             (aid, f"k{i}", f"other alert {i}"),
@@ -155,3 +155,18 @@ def test_sidecar_ok_meta_is_throttled_per_request(store, settings, fake_sidecar)
         "raw": "sshd[12]: Accepted publickey for ops from 203.0.113.9 port 22 ssh2",
     }])
     assert store.get_meta("sidecar_last_ok_ts") == first
+
+
+def test_rate_cap_is_per_agent_not_fleet_wide(store, settings, fake_sidecar):
+    """One noisy host must not starve every other host's alerts."""
+    noisy = _agent(store, settings, host="vm-office-11")
+    other = _agent(store, settings, host="vm-office-12")
+    for i in range(settings.max_alerts_per_min):
+        store.execute(
+            "INSERT INTO alerts(agent_id, tier, severity, category, dedupe_key, title) "
+            "VALUES (%s, 'incident_page', 'HIGH', 'auth', %s, %s)",
+            (noisy, f"cap{i}", f"filler {i}"),
+        )
+    sidecar = fake_sidecar(tiers=["incident_page"])
+    out = ingest_events(store, settings, sidecar, other, _events(1))
+    assert out["alerts"] >= 1, "the second agent was suppressed by the first agent's alert burst"

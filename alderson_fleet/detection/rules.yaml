@@ -11,8 +11,12 @@
 # `entity_field` picks which field becomes the alert's "where" (src_ip, user, path).
 # `title` may reference fields with {name}. `tags` are free labels (MITRE ATT&CK ids
 # are used where one fits). `severity` is LOW, MEDIUM, HIGH or CRITICAL.
+#
+# Rules with `decoder: "*"` are evaluated against every event, so their regex runs on
+# the raw line: keep them anchored on the command text, not on generic words.
 
 rules:
+  # ------------------------------------------------------------------ SSH logins
   - id: sshd_root_login
     title: "Root signed in over SSH from {src_ip}"
     description: "A successful SSH login as root was accepted from {src_ip}."
@@ -35,6 +39,18 @@ rules:
     entity_field: src_ip
     tags: [T1078, T1110]
 
+  - id: sshd_password_login
+    title: "Password login accepted for {user} from {src_ip}"
+    description: "A non-root account signed in with a password; key-based auth is the baseline."
+    severity: LOW
+    category: auth
+    decoder: sshd_accepted
+    match:
+      equals: {method: password}
+      not_in: {user: [root]}
+    entity_field: src_ip
+    tags: [T1078]
+
   - id: sshd_invalid_user
     title: "SSH login attempt for unknown user {user} from {src_ip}"
     description: "Someone tried to log in as a user that does not exist on this server."
@@ -44,6 +60,52 @@ rules:
     entity_field: src_ip
     tags: [T1110.001]
 
+  - id: sshd_attempt_limit
+    title: "SSH attempt limit reached for {user} from {src_ip}"
+    description: "One connection from {src_ip} exhausted MaxAuthTries for {user}."
+    severity: MEDIUM
+    category: auth
+    decoder: sshd_max_auth
+    entity_field: src_ip
+    tags: [T1110]
+
+  - id: sshd_no_ident_probe
+    title: "SSH probe without identification from {src_ip}"
+    description: "A client connected and sent no SSH banner — typical of a port scanner."
+    severity: LOW
+    category: auth
+    decoder: sshd_no_ident
+    entity_field: src_ip
+    tags: [T1595.001]
+
+  - id: sshd_bad_banner
+    title: "SSH client with an invalid banner from {src_ip}"
+    description: "The client sent something that is not an SSH banner (scanner or exploit tool)."
+    severity: LOW
+    category: auth
+    decoder: sshd_bad_banner
+    entity_field: src_ip
+    tags: [T1595.001]
+
+  - id: sshd_refused
+    title: "SSH connection refused for {src_ip}"
+    description: "The connection was refused by a host access list (hosts.allow/deny)."
+    severity: MEDIUM
+    category: auth
+    decoder: sshd_refused
+    entity_field: src_ip
+    tags: [T1110]
+
+  - id: sshd_not_allowed_user
+    title: "SSH login denied for {user} from {src_ip} by an allow/deny list"
+    description: "sshd rejected {user} from {src_ip} before authentication (AllowUsers/DenyUsers)."
+    severity: MEDIUM
+    category: auth
+    decoder: sshd_not_allowed_user
+    entity_field: src_ip
+    tags: [T1021.004]
+
+  # ------------------------------------------------------------------ sudo / su
   - id: sudo_root_shell
     title: "{user} opened a root shell with sudo"
     description: "sudo ran a shell as root: {command}"
@@ -77,6 +139,96 @@ rules:
     entity_field: user
     tags: [T1562]
 
+  - id: sudo_auth_failed
+    title: "sudo authentication failed for {user}"
+    description: "sudo rejected {fails} password attempt(s) for {user}."
+    severity: MEDIUM
+    category: auth
+    decoder: sudo_auth_fail
+    entity_field: user
+    tags: [T1110]
+
+  - id: sudo_credential_access
+    title: "{user} touched credentials with sudo"
+    description: "Privileged access to credential material: {command}"
+    severity: HIGH
+    category: auth
+    decoder: sudo_cmd
+    match:
+      regex: {command: '(/etc/shadow|/etc/gshadow|/etc/sudoers|sudoers\.d|gcore\b|/proc/\d+/mem)'}
+    entity_field: user
+    tags: [T1003.008]
+
+  - id: sudo_service_change
+    title: "{user} changed a service or scheduled job with sudo"
+    description: "Privileged service or cron change: {command}"
+    severity: MEDIUM
+    category: auth
+    decoder: sudo_cmd
+    match:
+      regex: {command: '\b(systemctl\s+(enable|disable|mask|unmask|daemon-reload|edit)|update-rc\.d|chkconfig|crontab\s+-)'}
+    entity_field: user
+    tags: [T1543.002, T1053.003]
+
+  - id: sudo_network_change
+    title: "{user} changed network or firewall rules with sudo"
+    description: "Privileged network change: {command}"
+    severity: MEDIUM
+    category: firewall
+    decoder: sudo_cmd
+    match:
+      regex: {command: '\b(iptables\s+-(A|I|D|P)|nft\s+add|firewall-cmd|ufw\s+(allow|deny|delete)|ip\s+(route|addr)\s+(add|del))'}
+    entity_field: user
+    tags: [T1562.004]
+
+  - id: sudo_recon_tools
+    title: "{user} ran a recon or cracking tool with sudo"
+    description: "Privileged use of an offensive tool: {command}"
+    severity: MEDIUM
+    category: auth
+    decoder: sudo_cmd
+    match:
+      regex: {command: '\b(nmap|masscan|zmap|hydra|john|hashcat|sqlmap|nikto|tcpdump|strace|ltrace|gdb)\b'}
+    entity_field: user
+    tags: [T1046]
+
+  - id: su_failed
+    title: "su to {user} failed for {actor}"
+    description: "A su attempt failed: wrong password or a disallowed account."
+    severity: MEDIUM
+    category: auth
+    decoder: su_failed
+    entity_field: actor
+    tags: [T1548.003]
+
+  - id: su_pam_failed
+    title: "su authentication failed for {actor}"
+    description: "PAM rejected a su attempt from {actor}."
+    severity: MEDIUM
+    category: auth
+    decoder: su_pam_failed
+    entity_field: actor
+    tags: [T1548.003]
+
+  - id: su_session
+    title: "su session opened: {user} by {actor}"
+    description: "su switched to {user}."
+    severity: LOW
+    category: auth
+    decoder: su_session
+    entity_field: user
+    tags: [T1548.003]
+
+  - id: su_pam_session
+    title: "su session opened for {user}"
+    description: "PAM opened a su session for {user}."
+    severity: LOW
+    category: auth
+    decoder: su_pam_session
+    entity_field: user
+    tags: [T1548.003]
+
+  # ------------------------------------------------------------------ accounts
   - id: user_created
     title: "New local account created: {user}"
     description: "useradd created a new account."
@@ -84,6 +236,17 @@ rules:
     category: audit
     decoder: useradd
     entity_field: user
+    tags: [T1136.001]
+
+  - id: user_created_uid_zero
+    title: "useradd was given UID 0 or a duplicate UID"
+    description: "An account was created with -o or -u 0, which gives it root-equivalent identity."
+    severity: HIGH
+    category: audit
+    decoder: "*"
+    match:
+      regex: {raw: '\buseradd\b[^|;]*(\s-o\b|\s-u\s+0\b)'}
+    entity_field: ""
     tags: [T1136.001]
 
   - id: user_added_to_privileged_group
@@ -115,6 +278,181 @@ rules:
     entity_field: user
     tags: [T1098]
 
+  - id: group_created
+    title: "New local group created: {group}"
+    description: "groupadd created a new group."
+    severity: LOW
+    category: audit
+    decoder: groupadd
+    entity_field: group
+    tags: [T1136]
+
+  - id: group_deleted
+    title: "Local group removed: {group}"
+    description: "groupdel removed a group."
+    severity: LOW
+    category: audit
+    decoder: groupdel
+    entity_field: group
+    tags: [T1531]
+
+  - id: gpasswd_privileged_group
+    title: "{user} was added to the privileged group {group} with gpasswd"
+    description: "gpasswd granted membership of a root-equivalent group."
+    severity: HIGH
+    category: audit
+    decoder: gpasswd
+    match:
+      in: {group: [sudo, wheel, admin, root, docker, adm, lxd, disk, shadow]}
+    entity_field: user
+    tags: [T1098, T1548]
+
+  - id: chpasswd_used
+    title: "Passwords set in bulk with chpasswd"
+    description: "chpasswd changed a password without the interactive prompt."
+    severity: HIGH
+    category: audit
+    decoder: chpasswd
+    entity_field: user
+    tags: [T1098]
+
+  - id: audit_account_change
+    title: "auditd: {atype} for account {user}"
+    description: "The kernel audit trail recorded an account change by {exe}."
+    severity: MEDIUM
+    category: audit
+    decoder: audit_user_acct
+    entity_field: user
+    tags: [T1136.001, T1098]
+
+  # ------------------------------------------------------------------ persistence
+  - id: ssh_authorized_keys_change
+    title: "SSH authorized_keys was modified"
+    description: "A key was written into an authorized_keys file: {raw}"
+    severity: HIGH
+    category: audit
+    decoder: "*"
+    match:
+      regex:
+        raw: '(>>?|tee|cp|mv|sed\s+-i)[^|;]*authorized_keys'
+    entity_field: ""
+    tags: [T1098.004]
+
+  - id: ld_preload_write
+    title: "ld.so.preload modified (shared-library injection)"
+    description: "A command wrote /etc/ld.so.preload, which loads an attacker library into every process: {raw}"
+    severity: CRITICAL
+    category: audit
+    decoder: "*"
+    match:
+      regex:
+        raw: '(>>?|tee|cp|mv|sed\s+-i)[^|;]*/etc/ld\.so\.preload'
+    entity_field: ""
+    tags: [T1574.006]
+
+  - id: pam_config_write
+    title: "PAM configuration modified"
+    description: "A command wrote under /etc/pam.d — the usual place for a login backdoor: {raw}"
+    severity: HIGH
+    category: audit
+    decoder: "*"
+    match:
+      regex:
+        raw: '(>>?|tee|cp|mv|sed\s+-i)[^|;]*/etc/pam\.d/'
+    entity_field: ""
+    tags: [T1556]
+
+  - id: sshd_config_write
+    title: "sshd_config modified from a command line"
+    description: "A command rewrote the SSH daemon configuration: {raw}"
+    severity: HIGH
+    category: audit
+    decoder: "*"
+    match:
+      regex:
+        raw: '(>>?|tee|cp|mv|sed\s+-i)[^|;]*/etc/ssh/sshd_config'
+    entity_field: ""
+    tags: [T1098.004]
+
+  - id: account_db_write
+    title: "Account database or sudoers modified from a command line"
+    description: "A command wrote /etc/passwd, /etc/shadow, /etc/group or sudoers: {raw}"
+    severity: HIGH
+    category: audit
+    decoder: "*"
+    match:
+      regex:
+        raw: '(>>?|tee|cp|mv|sed\s+-i)[^|;]*/etc/(passwd|shadow|group|gshadow|sudoers)\b'
+    entity_field: ""
+    tags: [T1098]
+
+  - id: shell_profile_write
+    title: "Shell profile modified (login persistence)"
+    description: "A command wrote a shell startup file: {raw}"
+    severity: MEDIUM
+    category: audit
+    decoder: "*"
+    match:
+      regex:
+        raw: '(>>?|tee|cp|mv|sed\s+-i)[^|;]*(\.bashrc|\.bash_profile|\.profile|/etc/profile\.d/|\.zshrc)'
+    entity_field: ""
+    tags: [T1546.004]
+
+  - id: systemd_unit_write
+    title: "systemd unit file written from a command line"
+    description: "A command created or replaced a unit under /etc/systemd/system: {raw}"
+    severity: HIGH
+    category: audit
+    decoder: "*"
+    match:
+      regex:
+        raw: '(>>?|tee|cp|mv|sed\s+-i)[^|;]*/etc/systemd/system/'
+    entity_field: ""
+    tags: [T1543.002]
+
+  - id: systemd_unit_enabled
+    title: "systemd unit enabled: {path}"
+    description: "A new unit was linked into a systemd target (enabled to start at boot)."
+    severity: MEDIUM
+    category: audit
+    decoder: systemd_enable
+    entity_field: path
+    tags: [T1543.002]
+
+  - id: rc_local_write
+    title: "Boot script modified"
+    description: "A command wrote /etc/rc.local or an init script: {raw}"
+    severity: MEDIUM
+    category: audit
+    decoder: "*"
+    match:
+      regex:
+        raw: '(>>?|tee|cp|mv|sed\s+-i)[^|;]*(/etc/rc\.local|/etc/init\.d/)'
+    entity_field: ""
+    tags: [T1037.004]
+
+  - id: cron_file_write
+    title: "Cron file written from a command line"
+    description: "A command wrote a crontab file directly: {raw}"
+    severity: HIGH
+    category: audit
+    decoder: "*"
+    match:
+      regex:
+        raw: '(>>?|tee|cp|mv|sed\s+-i)[^|;]*(/etc/cron\.|/var/spool/cron/|/etc/crontab)'
+    entity_field: ""
+    tags: [T1053.003]
+
+  - id: at_job_scheduled
+    title: "at job scheduled by {user}"
+    description: "A one-shot job was queued with at — a short-lived persistence trick."
+    severity: MEDIUM
+    category: audit
+    decoder: at_job
+    entity_field: user
+    tags: [T1053.002]
+
+  # ------------------------------------------------------------------ command abuse
   - id: reverse_shell
     title: "Reverse shell command line on {host}"
     description: "A command line contains a reverse-shell pattern: {raw}"
@@ -151,6 +489,211 @@ rules:
     entity_field: ""
     tags: [T1140, T1059.004]
 
+  - id: shell_from_world_writable
+    title: "Script executed from a world-writable directory"
+    description: "A shell or interpreter was pointed at a file under /tmp, /dev/shm or /var/tmp: {raw}"
+    severity: HIGH
+    category: runtime
+    decoder: "*"
+    match:
+      regex:
+        raw: '(\b(ba|z|da|k)?sh\s+(/tmp/|/dev/shm/|/var/tmp/)|python[0-9.]*\s+(/tmp/|/dev/shm/|/var/tmp/)|perl\s+(/tmp/|/dev/shm/|/var/tmp/))'
+    entity_field: ""
+    tags: [T1059.004]
+
+  - id: crypto_miner
+    title: "Crypto-miner indicator on the command line"
+    description: "A command line names a miner or a mining pool: {raw}"
+    severity: HIGH
+    category: runtime
+    decoder: "*"
+    match:
+      regex:
+        raw: '(xmrig|minerd|cpuminer|stratum\+tcp://|stratum\+ssl://|minergate|--donate-level|kawpow)'
+    entity_field: ""
+    tags: [T1496]
+
+  - id: history_cleared
+    title: "Shell history was cleared"
+    description: "A command erased the command history: {raw}"
+    severity: MEDIUM
+    category: runtime
+    decoder: "*"
+    match:
+      regex:
+        raw: '(history\s+-c\b|unset\s+HISTFILE|HISTFILE=/dev/null|HISTSIZE=0|>\s*~?/\.bash_history)'
+    entity_field: ""
+    tags: [T1070.003]
+
+  - id: account_db_read
+    title: "Account database or sudoers read"
+    description: "A command read the local account database: {raw}"
+    severity: MEDIUM
+    category: runtime
+    decoder: "*"
+    match:
+      regex:
+        raw: '\b(cat|less|more|head|tail|strings|cp|base64|xxd|od)\b[^|;]*/etc/(passwd|gshadow|sudoers)'
+    entity_field: ""
+    tags: [T1003.008]
+
+  - id: shadow_file_read
+    title: "Password hash file was read"
+    description: "A command tried to read /etc/shadow: {raw}"
+    severity: HIGH
+    category: audit
+    decoder: "*"
+    match:
+      regex:
+        raw: '\b(cat|less|more|head|tail|strings|cp|base64|xxd|od)\b[^|;]*/etc/shadow'
+    entity_field: ""
+    tags: [T1003.008]
+
+  - id: network_scanner
+    title: "Network scanner executed"
+    description: "A port scanner was run on this host: {raw}"
+    severity: MEDIUM
+    category: runtime
+    decoder: "*"
+    match:
+      regex:
+        raw: '\b(nmap|masscan|zmap|rustscan|naabu)(?![\w-])'
+    entity_field: ""
+    tags: [T1046]
+
+  - id: password_cracking
+    title: "Password cracking tool executed"
+    description: "A credential-cracking tool was run: {raw}"
+    severity: HIGH
+    category: runtime
+    decoder: "*"
+    match:
+      regex:
+        raw: '\b(hydra|medusa|ncrack|john|hashcat|crackmapexec|kerbrute)\b|impacket'
+    entity_field: ""
+    tags: [T1110]
+
+  - id: credential_dump
+    title: "Credential dumping indicator"
+    description: "A command line matches a known credential-theft technique: {raw}"
+    severity: HIGH
+    category: runtime
+    decoder: "*"
+    match:
+      regex:
+        raw: '(mimikatz|sekurlsa|pypykatz|procdump|lsass\.exe|/proc/\d+/mem|gcore\s+-o|unshadow)'
+    entity_field: ""
+    tags: [T1003]
+
+  - id: offensive_framework
+    title: "Offensive framework referenced"
+    description: "An exploitation framework or C2 agent was named on the command line: {raw}"
+    severity: HIGH
+    category: runtime
+    decoder: "*"
+    match:
+      regex:
+        raw: '(metasploit|msfconsole|msfvenom|cobalt\s*strike|beacon\.dll|sliver-client|\bhavoc\b|brute-ratel|evil-winrm|psexec\.py)'
+    entity_field: ""
+    tags: [T1588.001]
+
+  - id: archive_sensitive
+    title: "Archive of sensitive paths created"
+    description: "tar was pointed at configuration or data directories (collection before exfiltration): {raw}"
+    severity: MEDIUM
+    category: runtime
+    decoder: "*"
+    match:
+      regex:
+        raw: '\btar\s+(-?[a-zA-Z]*c[a-zA-Z]*|--create)[^|;]*(/etc|/root|/home|/var/lib/mysql|/var/lib/postgresql)'
+    entity_field: ""
+    tags: [T1560.001]
+
+  - id: upload_data
+    title: "File or data uploaded with curl/wget"
+    description: "curl or wget was used with an upload/data option: {raw}"
+    severity: MEDIUM
+    category: runtime
+    decoder: "*"
+    match:
+      regex:
+        raw: '\b(curl|wget)\b[^|;]*(\s-T\s|--upload-file|--data-binary|--post-file|\s-F\s)'
+    entity_field: ""
+    tags: [T1041]
+
+  - id: paste_or_tunnel_service
+    title: "Transfer to a public paste or tunnel service"
+    description: "curl/wget/ssh was pointed at a paste site, webhook or tunnel service: {raw}"
+    severity: HIGH
+    category: runtime
+    decoder: "*"
+    match:
+      regex:
+        raw: '\b(curl|wget|ssh)\b[^|;]*(pastebin\.com|transfer\.sh|termbin\.com|0x0\.st|file\.io|discord(app)?\.com/api/webhooks|ngrok\.io|serveo\.net|localhost\.run)'
+    entity_field: ""
+    tags: [T1567, T1572]
+
+  - id: dns_long_query
+    title: "Possible DNS tunnelling query"
+    description: "A DNS lookup carried an unusually long label: {raw}"
+    severity: MEDIUM
+    category: runtime
+    decoder: "*"
+    match:
+      regex:
+        raw: '\b(dig|nslookup|host)\b[^|;]*[a-z0-9]{30,}\.'
+    entity_field: ""
+    tags: [T1071.004]
+
+  - id: netcat_listener
+    title: "Listener started with netcat/socat"
+    description: "A shell listener was opened on this host: {raw}"
+    severity: MEDIUM
+    category: runtime
+    decoder: "*"
+    match:
+      regex:
+        raw: '\b(nc|ncat|netcat|socat)\b[^|;]*\s-l'
+    entity_field: ""
+    tags: [T1095]
+
+  - id: loop_enumeration
+    title: "Loop-based enumeration command"
+    description: "A for-loop driving curl/wget/ssh/nc/ping is the usual shape of scripted scanning: {raw}"
+    severity: MEDIUM
+    category: runtime
+    decoder: "*"
+    match:
+      regex:
+        raw: '\bfor\s+\w+\s+in\s+[^;]{1,120};\s*do\s+(curl|wget|ssh|nc|ping|dig)\b'
+    entity_field: ""
+    tags: [T1595]
+
+  - id: security_agent_killed
+    title: "Security daemon was killed"
+    description: "A kill command targeted an audit or monitoring process: {raw}"
+    severity: HIGH
+    category: audit
+    decoder: "*"
+    match:
+      regex:
+        raw: '\b(kill|pkill|killall)\b[^|;]*(auditd|osqueryd?|falcon|wazuh|alderson)'
+    entity_field: ""
+    tags: [T1562.001]
+
+  - id: monitoring_removed
+    title: "Monitoring agent stopped or removed"
+    description: "A command disabled or deleted the security agent: {raw}"
+    severity: CRITICAL
+    category: audit
+    decoder: "*"
+    match:
+      regex:
+        raw: '(\bsystemctl\s+(stop|disable|mask)\s+(alderson-fleet|wazuh-agent|osqueryd)|\brm\s+-rf?\s+[^|;]*(/opt/alderson|/opt/osquery|/var/ossec|alderson-fleet))'
+    entity_field: ""
+    tags: [T1562.001]
+
+  # ------------------------------------------------------------------ files, firewall, audit
   - id: chmod_world_writable
     title: "World-writable permission set"
     description: "chmod 777 makes a file writable by every local user: {raw}"
@@ -174,30 +717,6 @@ rules:
         raw: '\bchmod\s+(u\+s|g\+s|[2467][0-7]{3})\b'
     entity_field: ""
     tags: [T1548.001]
-
-  - id: shadow_file_read
-    title: "Password hash file was read"
-    description: "A command tried to read /etc/shadow: {raw}"
-    severity: HIGH
-    category: audit
-    decoder: "*"
-    match:
-      regex:
-        raw: '\b(cat|less|more|head|tail|strings|cp|base64|xxd|od)\b[^|;]*/etc/shadow'
-    entity_field: ""
-    tags: [T1003.008]
-
-  - id: ssh_authorized_keys_change
-    title: "SSH authorized_keys was modified"
-    description: "A key was written into an authorized_keys file: {raw}"
-    severity: HIGH
-    category: audit
-    decoder: "*"
-    match:
-      regex:
-        raw: '(>>?|tee|cp|mv|sed\s+-i)[^|;]*authorized_keys'
-    entity_field: ""
-    tags: [T1098.004]
 
   - id: firewall_flush
     title: "Firewall rules were flushed or disabled"
@@ -255,6 +774,18 @@ rules:
     entity_field: user
     tags: [T1053.003]
 
+  - id: audit_sensitive_exec
+    title: "Sensitive command executed: {exe}"
+    description: "auditd recorded an execve of a security-sensitive binary: {raw}"
+    severity: MEDIUM
+    category: audit
+    decoder: audit_execve
+    match:
+      regex: {exe: '(/(usr/)?(s)?bin/)?(nc|ncat|socat|tcpdump|nmap|masscan|hydra|john|hashcat|mimikatz)$'}
+    entity_field: exe
+    tags: [T1046, T1040]
+
+  # ------------------------------------------------------------------ web
   - id: http_sensitive_path
     title: "Web request for a sensitive path: {path}"
     description: "An HTTP client asked for a path that usually only an attacker probes."
@@ -266,6 +797,187 @@ rules:
     entity_field: ""
     tags: [T1190, T1595.003]
 
+  - id: http_sqli
+    title: "SQL injection attempt: {path}"
+    description: "A request path carried a SQL injection payload."
+    severity: HIGH
+    category: http
+    decoder: http_access
+    match:
+      regex: {path: '(union(\s+|%20|\+)(all(\s+|%20|\+))?select|or\s+1\s*=\s*1|sleep\s*\(\s*\d+\s*\)|benchmark\s*\(|waitfor\s+delay|information_schema|load_file\s*\(|into\s+outfile|xp_cmdshell|;\s*drop\s+table)'}
+    entity_field: ""
+    tags: [T1190]
+
+  - id: http_traversal
+    title: "Path traversal attempt: {path}"
+    description: "A request tried to walk out of the web root."
+    severity: HIGH
+    category: http
+    decoder: http_access
+    match:
+      regex: {path: '(%2e%2e|\.\./|\.\.%2f|%2e%2e%2f|/etc/passwd|win\.ini|%00)'}
+    entity_field: ""
+    tags: [T1190]
+
+  - id: http_xss
+    title: "Cross-site scripting attempt"
+    description: "A request carried script markup or a javascript: URL: {path}"
+    severity: MEDIUM
+    category: http
+    decoder: http_access
+    match:
+      regex: {path: '(<script|%3cscript|javascript:|onerror=|onload=|%3c%2fscript)'}
+    entity_field: ""
+    tags: [T1190]
+
+  - id: http_webshell_path
+    title: "Webshell path requested: {path}"
+    description: "A request hit a path name commonly used by web shells."
+    severity: HIGH
+    category: http
+    decoder: http_access
+    match:
+      regex: {path: '/(shell|cmd|eval|c99|r57|wso|b374k|webshell)\.(php|phtml|jsp|aspx?)'}
+    entity_field: ""
+    tags: [T1505.003]
+
+  - id: http_log4j
+    title: "Log4Shell-style JNDI lookup in a request"
+    description: "The request path contains a JNDI/LDAP lookup string: {path}"
+    severity: CRITICAL
+    category: http
+    decoder: http_access
+    match:
+      regex: {path: '(\$\{jndi:|\$\{lower:|\$\{env:|\$\{java:)'}
+    entity_field: ""
+    tags: [T1190]
+
+  - id: http_scanner_ua
+    title: "Web scanner user agent: {ua}"
+    description: "A request arrived with the user agent of a well-known scanner."
+    severity: MEDIUM
+    category: http
+    decoder: http_access
+    match:
+      regex: {ua: '(sqlmap|nikto|nuclei|gobuster|dirb|wfuzz|ffuf|wpscan|masscan|zgrab|nmap|acunetix|nessus|openvas|feroxbuster|whatweb|joomscan|droopescan)'}
+    entity_field: ""
+    tags: [T1595.002]
+
+  - id: http_wp_probe
+    title: "WordPress endpoint probe: {path}"
+    description: "A request hit a WordPress login or XML-RPC endpoint."
+    severity: LOW
+    category: http
+    decoder: http_access
+    match:
+      regex: {path: '(/wp-login\.php|/wp-admin/|/xmlrpc\.php)'}
+    entity_field: ""
+    tags: [T1595.003]
+
+  # ------------------------------------------------------------------ kernel / systemd
+  - id: kernel_oops
+    title: "Kernel oops, warning or panic: {fault}"
+    description: "The kernel reported a fault; on a production host this is either a bug or a tampering attempt."
+    severity: HIGH
+    category: kernel
+    decoder: kernel_oops
+    entity_field: ""
+    tags: [T1200]
+
+  - id: oom_killer
+    title: "Out-of-memory killer killed {comm}"
+    description: "The kernel OOM killer terminated a process (pid {pid})."
+    severity: LOW
+    category: kernel
+    decoder: oom_kill
+    entity_field: comm
+    tags: []
+
+  - id: segfault
+    title: "Segmentation fault in {comm}"
+    description: "A process crashed with SIGSEGV."
+    severity: LOW
+    category: kernel
+    decoder: segfault
+    entity_field: comm
+    tags: []
+
+  - id: selinux_denied
+    title: "SELinux denied {perm} on {tclass}"
+    description: "An access was blocked by SELinux policy."
+    severity: LOW
+    category: kernel
+    decoder: audit_avc
+    entity_field: tclass
+    tags: [T1562.001]
+
+  - id: apparmor_denied
+    title: "AppArmor denied {op} on {path}"
+    description: "An access was blocked by an AppArmor profile."
+    severity: LOW
+    category: kernel
+    decoder: apparmor_denied
+    entity_field: path
+    tags: [T1562.001]
+
+  - id: systemd_unit_failed
+    title: "Unit failed to start: {unit}"
+    description: "systemd could not start a unit."
+    severity: LOW
+    category: systemd
+    decoder: systemd_unit
+    match:
+      equals: {verb: "failed to start"}
+    entity_field: unit
+    tags: []
+
+  - id: security_service_stopped
+    title: "Security or access service stopped: {unit}"
+    description: "A service that provides logging, firewalling or remote access was stopped."
+    severity: HIGH
+    category: systemd
+    decoder: systemd_unit
+    match:
+      equals: {verb: stopped}
+      in: {unit: [auditd.service, firewalld.service, ufw.service, nftables.service, sshd.service, ssh.service, chronyd.service]}
+    entity_field: unit
+    tags: [T1562.001]
+
+  - id: logind_root_session
+    title: "Session opened for root (session {session})"
+    description: "systemd-logind recorded a login session for root."
+    severity: LOW
+    category: auth
+    decoder: logind_session
+    match:
+      equals: {user: root}
+    entity_field: user
+    tags: [T1078]
+
+  # ------------------------------------------------------------------ packages
+  - id: suspicious_package_dnf
+    title: "Potentially offensive package installed: {pkg}"
+    description: "dnf installed a package that is usually a recon or cracking tool."
+    severity: MEDIUM
+    category: audit
+    decoder: pkg_dnf
+    match:
+      regex: {pkg: '(netcat|ncat|nmap|hydra|john|hashcat|socat|tcpdump|nikto|sqlmap|golang|gcc|clang|binutils)'}
+    entity_field: pkg
+    tags: [T1588.002]
+
+  - id: suspicious_package_dpkg
+    title: "Potentially offensive package installed: {pkg}"
+    description: "dpkg installed a package that is usually a recon or cracking tool."
+    severity: MEDIUM
+    category: audit
+    decoder: pkg_dpkg
+    match:
+      regex: {pkg: '(netcat|ncat|nmap|hydra|john|hashcat|socat|tcpdump|nikto|sqlmap|golang|gcc|clang|binutils)'}
+    entity_field: pkg
+    tags: [T1588.002]
+
+  # ------------------------------------------------------------------ containers
   - id: docker_privileged
     title: "Privileged container started"
     description: "A container was run with --privileged or the host root filesystem mounted: {raw}"
@@ -278,13 +990,25 @@ rules:
     entity_field: ""
     tags: [T1611]
 
-  - id: audit_sensitive_exec
-    title: "Sensitive command executed: {exe}"
-    description: "auditd recorded an execve of a security-sensitive binary: {raw}"
-    severity: MEDIUM
-    category: audit
-    decoder: audit_execve
+  - id: docker_socket_mount
+    title: "Docker socket mounted into a container"
+    description: "A container was given /var/run/docker.sock — that is host root: {raw}"
+    severity: HIGH
+    category: docker
+    decoder: "*"
     match:
-      regex: {exe: '(/(usr/)?(s)?bin/)?(nc|ncat|socat|tcpdump|nmap|masscan|hydra|john|hashcat|mimikatz)$'}
-    entity_field: exe
-    tags: [T1046, T1040]
+      regex:
+        raw: '(-v\s+|--volume[= ]\s*)/var/run/docker\.sock|--mount[^|;]*docker\.sock'
+    entity_field: ""
+    tags: [T1611]
+
+  - id: docker_exec
+    title: "docker exec on container {container}"
+    description: "A command was executed inside a running container."
+    severity: LOW
+    category: docker
+    decoder: docker_event
+    match:
+      equals: {action: exec}
+    entity_field: container
+    tags: [T1609]

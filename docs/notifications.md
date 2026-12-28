@@ -103,7 +103,7 @@ Alerts and the digest are sent to every recipient in `ALDFLEET_SMTP_TO`.
 ALDFLEET_NOTIFY_MIN_SEVERITY=HIGH     # LOW | MEDIUM | HIGH | CRITICAL (default HIGH)
 ```
 
-Alerts below the threshold are still stored and shown in the dashboard; they are simply not pushed to chat. Dedupe/cooldown (`cooldown_sec`, default 600 s) and the per-minute cap (`max_alerts_per_min`, default 8) apply before any message is sent, so a burst of the same event does not flood the channel.
+Alerts below the threshold are still stored and shown in the dashboard; they are simply not pushed to chat. Dedupe/cooldown (`cooldown_sec`, default 600 s) and the per-agent per-minute cap (`max_alerts_per_min`, default 60) apply before an alert row is created, so a burst of the same event does not flood the channel and one noisy host cannot suppress another host's alerts.
 
 ## Daily digest and scheduled retention
 

@@ -52,6 +52,11 @@ def _program_and_message(raw: str, source: str) -> tuple[str, str]:
     for name in ("sshd", "ssh", "sudo", "cron", "docker", "kernel", "audit", "systemd", "nginx", "apache", "http"):
         if name in src:
             return name, raw
+    # journald:<identifier> — the identifier itself is the program (dpkg, dnf, gpasswd, atd, su, ...)
+    ident = src.split(":", 1)[1] if ":" in src else src
+    ident = ident[:-8] if ident.endswith(".service") else ident
+    if ident and re.match(r"^[a-z0-9@_.-]+$", ident):
+        return ident, raw
     return "", raw
 
 

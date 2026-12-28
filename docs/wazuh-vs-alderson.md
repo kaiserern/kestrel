@@ -46,7 +46,7 @@ This document compares Alderson Fleet with Wazuh (5.0 as the reference line, 4.x
 | Configuration assessment (SCA) | ✅ YAML policies per OS (`rhel9-cis-l1` 65 checks, `ubuntu24-cis-l1` 59 checks, `auto` by host OS), per-check evidence, 4-state result | ✅ CIS/STIG policies shipped |
 | Vulnerability detection | ✅ Trivy OS-package scan, per-CVE findings, auto-resolve | ✅ CVE feed + inventory-based detection |
 | Log collection | ✅ journald units, files, docker json logs | ✅ many sources, decoders |
-| Rules / detection content | bundled YAML: 16 decoders, 25 rules (SSH root login, sudo abuse, reverse shell, cron/authorized_keys tampering, firewall/audit tampering, …), IoC list (IP/domain/sha256) + your own files via `ALDFLEET_IOC_FILE`, plus ML sidecar | ✅ very large ruleset, decoders, CDB lists, IoCs |
+| Rules / detection content | bundled YAML: 46 decoders, 91 rules (SSH, sudo/su, accounts, persistence, command abuse, web, kernel/systemd, packages, containers), IoC list (IP/domain/sha256) + your own files via `ALDFLEET_IOC_FILE`, plus ML sidecar | ✅ very large ruleset, decoders, CDB lists, IoCs |
 | Alerting | ✅ Telegram (HTML) + Microsoft Teams (Adaptive Card) + e-mail over SMTP, human wording, daily digest; in-process scheduler with Settings UI | via integrations (Slack, PagerDuty, email, custom scripts); digest needs cron |
 | Scheduling | ✅ in-process daily digest + retention with per-day dedupe and Settings UI; a 90 s lease keeps exactly one manager running them | indexer/manager job scheduler, cron |
 | Correlation | ✅ brute-then-success, probe-then-success, FIM-then-exec | ✅ rule-based correlation, Active Response |
@@ -70,8 +70,8 @@ Counts taken from `wazuh/wazuh-ruleset` (`VERSION` v4.2.0, revision 40200) clone
 
 | | Alderson Fleet | Wazuh ruleset |
 |---|---|---|
-| Rule files / rules | 1 file, 25 rules | 133 files, 3,104 rules |
-| Decoders | 16 | 956 (104 files) |
+| Rule files / rules | 1 file, 91 rules | 133 files, 3,104 rules |
+| Decoders | 46 | 956 (104 files) |
 | SCA policies | 2 (124 checks: RHEL 9 = 65, Ubuntu 24.04 = 59) | 31 files in 9 folders (rhel 4, centos 3, debian 4, sles 2, windows 5, darwin 3, applications 8, generic 1, sunos 1) |
 | Rule levels (Wazuh) | — | 0: 564 · 3: 503 · 5: 700 · 10: 240 · 12: 157 · others: 940 |
 

@@ -52,25 +52,36 @@ out; bursts still queue rather than fail.
 ## 4. Rollout recipe
 
 1. **Manager host**: 4 vCPU / 8 GB, PostgreSQL 15+ on the same host or next to it,
-   `ALDFLEET_EVENT_RETENTION_DAYS` decided up front, TLS reverse proxy in front
-   (`ALDFLEET_COOKIE_SECURE=1`).
+   `ALDFLEET_EVENT_RETENTION_DAYS` decided up front, nginx with the repo config
+   (`deploy/nginx/alderson-fleet.conf`, TLS + `/v1/` burst tuning) and
+   `ALDFLEET_COOKIE_SECURE=1` in `manager.env`.
 2. **Groups**: one per OS/role (`ubuntu24`, `rhel9`, `web`, `db`). Keep `collect.files` empty —
    journald already carries sshd/sudo/cron/auditd records; tailing `/var/log/audit/audit.log`
    as well produced ~80 events/s on a busy host. Add specific files per group where a service
    only logs to a file.
-3. **Enroll in batches of 20–25** (one group at a time). The first start runs SCA + inventory +
-   Trivy on each host; a batch keeps that burst and the upload (27 chunks for 52k findings on
-   a typical Ubuntu host) inside one manager.
+3. **Enroll in batches of 20–25** (one group at a time) from the manager host:
+   `sudo bash deploy/rollout-agents.sh --hosts hosts.txt --group ubuntu24 --manager-url https://fleet.office.internal --ssh-user root --batch 25 --apply`
+   — one-use token per host, repo tarball copied over ssh, `install-agent.sh` run on the
+   target, 60 s pause between batches. Without `--apply` it only prints the plan (dry run
+   checked on the lab host; the ssh loop itself was not exercised against a remote VM).
+   The first start runs SCA + inventory + Trivy on each host; a batch keeps that burst and
+   the upload (27 chunks for 52k findings on a typical Ubuntu host) inside one manager.
 4. **Check after each batch**: `GET /readyz` (sidecar `avg_events_per_sec`, `worker_ok`),
    Today → silent servers, and `SELECT count(*) FROM events WHERE ts > now() - interval '5 min'`.
 5. **Tune after a week of real traffic**: raise the interval on the noisiest group, add a
    second manager if p95 ingest stays above 2 s, then look at ruleset coverage per family
    rather than at the tool as a whole.
+6. **Watch the alert queue, not the raw count**: dedupe/cooldown is 10 min per
+   `agent|rule|entity` and the per-agent cap is 60 alerts/min (`max_alerts_per_min`). If a
+   rule family dominates the queue after a week, tighten its regex rather than raising the
+   cap — a suppressed alert is invisible.
 
 ## 5. Still missing for a full Wazuh replacement at this size
 
 - No PostgreSQL replication / automatic failover — one database is the single writer.
 - Sidecar pool is per manager host; there is no shared scoring queue across manager hosts.
-- Ruleset is 25 rules / 16 decoders vs Wazuh's 3,104 / 956: plan rule additions per attack
-  family (SSH, sudo, web, FIM, persistence) instead of importing GPL content.
+- Ruleset is 91 rules / 46 decoders vs Wazuh's 3,104 / 956: the common Linux families are
+  covered (SSH, sudo/su, accounts, persistence, command abuse, web, kernel/systemd, packages,
+  containers) but there is no community content feed; new families are added as YAML with a
+  positive and a near-miss fixture instead of importing GPL content.
 - Linux agents only.

@@ -193,10 +193,16 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
             node_id, leader, online, empty = "", None, 0, True
         cl = {"node_id": node_id, "leader": leader, "is_leader": bool(node_id) and leader == node_id,
               "managers_online": online, "cluster_unavailable": empty}
+        try:
+            from .detection import content_stats
+
+            det = content_stats(settings)
+        except Exception:  # noqa: BLE001 - a broken ruleset is reported, never fatal here
+            det = {}
         return JSONResponse({
             "status": "ok", "db": "ok", "sidecar": sc.get("status"), "sidecar_detail": sc,
             "cluster": cl, "node_id": node_id, "leader": leader, "is_leader": cl["is_leader"],
-            "managers_online": online,
+            "managers_online": online, "detection": det,
         })
 
     @app.post("/v1/enroll")

@@ -20,7 +20,7 @@ class Settings:
     tenant: str = "fleet"
     alert_tiers: tuple[str, ...] = ("incident_page", "auto_block")
     cooldown_sec: int = 600
-    max_alerts_per_min: int = 8
+    max_alerts_per_min: int = 60
     agent_stale_sec: int = 180
     sca_stale_hours: int = 26
     vuln_stale_hours: int = 49

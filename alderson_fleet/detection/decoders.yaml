@@ -5,10 +5,14 @@
 # `regex` uses Python named groups; the group names become fields for rules.
 #
 # These decoders are deliberately small and readable. They cover the services
-# a Linux server actually logs: SSH, sudo/su, account management, cron,
-# kernel, auditd execve, HTTP access lines, systemd and docker.
+# a Linux server actually logs: SSH, sudo/su, account management, cron, kernel,
+# auditd, HTTP access/error lines, systemd, docker and package managers.
+#
+# Order matters: the first decoder whose program matches AND whose regex hits
+# wins, so more specific decoders sit above the general ones.
 
 decoders:
+  # ------------------------------------------------------------------ sshd
   - name: sshd_failed
     program: [sshd, ssh]
     regex: 'Failed (?:password|publickey|keyboard-interactive/pam) for (?:invalid user )?(?P<user>\S+) from (?P<src_ip>[0-9a-fA-F:.]+) port (?P<port>\d+)'
@@ -25,14 +29,60 @@ decoders:
     program: [sshd, ssh]
     regex: 'Disconnected from (?:authenticating )?user (?P<user>\S+) (?P<src_ip>[0-9a-fA-F:.]+) port (?P<port>\d+)'
 
+  - name: sshd_max_auth
+    program: [sshd, ssh]
+    regex: 'maximum authentication attempts exceeded for (?:invalid user )?(?P<user>\S+) from (?P<src_ip>[0-9a-fA-F:.]+) port (?P<port>\d+)'
+
+  - name: sshd_no_ident
+    program: [sshd, ssh]
+    regex: 'Did not receive identification string from (?P<src_ip>[0-9a-fA-F:.]+)'
+
+  - name: sshd_bad_banner
+    program: [sshd, ssh]
+    regex: 'banner exchange: Connection from (?P<src_ip>[0-9a-fA-F:.]+) port (?P<port>\d+): invalid format'
+
+  - name: sshd_refused
+    program: [sshd, ssh]
+    regex: 'refused connect from (?P<src_ip>[0-9a-fA-F:.]+)'
+
+  - name: sshd_not_allowed_user
+    program: [sshd, ssh]
+    regex: 'User (?P<user>\S+) from (?P<src_ip>[0-9a-fA-F:.]+) not allowed because'
+
+  - name: sshd_pam_auth_fail
+    program: [sshd, ssh]
+    regex: 'pam_unix\(sshd:auth\): authentication failure;.*?rhost=(?P<src_ip>\S+)(?:\s+user=(?P<user>\S+))?'
+
+  - name: sshd_session
+    program: [sshd, ssh]
+    regex: 'pam_unix\(sshd:session\): session opened for user (?P<user>\S+) by (?P<actor>\S+)?\(uid=(?P<uid>\d+)\)'
+
+  # ------------------------------------------------------------------ sudo / su
   - name: sudo_cmd
     program: sudo
     regex: '(?P<user>\S+)\s*:\s*.*?PWD=(?P<pwd>\S*)\s*;\s*(?:USER=(?P<runas>\S*)\s*;\s*)?COMMAND=(?P<command>.+)$'
 
+  - name: sudo_auth_fail
+    program: sudo
+    regex: '(?P<user>\S+) : (?P<fails>\d+) incorrect password attempts?'
+
   - name: su_session
     program: su
-    regex: '(?:Successful su for (?P<user>\S+) by (?P<actor>\S+)|pam_unix\(su(?:-l)?:session\): session opened for user (?P<user2>\S+))'
+    regex: 'Successful su for (?P<user>\S+) by (?P<actor>\S+)'
 
+  - name: su_pam_session
+    program: su
+    regex: 'pam_unix\(su(?:-l)?:session\): session opened for user (?P<user>\S+)'
+
+  - name: su_failed
+    program: su
+    regex: 'FAILED SU \(to (?P<user>\S+)\) (?P<actor>\S+) on'
+
+  - name: su_pam_failed
+    program: su
+    regex: 'pam_unix\(su(?:-l)?:auth\): authentication failure;.*?ruser=(?P<actor>\S*)'
+
+  # ------------------------------------------------------------------ accounts
   - name: useradd
     program: useradd
     regex: 'new user: name=(?P<user>[^,]+)'
@@ -49,26 +99,108 @@ decoders:
     program: passwd
     regex: 'password changed for (?P<user>\S+)'
 
-  - name: cron_cmd
-    program: [cron, crond, CRON]
-    regex: '\((?P<user>[^)]+)\) CMD \((?P<command>.+)\)'
+  - name: groupadd
+    program: groupadd
+    regex: 'new group: name=(?P<group>[^,]+)'
 
-  - name: kernel_module
-    program: [kernel, kern]
-    regex: '(?P<action>insmod|rmmod|module) (?P<module>\S+)'
+  - name: groupdel
+    program: groupdel
+    regex: 'removed group (?P<group>\S+)'
 
+  - name: gpasswd
+    program: gpasswd
+    regex: 'add member (?P<user>\S+) to group (?P<group>\S+)'
+
+  - name: gpasswd_remove
+    program: gpasswd
+    regex: 'removed member (?P<user>\S+) from group (?P<group>\S+)'
+
+  - name: chpasswd
+    program: chpasswd
+    regex: 'password for (?P<user>\S+) changed'
+
+  - name: chpasswd
+    program: chpasswd
+    regex: 'chpasswd: \((?P<user>[^)]+)\) password changed'
+
+  - name: audit_user_acct
+    program: audit
+    regex: 'type=(?P<atype>ADD_USER|DEL_USER|USER_CHAUTHTOK|USER_ACCT|USER_MGMT|ADD_GROUP|DEL_GROUP|GRP_MGMT).*?op=(?P<op>[a-z-]+) acct="(?P<user>[^"]*)" exe="(?P<exe>[^"]*)"'
+
+  # ------------------------------------------------------------------ auditd
   - name: audit_execve
     program: audit
     regex: 'type=EXECVE.*?a0="(?P<exe>[^"]+)"(?P<args>.*)'
 
-  - name: http_access
-    program: [http, nginx, apache, apache2, haproxy, caddy]
-    regex: '"(?P<method>[A-Z]+) (?P<path>\S+) HTTP/[0-9.]+" (?P<status>\d{3})'
+  - name: audit_path
+    program: audit
+    regex: 'type=PATH msg=audit\([^)]*\):.*? name="(?P<path>[^"]*)"'
+
+  - name: audit_avc
+    program: [audit, kernel]
+    regex: 'type=AVC.*?avc:\s+denied\s+\{ (?P<perm>[a-z_ ]+) \} for .*?tclass=(?P<tclass>\w+)'
+
+  - name: apparmor_denied
+    program: [audit, kernel]
+    regex: 'apparmor="DENIED".*?operation="(?P<op>[^"]*)".*?name="(?P<path>[^"]*)"'
+
+  # ------------------------------------------------------------------ cron / at
+  - name: cron_cmd
+    program: [cron, crond, CRON]
+    regex: '\((?P<user>[^)]+)\) CMD \((?P<command>.+)\)'
+
+  - name: at_job
+    program: [atd, at]
+    regex: '\((?P<user>[^)]+)\) NEW JOB: job (?P<job>\d+) at'
+
+  # ------------------------------------------------------------------ kernel / systemd
+  - name: kernel_module
+    program: [kernel, kern]
+    regex: '(?P<action>insmod|rmmod|module) (?P<module>\S+)'
+
+  - name: kernel_oops
+    program: [kernel, kern]
+    regex: '(?P<fault>BUG: unable to handle|general protection fault|kernel panic|Oops:|WARNING: CPU: \d+ PID: \d+)'
+
+  - name: oom_kill
+    program: [kernel, kern]
+    regex: 'Out of memory: Killed process (?P<pid>\d+) \((?P<comm>[^)]+)\)'
+
+  - name: segfault
+    program: [kernel, kern]
+    regex: '(?P<comm>\S+)\[\d+\]: segfault at'
 
   - name: systemd_unit
-    program: systemd
+    program: [systemd, systemd-logind]
     regex: '(?P<verb>Started|Stopped|Failed to start|Reloading) (?P<unit>\S+)'
 
+  - name: systemd_enable
+    program: [systemd, systemctl]
+    regex: 'Created symlink (?P<path>\S+)'
+
+  - name: logind_session
+    program: [systemd-logind]
+    regex: 'New session (?P<session>\d+) of user (?P<user>[^.\s]+)'
+
+  # ------------------------------------------------------------------ packages
+  - name: pkg_dnf
+    program: [dnf, yum, rpm]
+    regex: 'Installed: (?P<pkg>\S+)'
+
+  - name: pkg_dpkg
+    program: [dpkg, apt, apt-get]
+    regex: '(?:status installed| install) (?P<pkg>[a-z0-9][a-z0-9.+-]+)(?::\S+)? '
+
+  # ------------------------------------------------------------------ web
+  - name: http_access
+    program: [http, nginx, apache, apache2, haproxy, caddy]
+    regex: '"(?P<method>[A-Z]+) (?P<path>\S+) HTTP/[0-9.]+" (?P<status>\d{3})(?: \S+ "[^"]*" "(?P<ua>[^"]*)")?'
+
+  - name: http_error
+    program: [nginx, apache, apache2, caddy]
+    regex: '\[(?P<level>error|crit|alert|emerg)\] (?P<msg>.+)$'
+
+  # ------------------------------------------------------------------ docker
   - name: docker_event
     program: [dockerd, docker, containerd]
     regex: 'container (?P<action>create|start|die|kill|exec) (?P<container>[A-Za-z0-9_.-]+)'

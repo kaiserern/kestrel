@@ -4,8 +4,8 @@ Alderson Fleet ships a small, readable ruleset in plain YAML. It runs in the man
 
 | File | What it is | Count |
 |---|---|---|
-| `decoders.yaml` | regex decoders that turn a raw log line into named fields (`user`, `src_ip`, `command`, `path`, …) per syslog program | 16 decoders |
-| `rules.yaml` | rules that match on decoded fields and produce an alert with severity, category, entity and title | 25 rules |
+| `decoders.yaml` | regex decoders that turn a raw log line into named fields (`user`, `src_ip`, `command`, `path`, …) per syslog program | 46 decoders |
+| `rules.yaml` | rules that match on decoded fields and produce an alert with severity, category, entity and title | 91 rules |
 | `iocs.yaml` | known-bad indicators (IPv4, domain, sha256) matched against the raw line and decoded fields; a hit raises a HIGH `ioc` alert | empty by default |
 
 ## How an event is processed
@@ -49,22 +49,30 @@ rules:
 - `title` may reference decoded fields with `{name}`; `tags` are free labels (MITRE ATT&CK ids where one fits).
 - Four pseudo-fields are always available: `raw`, `program`, `category`, `source`.
 
-## What the 25 rules cover
+## What the 91 rules cover
 
 | Family | Rules |
 |---|---|
-| SSH | root login (HIGH), root login with password (CRITICAL), unknown-user attempts |
-| sudo / su | root shell via sudo, account change (`useradd`/`usermod`/`passwd` via sudo), sudoers rule change |
-| Accounts | user created, user added to privileged group, user deleted, password changed |
-| Command abuse | reverse shell (`bash -i` / `/dev/tcp`), download-and-execute (`curl|bash`, `wget … | sh`), base64/encoded command execution |
-| Files | chmod world-writable, setuid bit set, `/etc/shadow` read, `authorized_keys` changed |
-| Defences | firewall flush (iptables/nftables), auditd tampering, log deletion/truncation, kernel module loaded |
-| Persistence / services | cron job that downloads code, sensitive HTTP path access, `--privileged` container, audit execve on sensitive binaries |
+| SSH | root login (HIGH) and root login with password (CRITICAL), unknown-user attempts, `MaxAuthTries` exhaustion, probes without an SSH banner, invalid banners, refused connections, users blocked by Allow/Deny lists, password login for non-root accounts |
+| sudo / su | root shell via sudo, account change, sudoers/firewall/audit/boot rule change, failed sudo passwords, credential access (`/etc/shadow`, `/proc/*/mem`, `gcore`), service/cron changes, network rule changes, recon and cracking tools under sudo, failed `su`, successful `su` sessions |
+| Accounts | user created (incl. `useradd -o -u 0`), user added to a privileged group via `usermod` or `gpasswd`, user deleted, password changed, group created/deleted, bulk `chpasswd`, auditd account-change records |
+| Persistence | `authorized_keys`, `/etc/ld.so.preload`, PAM config, `sshd_config`, `/etc/passwd`/`shadow`/`group`/`sudoers`, shell profiles, systemd units written or enabled, `/etc/rc.local` and init scripts, cron files, `at` jobs |
+| Command abuse | reverse shell, download-and-execute, base64/encoded execution, scripts run from `/tmp` or `/dev/shm`, crypto-miners, shell-history clearing, account-database reads, port scanners, password crackers, credential dumping, offensive frameworks (Metasploit/Cobalt Strike/Sliver), archives of sensitive paths, curl/wget uploads, paste and tunnel services, DNS tunnelling, netcat listeners, loop-based enumeration |
+| Files / defences | chmod 777, setuid/setgid bit, firewall flush, auditd tampering, log deletion/truncation, kernel module load, security daemon killed, monitoring agent stopped or removed |
+| Web | sensitive paths, SQL injection, path traversal, XSS, webshell paths, Log4Shell JNDI lookups, scanner user agents, WordPress endpoint probes |
+| Kernel / systemd | kernel oops and panics, OOM killer, segfaults, SELinux and AppArmor denials, unit start failures, security services stopped (`auditd`, `firewalld`, `sshd`, `chronyd`), root login sessions |
+| Packages / containers | offensive packages installed via dnf or dpkg, `--privileged` containers, docker socket mounts, `docker exec` |
+
+Detection cost measured on the lab VM: **0.55 ms per event** for all 91 rules and 46 decoders
+(2,400 mixed sshd/sudo/audit/HTTP events in 1.31 s) — one manager has spare CPU at 30 req/s.
+
+Every rule has a positive and a near-miss fixture in `tests/test_detection_ruleset.py`, and
+`test_every_rule_has_a_fixture` fails when a rule is added without one.
 
 ## Adding your own
 
 - **Extra IoCs without touching the repo:** write a YAML with the same shape as `iocs.yaml` and set `ALDFLEET_IOC_FILE=/path/iocs-local.yaml` in `manager.env`. It is merged at load time and wins on duplicates. Keep the list short, dated and sourced — an empty list is honest; a guessed one produces false alerts.
-- **Extra rules/decoders:** copy a rule as a template, put it in `rules.yaml`/`decoders.yaml` and restart the manager. Every rule needs a positive fixture and a near-miss fixture in `tests/test_detection.py`; the live ingest-path test (a synthetic event through `POST /v1/ingest` producing the expected alert) is the acceptance check, not the unit fixture alone.
+- **Extra rules/decoders:** copy a rule as a template, put it in `rules.yaml`/`decoders.yaml` and restart the manager. Every rule needs a positive fixture and a near-miss fixture in `tests/test_detection_ruleset.py` (the fixture-coverage test fails otherwise); the live ingest-path test (a synthetic event through `POST /v1/ingest` producing the expected alert) is the acceptance check, not the unit fixture alone.
 
 ## Verified behaviour
 
@@ -73,7 +81,7 @@ In the lab, two synthetic journald lines posted through `POST /v1/ingest`:
 - `sshd[4242]: Accepted password for root from 198.51.100.9 port 51022 ssh2` → CRITICAL "Root signed in with a password from 198.51.100.9" + HIGH "Root signed in over SSH from 198.51.100.9".
 - `sudo: alice : TTY=pts/0 ; … COMMAND=/usr/sbin/useradd -m eve` → HIGH "alice changed accounts or privileges with sudo".
 
-That is three rule alerts with no ML sidecar involvement; the test rows were removed afterwards. `pytest tests/test_detection.py` keeps the decoders/rules/near-misses pinned.
+That is three rule alerts with no ML sidecar involvement; the test rows were removed afterwards. `pytest tests/test_detection.py tests/test_detection_ruleset.py` keeps the decoders/rules/near-misses pinned.
 
 ## Limits (state them plainly)
 

@@ -78,29 +78,29 @@ curl -s http://127.0.0.1:8100/readyz | jq '{status, db, sidecar}'
 
 The default of 365 days satisfies the PCI DSS 10.5.1 one-year audit-log requirement; if you lower it, the compliance check `event_retention_12m` turns red on purpose. Size the disk for your event rate: the collector keeps security-relevant journald units and log files, not every line of every service.
 
-Other tuning lives on the `Settings` object in `alderson_fleet/config.py` (`cooldown_sec=600`, `max_alerts_per_min=8`, `sca_stale_hours=26`, …). After changing a value, restart the manager and prove it with `alderson-fleet manager retention` (prints deleted rows per table).
+Other tuning lives on the `Settings` object in `alderson_fleet/config.py` (`cooldown_sec=600`, `max_alerts_per_min=60` per agent, `sca_stale_hours=26`, …). After changing a value, restart the manager and prove it with `alderson-fleet manager retention` (prints deleted rows per table).
 
 ### TLS reverse proxy
 
-The manager only listens on loopback. nginx example:
+The manager only listens on loopback. The production config lives in the repo —
+`deploy/nginx/alderson-fleet.conf` — with HTTP→HTTPS redirect, TLS 1.2/1.3, HSTS and
+security headers, a `keepalive` upstream, and a `/v1/` location tuned for agent bursts
+(`client_max_body_size 8m`, `proxy_read_timeout 120s`, `proxy_next_upstream_tries 2`,
+buffering off). It was syntax-checked with `nginx -t` and exercised end to end on the lab
+host (healthz, login page, `/v1/ingest` and the 80→443 redirect all answered through the
+proxy).
 
-```nginx
-server {
-  listen 8443 ssl;
-  server_name fleet.office.internal;
-  ssl_certificate     /etc/pki/tls/certs/fleet.crt;
-  ssl_certificate_key /etc/pki/tls/private/fleet.key;
-  location / {
-    proxy_pass http://127.0.0.1:8100;
-    proxy_set_header Host $host;
-    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-    proxy_set_header X-Forwarded-Proto https;
-    client_max_body_size 8m;
-  }
-}
+```bash
+sudo cp deploy/nginx/alderson-fleet.conf /etc/nginx/conf.d/alderson-fleet.conf
+sudo vi /etc/nginx/conf.d/alderson-fleet.conf      # server_name, certificate paths
+sudo nginx -t && sudo systemctl reload nginx
+# manager.env, then restart the manager so session cookies are TLS-only
+ALDFLEET_COOKIE_SECURE=1
 ```
 
-Set `ALDFLEET_COOKIE_SECURE=1` and restart the manager.
+Check from another host before enrolling agents:
+`curl -s https://fleet.office.internal/healthz` (no `-k`: a certificate warning is a
+finding, not a shortcut) and `https://fleet.office.internal/login` in a browser.
 
 ### 2.2 Scoring sidecar pool
 

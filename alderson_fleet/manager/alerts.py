@@ -65,10 +65,10 @@ def create_alert(store: Store, settings: Settings, alert: dict) -> int | None:
     read-then-write and several managers may ingest at once (HA). The lock used to
     be global, which serialised the whole fleet at ~15 requests/second — a per-key
     lock keeps dedupe and case creation correct while unrelated hosts ingest in
-    parallel. The per-minute cap is counted outside the lock and is therefore
-    approximate by up to the number of in-flight transactions. The HTTP
-    notification is sent after commit so a slow Telegram/Teams/SMTP call never
-    holds the lock.
+    parallel. The per-minute cap (settings.max_alerts_per_min) is per agent and
+    counted outside the lock, so it is approximate by up to the number of in-flight
+    transactions. The HTTP notification is sent after commit so a slow
+    Telegram/Teams/SMTP call never holds the lock.
     """
     now = utcnow()
     dedupe_key = alert.get("dedupe_key") or ""
@@ -87,7 +87,13 @@ def create_alert(store: Store, settings: Settings, alert: dict) -> int | None:
                 c.execute("UPDATE alert_state SET suppressed = suppressed + 1 WHERE dedupe_key = %s", (dedupe_key,))
                 c.commit()
                 return None
-        recent = c.execute("SELECT count(*) AS n FROM alerts WHERE created_at > now() - interval '60 seconds'").fetchone()
+        # Per agent, not fleet-wide: a global cap of 8/min let one noisy host starve every
+        # other host's alerts (measured: a burst of 8 rule hits silently dropped the 7th and
+        # 8th alert). One host still cannot flood the queue.
+        recent = c.execute(
+            "SELECT count(*) AS n FROM alerts WHERE agent_id = %s AND created_at > now() - interval '60 seconds'",
+            (alert["agent_id"],),
+        ).fetchone()
         if int((recent or {}).get("n") or 0) >= settings.max_alerts_per_min:
             if dedupe_key:
                 c.execute(
