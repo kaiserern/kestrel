@@ -36,6 +36,27 @@ Latency in the table is queueing from the bench firing every agent in the same s
 a fleet restart does the same. Agents add a stable per-agent jitter so their cycles spread
 out; bursts still queue rather than fail.
 
+## 2b. Measured on 0.5.0 (91 rules), heavy traffic
+
+Same lab VM (6 vCPU), bench manager in an isolated database, host also running the
+production manager and the 4-worker sidecar pool (load average 6-7 during the run).
+`--eps` is events per request, `--interval` seconds between requests per agent:
+
+| Agents | Events/request | Demand | Accepted | Errors | p50 | p95 | Effective |
+|---|---|---|---|---|---|---|---|
+| 200 | 5 | 100 EPS / 20 req/s | 3,000 | 0 | 4.2 s | 6.6 s | 97.9 EPS |
+| 300 | 5 | 150 EPS / 30 req/s | 4,500 | 0 | 6.6 s | 10.3 s | 138.5 EPS |
+| 300 | 10 | 300 EPS / 30 req/s | 8,300 | 0 | 11.1 s | 13.7 s | 219.9 EPS |
+| 500 | 1 | 50 EPS / 50 req/s | 1,225 | 0 | 12.0 s | 13.9 s | 33.6 EPS |
+
+Reading: throughput holds with zero errors up to ~300 EPS at 30 req/s, and 91 rules add
+0.55 ms/event. Latency is queueing — the bench fires every agent in the same second (the
+fleet-restart shape); the 500-agent row is request-rate bound, not event bound, so raise
+`send_interval_sec` to 20-30 s or add a second manager there. Disk at sustained 300 EPS is
+the real constraint: 300 × 86,400 × 0.66 KB ≈ 17 GB/day ≈ 6 TB at 365-day retention — size
+the volume or archive before enabling chatty sources. Do not tail `/var/log/audit/audit.log`
+on a busy host (~80 events/s each) — journald already carries auditd, sudo and sshd.
+
 ## 3. Knobs, in order
 
 1. **`collect.send_interval_sec`** (group config, default 10): 20–30 s on chatty groups halves
