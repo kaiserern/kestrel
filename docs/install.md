@@ -41,6 +41,9 @@ sudo bash deploy/install-all.sh --admin-password 'AdminPassword12+' \
 | `--skip-agent` | off | do not install the local agent on this host |
 | `--with-nginx --domain NAME` | off | nginx HTTPS reverse proxy: self-signed cert if none at `/etc/pki/tls/certs/fleet.crt`, `ALDFLEET_COOKIE_SECURE=1`, `ALDFLEET_DASHBOARD_URL`, firewall 80/443 (§3.1) |
 
+For a container-based manager plane (compose: PostgreSQL + sidecar workers + manager + nginx)
+see §9 and `deploy/docker/README.md`.
+
 The sidecar entry point is `alderson-serve` (`pip install <upstream>/python`); the model
 bundle (`encoder.onnx`, `state_step.onnx`, tokenizer) comes from
 `huggingface.co/divergentlabs/alderson` via `alderson-pull` unless `--bundle-dir` is given.
@@ -353,3 +356,24 @@ One-event requests are dominated by per-request overhead (scoring call + alert/c
   cycle; the per-request `set_meta` writes are throttled; the DB pool defaults to 16.
 - Agent: 512 MB RAM idle is generous; FIM of `/etc` + `/usr/bin` on a typical server is a few
   thousand files.
+
+## 9. Docker / compose (alternative to systemd on the manager host)
+
+`deploy/docker/` ships a compose stack for the **manager plane** only: PostgreSQL 16, the
+Alderson ONNX sidecar workers (upstream runtime + model bundle baked into the image), the
+manager + dashboard (with `postgresql-client-16` for `pg_dump`), and nginx under the optional
+`tls` profile. The agent stays on each monitored VM as the systemd unit (§3) — it reads the
+host's journald, auditd, `/etc`, `/proc` and nftables, which a container only gets through
+the host's root namespaces.
+
+```bash
+cd deploy/docker
+cp .env.example .env      # POSTGRES_PASSWORD, ALDFLEET_ADMIN_PASSWORD, domain/TLS values
+docker compose up -d --build                       # http://127.0.0.1:8100
+bash gen-cert.sh fleet.office.internal             # then set FLEET_DOMAIN etc. in .env
+docker compose --profile tls up -d                 # https://fleet.office.internal
+```
+
+Full guide (TLS + agents `--ca-bundle`, shell env overriding `.env`, backups, upgrades, more
+sidecar workers, two managers, and the lab-only privileged agent container
+`docker-compose.agent.yml`): [deploy/docker/README.md](../deploy/docker/README.md).

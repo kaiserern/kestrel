@@ -1,0 +1,11 @@
+.git
+.venv
+**/__pycache__
+**/*.pyc
+.env
+.env.local
+deploy/docker/.env
+deploy/docker/tls
+docs/design
+scripts
+deploy/ansible

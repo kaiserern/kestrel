@@ -1,0 +1,73 @@
+# nginx template for the compose `nginx` service (official nginx image renders
+# /etc/nginx/templates/*.template with envsubst using the container's environment:
+# FLEET_DOMAIN and FLEET_UPSTREAM come from docker-compose.yml; nginx's own $host,
+# $remote_addr, $request_uri … are left untouched).
+upstream alderson_fleet {
+    server ${FLEET_UPSTREAM};
+    keepalive 32;
+}
+
+server {
+    listen 80;
+    listen [::]:80;
+    server_name ${FLEET_DOMAIN};
+
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl http2;
+    listen [::]:443 ssl http2;
+    server_name ${FLEET_DOMAIN};
+
+    ssl_certificate     /etc/nginx/tls/fleet.crt;
+    ssl_certificate_key /etc/nginx/tls/fleet.key;
+    ssl_protocols       TLSv1.2 TLSv1.3;
+    ssl_prefer_server_ciphers off;
+    ssl_session_cache   shared:alderson_fleet_tls:10m;
+    ssl_session_timeout 1d;
+
+    client_max_body_size 8m;
+    client_body_timeout 60s;
+
+    access_log /var/log/nginx/alderson-fleet.access.log;
+    error_log  /var/log/nginx/alderson-fleet.error.log;
+
+    add_header Strict-Transport-Security "max-age=31536000" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "SAMEORIGIN" always;
+    add_header Referrer-Policy "same-origin" always;
+
+    location = /healthz {
+        proxy_pass http://alderson_fleet;
+        proxy_set_header Host $host;
+        access_log off;
+    }
+
+    location /v1/ {
+        proxy_pass http://alderson_fleet;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_connect_timeout 5s;
+        proxy_read_timeout 120s;
+        proxy_send_timeout 120s;
+        proxy_request_buffering off;
+        proxy_next_upstream error timeout http_502;
+        proxy_next_upstream_tries 2;
+    }
+
+    location / {
+        proxy_pass http://alderson_fleet;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_connect_timeout 5s;
+        proxy_read_timeout 60s;
+    }
+}

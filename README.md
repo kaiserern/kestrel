@@ -74,6 +74,20 @@ it, and (with `--domain fleet.office.internal` or `--with-nginx`) the nginx reve
 proxy. Flags for existing PostgreSQL (`--pg-dsn`), air-gapped bundles (`--bundle-dir`),
 worker count, and skipping parts are listed in [docs/install.md](docs/install.md) §0.
 
+### 0b. Docker alternative (manager plane in compose)
+
+```bash
+cd deploy/docker && cp .env.example .env    # edit passwords first
+docker compose up -d --build                # db + 2 sidecar workers + manager on 127.0.0.1:8100
+bash gen-cert.sh fleet.office.internal      # optional TLS: then set FLEET_DOMAIN in .env
+docker compose --profile tls up -d          # https://fleet.office.internal
+```
+
+PostgreSQL, the Alderson ONNX sidecar pool, the manager/dashboard and nginx run as containers;
+agents stay on the VMs as systemd units (`deploy/install-agent.sh`, §2) because they need the
+host's journald/files/nftables. Details, backups, upgrades and the lab-only agent container:
+[deploy/docker/README.md](deploy/docker/README.md).
+
 ### 1. Manager only (if you install pieces yourself)
 
 ```bash
@@ -197,15 +211,18 @@ alderson_fleet/
                 backup/restore drill
   compliance/   SCA policies (rhel9-cis-l1 65 checks, ubuntu24-cis-l1 59 checks) and
                 framework map (frameworks.yaml, 6 frameworks)
-  detection/    decoders.yaml (16), rules.yaml (25), iocs.yaml
+  detection/    decoders.yaml (46), rules.yaml (91), iocs.yaml
   dashboard/    Jinja templates + console.css + self-hosted fonts
 migrations/     PostgreSQL schema (001_init.sql, 002_vuln_scans_open.sql, 003_cluster.sql)
-deploy/         systemd units (manager, sidecar worker template), install scripts,
-                env example, Ansible playbook
+deploy/         systemd units (manager, sidecar worker template), install scripts
+                (install-all.sh one-command, install-manager.sh, install-agent.sh),
+                env example, nginx config, Ansible playbook, docker/ compose stack
+deploy/docker/  compose stack for the manager plane: Dockerfile.manager, Dockerfile.sidecar,
+                Dockerfile.agent (lab), docker-compose.yml, nginx template, gen-cert.sh, README
 docs/           install, notifications, detection, Wazuh API compatibility, compliance
-                mapping, Wazuh comparison, office baseline, screenshots
+                mapping, Wazuh comparison, office baseline, screenshots, docker guide
 scripts/        bench_fleet.py (synthetic N-agent capacity test)
-tests/          pytest (unit + component E2E), 60 tests
+tests/          pytest (unit + component E2E), 173 tests
 ```
 
 **How it flows:** agent spools events and reports in SQLite → `POST /v1/ingest` and `POST /v1/report/*` with `X-Agent-Id` / `X-Agent-Secret` → manager scores with the sidecar → normalises, runs the YAML detection rules and IoCs, correlates, dedupes → PostgreSQL → dashboard, chat/e-mail notifications and evidence export. Idempotency is per `(agent_id, seq)`; a large vulnerability report is uploaded in ≤2 MB chunks and stitched into one scan row. Scoring batches are split across sidecar workers with bounded failover; two managers share one database and elect a single scheduler leader.

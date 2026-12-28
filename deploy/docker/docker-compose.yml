@@ -1,0 +1,103 @@
+name: alderson-fleet
+
+# Docker / compose deployment: PostgreSQL + Alderson ONNX sidecar workers + manager/dashboard
+# (+ nginx HTTPS reverse proxy under the optional `tls` profile).
+#
+#   cp deploy/docker/.env.example .env      # edit passwords / domain first
+#   docker compose up -d --build            # or: docker compose --profile tls up -d --build
+#
+# Agents still run on the VMs themselves (systemd, deploy/install-agent.sh); they talk to the
+# manager over HTTPS (nginx) or, on a pilot network, to the published manager port.
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-alderson_fleet}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?copy deploy/docker/.env.example to .env and set POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-alderson_fleet}
+    volumes:
+      - alderson-pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-alderson_fleet} -d ${POSTGRES_DB:-alderson_fleet}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    # No published port: only the manager talks to PostgreSQL.
+
+  sidecar-1:
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile.sidecar
+    image: alderson-fleet-sidecar:${ALDFLEET_VERSION:-0.6.3}
+    restart: unless-stopped
+    mem_limit: 1536m
+    memswap_limit: 1536m
+
+  sidecar-2:
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile.sidecar
+    image: alderson-fleet-sidecar:${ALDFLEET_VERSION:-0.6.3}
+    restart: unless-stopped
+    mem_limit: 1536m
+    memswap_limit: 1536m
+
+  manager:
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile.manager
+    image: alderson-fleet-manager:${ALDFLEET_VERSION:-0.6.3}
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      sidecar-1:
+        condition: service_healthy
+      sidecar-2:
+        condition: service_healthy
+    environment:
+      ALDFLEET_PG_DSN: postgresql://${POSTGRES_USER:-alderson_fleet}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-alderson_fleet}
+      ALDFLEET_SIDECAR_URLS: http://sidecar-1:8100,http://sidecar-2:8100
+      ALDFLEET_SIDECAR_URL: http://sidecar-1:8100
+      ALDFLEET_NODE_URL: http://manager:8100
+      ALDFLEET_WAZUH_API_PORT: "0"
+      ALDFLEET_SITE: ${ALDFLEET_SITE:-office}
+      ALDFLEET_TENANT: ${ALDFLEET_TENANT:-fleet}
+      ALDFLEET_ADMIN_USER: ${ALDFLEET_ADMIN_USER:-admin}
+      ALDFLEET_ADMIN_PASSWORD: ${ALDFLEET_ADMIN_PASSWORD:?set ALDFLEET_ADMIN_PASSWORD in .env (12+ chars, letters and digits)}
+      ALDFLEET_COOKIE_SECURE: ${ALDFLEET_COOKIE_SECURE:-0}
+      ALDFLEET_DASHBOARD_URL: ${ALDFLEET_DASHBOARD_URL:-}
+      ALDFLEET_EVENT_RETENTION_DAYS: ${ALDFLEET_EVENT_RETENTION_DAYS:-365}
+      ALDFLEET_ALERT_RETENTION_DAYS: ${ALDFLEET_ALERT_RETENTION_DAYS:-365}
+      TZ: ${TZ:-UTC}
+    volumes:
+      - alderson-backups:/var/backups/alderson-fleet
+      - alderson-state:/var/lib/alderson-fleet
+    ports:
+      - "${MANAGER_BIND:-127.0.0.1}:${MANAGER_PORT:-8100}:8100"
+
+  # HTTPS reverse proxy. Enable with:  docker compose --profile tls up -d
+  # Needs deploy/docker/tls/fleet.crt + fleet.key (deploy/docker/gen-cert.sh NAME).
+  nginx:
+    image: nginx:1.27-alpine
+    profiles: ["tls"]
+    restart: unless-stopped
+    depends_on:
+      manager:
+        condition: service_healthy
+    environment:
+      FLEET_DOMAIN: ${FLEET_DOMAIN:?set FLEET_DOMAIN in .env (and run deploy/docker/gen-cert.sh NAME)}
+      FLEET_UPSTREAM: manager:8100
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+    volumes:
+      - ./nginx-templates:/etc/nginx/templates:ro
+      - ./tls:/etc/nginx/tls:ro
+
+volumes:
+  alderson-pg:
+  alderson-backups:
+  alderson-state:

@@ -1,0 +1,42 @@
+name: alderson-fleet-lab-agent
+
+# LAB / demo only: the agent as a privileged container attached to the HOST's namespaces.
+# It needs root + privileged + host PID/network to read journald, host files and nftables,
+# which is why production uses deploy/install-agent.sh (systemd) instead.
+#
+#   cd deploy/docker
+#   ALDFLEET_ENROLL_TOKEN='<one-time token>' docker compose -f docker-compose.agent.yml up -d --build
+#
+# Point it at a manager on this host (http://127.0.0.1:8100) or a reachable URL.
+# Group config paths default to the CONTAINER rootfs; to watch host files set the group's
+# collect.files / fim.paths to /hostfs/... (the host root is mounted read-only at /hostfs).
+
+services:
+  agent:
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile.agent
+    image: alderson-fleet-agent:${ALDFLEET_VERSION:-0.6.3}
+    restart: unless-stopped
+    privileged: true
+    pid: host
+    network_mode: host
+    environment:
+      ALDFLEET_MANAGER_URL: ${ALDFLEET_MANAGER_URL:-http://127.0.0.1:8100}
+      ALDFLEET_ENROLL_TOKEN: ${ALDFLEET_ENROLL_TOKEN:?mint a one-time token in Settings -> Connect a server}
+      ALDFLEET_SITE: ${ALDFLEET_SITE:-office}
+      ALDFLEET_CA_BUNDLE: ${ALDFLEET_CA_BUNDLE:-}
+      AGENT_HOSTNAME: ${AGENT_HOSTNAME:-docker-lab-agent}
+    volumes:
+      - agent-state:/var/lib/alderson-fleet
+      - agent-logs:/var/log/alderson-fleet
+      - agent-config:/config
+      - /:/hostfs:ro
+      - /run/systemd/journal:/run/systemd/journal:ro
+      - /var/log/journal:/var/log/journal:ro
+      - /etc/machine-id:/etc/machine-id:ro
+
+volumes:
+  agent-state:
+  agent-logs:
+  agent-config:

@@ -4,6 +4,11 @@ __pycache__/
 .pytest_cache/
 .env.local
 *.tmp
+.env
+.env.*
+!.env.example
+deploy/docker/tls/
+
 *.bak
 *.log
 .DS_Store
