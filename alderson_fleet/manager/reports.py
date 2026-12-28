@@ -310,11 +310,13 @@ def report_vulns(store: Store, settings: Settings, agent_id: str, body: dict) ->
                 (total, sev_count["CRITICAL"], sev_count["HIGH"], sev_count["MEDIUM"], sev_count["LOW"],
                  scanner, scanner_ver, str(body.get("error") or "")[:300], scan_id, agent_id),
             )
-            c.execute(
-                "UPDATE vulns SET resolved_at = now() WHERE agent_id = %s AND resolved_at IS NULL "
-                "AND last_seen_at < (SELECT started_at FROM vuln_scans WHERE id = %s)",
-                (agent_id, scan_id),
-            )
+            # A failed scan proves nothing about findings it did not report.
+            if not body.get("error"):
+                c.execute(
+                    "UPDATE vulns SET resolved_at = now() WHERE agent_id = %s AND resolved_at IS NULL "
+                    "AND last_seen_at < (SELECT started_at FROM vuln_scans WHERE id = %s)",
+                    (agent_id, scan_id),
+                )
         c.commit()
     if partial:
         return {"partial": True, "scan_id": scan_id, "chunk": chunk, "findings": len(seen_keys), "severity": sev_count}

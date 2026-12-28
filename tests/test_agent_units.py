@@ -1,9 +1,13 @@
 import json
 import os
+import threading
 import time
 from pathlib import Path
 
+import pytest
+
 from alderson_fleet.agent import fim, readers, sca
+from alderson_fleet.agent import main as agent_main
 from alderson_fleet.agent.spool import Spool
 
 
@@ -314,3 +318,39 @@ def test_refresh_config_resets_sca_timer_when_policy_changes(tmp_path):
     ag._last_sca = 555.0
     ag.refresh_config()  # rev and policy unchanged: timer untouched
     assert ag._last_sca == 555.0
+
+@pytest.mark.parametrize("mode", ["realtime_off", "init_fails", "drain_fails"])
+def test_fim_periodic_scan_runs_without_inotify(monkeypatch, mode):
+    class Watcher:
+        wd_to_dir = {}
+
+        def __init__(self, *_):
+            if mode == "init_fails":
+                raise OSError("no inotify")
+
+        def drain(self, timeout):
+            raise OSError("inotify broke")
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(agent_main.fim, "InotifyWatcher", Watcher)
+    cls = next(v for v in vars(agent_main).values() if hasattr(v, "fim_realtime_loop"))
+    agent = cls.__new__(cls)
+    agent.stop = threading.Event()
+    agent.log = lambda *_: None
+    agent._last_full_fim = 0
+    agent.group_cfg = lambda _: {"enabled": True}
+    agent.fim_config = lambda: (["/etc"], [], 1, 0, mode != "realtime_off")
+    scans = []
+
+    def scan(**_):
+        scans.append(1)
+        if len(scans) == 2:
+            agent.stop.set()
+
+    agent.run_fim_scan = scan
+    loop = threading.Thread(target=agent.fim_realtime_loop, daemon=True)
+    loop.start()
+    loop.join(10)
+    assert not loop.is_alive() and len(scans) == 2

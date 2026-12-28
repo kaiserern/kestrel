@@ -233,11 +233,12 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
         store.execute("UPDATE agents SET last_seen_at = now() WHERE agent_id = %s", (agent["agent_id"],))
         if payload.get("type") == "active_response":
             store.execute(
-                "UPDATE response_actions SET status = %s, detail = %s WHERE id = %s",
+                "UPDATE response_actions SET status = %s, detail = %s WHERE id = %s AND agent_id = %s",
                 (
                     "executed" if payload.get("status") == "done" else "failed",
                     json.dumps(payload.get("result") or {})[:2000],
                     int((payload.get("result") or {}).get("response_action_id") or 0),
+                    agent["agent_id"],
                 ),
             )
         return {"ok": ok}

@@ -1,4 +1,7 @@
+import subprocess
+import sys
 from datetime import timedelta
+from pathlib import Path
 
 import pytest
 
@@ -78,3 +81,38 @@ def test_inventory_marks_agents_offline(store, settings):
     store.execute("UPDATE agents SET last_seen_at = %s WHERE agent_id = %s", (utcnow() - timedelta(seconds=999), out["agent_id"]))
     rows = agent_svc.agent_inventory(store, settings)
     assert rows[0]["derived_status"] == "offline"
+
+def test_agent_cannot_update_another_agents_response_action(store, settings, test_dsn, monkeypatch):
+    monkeypatch.setenv("ALDFLEET_PG_DSN", test_dsn)  # app.py builds a module-level app on import
+    from fastapi.testclient import TestClient
+
+    from alderson_fleet.manager.app import create_app
+
+    owner, other = (
+        agent_svc.enroll(store, {"token": agent_svc.create_enroll_token(store, created_by="tester")["token"],
+                                 "host": host}, settings)
+        for host in ("vm-office-40", "vm-office-41")
+    )
+    store.execute("INSERT INTO response_actions(agent_id, action, status) VALUES (%s, 'block_ip', 'pending')",
+                  (owner["agent_id"],))
+    action_id = store.scalar("SELECT id FROM response_actions")
+    client = TestClient(create_app(settings, store))
+
+    def report(agent):
+        secret = next(v for k, v in agent.items() if "secret" in k)
+        client.post("/v1/tasks/1/result", headers={"X-Agent-Id": agent["agent_id"], "X-Agent-Secret": secret},
+                    json={"type": "active_response", "status": "done", "result": {"response_action_id": action_id}})
+        return store.scalar("SELECT status FROM response_actions WHERE id = %s", (action_id,))
+
+    assert report(other) == "pending"
+    assert report(owner) == "executed"
+
+def test_install_all_nginx_step_adds_missing_env_keys(tmp_path):
+    script = (Path(__file__).resolve().parent.parent / "deploy" / "install-all.sh").read_text(encoding="utf-8")
+    code = script.split("\"https://${DOMAIN}\" <<'PY'\n", 1)[1].split("\nPY\n", 1)[0]
+    env = tmp_path / "manager.env"
+    env.write_text("ALDFLEET_PORT=8100\n")
+    subprocess.run([sys.executable, "-c", code, str(env), "https://fleet.test"], check=True)
+    assert env.read_text().splitlines() == [
+        "ALDFLEET_PORT=8100", "ALDFLEET_COOKIE_SECURE=1", "ALDFLEET_DASHBOARD_URL=https://fleet.test",
+    ]

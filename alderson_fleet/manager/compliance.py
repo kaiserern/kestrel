@@ -52,7 +52,8 @@ def _agent_coverage(store: Store, settings: Settings) -> dict:
     }
 
 
-def _freshness(store: Store, settings: Settings, *, table: str, columns: str, key: str, hours: int, label: str) -> dict:
+def _freshness(store: Store, settings: Settings, *, table: str, columns: str, key: str, hours: int, label: str,
+               where: str = "") -> dict:
     agents = _online_agents(store, settings)
     if not agents:
         return {"name": key, "status": "fail", "detail": "no agent yet"}
@@ -63,7 +64,7 @@ def _freshness(store: Store, settings: Settings, *, table: str, columns: str, ke
             stale.append(a["host"])
             continue
         row = store.query_one(
-            f"SELECT max({columns}) AS last FROM {table} WHERE agent_id = %s", (a["agent_id"],)
+            f"SELECT max({columns}) AS last FROM {table} WHERE agent_id = %s {where}", (a["agent_id"],)
         )
         last = row["last"] if row else None
         if last is None or (utcnow() - last).total_seconds() > hours * 3600:
@@ -117,7 +118,7 @@ def _backup_fresh(store: Store, settings: Settings) -> dict:
 DERIVED = {
     "agent_coverage": _agent_coverage,
     "sca_fresh": lambda s, cfg: _freshness(s, cfg, table="sca_scans", columns="finished_at", key="sca_fresh", hours=cfg.sca_stale_hours, label="SCA"),
-    "vuln_fresh": lambda s, cfg: _freshness(s, cfg, table="vuln_scans", columns="finished_at", key="vuln_fresh", hours=cfg.vuln_stale_hours, label="scan vuln"),
+    "vuln_fresh": lambda s, cfg: _freshness(s, cfg, table="vuln_scans", columns="finished_at", key="vuln_fresh", hours=cfg.vuln_stale_hours, label="scan vuln", where="AND error = ''"),
     "fim_fresh": lambda s, cfg: _freshness(s, cfg, table="fim_baseline", columns="last_seen", key="fim_fresh", hours=cfg.fim_stale_hours, label="FIM"),
     "audit_logging": _audit_logging,
     "event_retention_12m": _event_retention_12m,

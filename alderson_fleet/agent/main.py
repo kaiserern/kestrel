@@ -365,24 +365,28 @@ class Agent:
 
     def fim_realtime_loop(self) -> None:
         cfg = self.group_cfg("fim")
-        if not cfg.get("enabled", True) or not cfg.get("realtime", True):
+        if not cfg.get("enabled", True):
             return
-        paths, exclude, max_bytes, interval, _ = self.fim_config()
-        try:
-            self._fim_watcher = fim.InotifyWatcher(paths, exclude)
-        except Exception as exc:  # noqa: BLE001
-            self.log(f"inotify unavailable ({exc}); falling back to periodic polling")
-            self._fim_watcher = None
-            return
-        self.log(f"inotify watcher active on {len(self._fim_watcher.wd_to_dir)} directories")
+        paths, exclude, max_bytes, interval, realtime = self.fim_config()
+        self._fim_watcher = None
+        if realtime:
+            try:
+                self._fim_watcher = fim.InotifyWatcher(paths, exclude)
+                self.log(f"inotify watcher active on {len(self._fim_watcher.wd_to_dir)} directories")
+            except Exception as exc:  # noqa: BLE001
+                self.log(f"inotify unavailable ({exc}); falling back to periodic polling")
         pending: set[str] = set()
         last_flush = time.time()
         while not self.stop.is_set():
-            try:
-                pending.update(self._fim_watcher.drain(timeout=1.0))
-            except Exception as exc:  # noqa: BLE001
-                self.log(f"inotify error: {exc}")
-                break
+            if self._fim_watcher:
+                try:
+                    pending.update(self._fim_watcher.drain(timeout=1.0))
+                except Exception as exc:  # noqa: BLE001
+                    self.log(f"inotify error: {exc}; falling back to periodic polling")
+                    self._fim_watcher.close()
+                    self._fim_watcher = None
+            else:
+                self.stop.wait(1.0)
             now = time.time()
             if pending and now - last_flush >= 1.0:
                 changes = []

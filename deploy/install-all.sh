@@ -313,14 +313,12 @@ if [[ "$WITH_NGINX" -eq 1 ]]; then
 import sys
 path, base = sys.argv[1], sys.argv[2]
 kv = {}
-order = []
 for line in open(path).read().splitlines():
     if "=" in line and line.split("=", 1)[0].isupper():
         k, v = line.split("=", 1); kv[k] = v
-        if k not in order: order.append(k)
 kv["ALDFLEET_COOKIE_SECURE"] = "1"
 kv["ALDFLEET_DASHBOARD_URL"] = base
-open(path, "w").write("\n".join(f"{k}={kv[k]}" for k in order) + "\n")
+open(path, "w").write("\n".join(f"{k}={kv[k]}" for k in kv) + "\n")
 PY
   systemctl restart "$UNIT_NAME" >/dev/null
   for _ in $(seq 1 30); do curl -fsS --max-time 2 "http://127.0.0.1:${PORT}/healthz" >/dev/null 2>&1 && break; sleep 1; done

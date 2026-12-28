@@ -176,3 +176,17 @@ def test_digest_text(store, settings):
     assert "PCI DSS v4.0" in text
     assert "Audit readiness" in text
     _ = aid
+
+def test_failed_vuln_scan_keeps_findings_open_and_is_not_fresh(store, settings):
+    aid = _agent(store, settings)
+    store.execute("UPDATE agents SET last_seen_at = now(), heartbeat = now()")
+    failed = {"findings": [], "error": "trivy not installed", "partial": False, "chunk": 1, "chunks": 1}
+    reports.report_vulns(store, settings, aid, failed)
+    assert compliance.DERIVED["vuln_fresh"](store, settings)["status"] == "not_verified"
+
+    reports.report_vulns(store, settings, aid, {
+        "findings": [{"cve_id": "CVE-2026-2001", "package": "openssl", "severity": "CRITICAL"}],
+    })
+    reports.report_vulns(store, settings, aid, failed)
+    assert store.scalar("SELECT count(*) FROM vulns WHERE resolved_at IS NULL") == 1
+    assert compliance.DERIVED["vuln_fresh"](store, settings)["status"] == "pass"
