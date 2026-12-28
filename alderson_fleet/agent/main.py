@@ -477,6 +477,7 @@ class Agent:
             timeout=int(cfg.get("timeout_sec") or 900),
             cache_dir=cfg.get("cache_dir", "") or "",
             skip_dirs=cfg.get("skip_dirs"),
+            cpu_quota=str(cfg.get("cpu_quota", "50%") or ""),
         )
         findings = result.get("findings") or []
         sev_counts: dict[str, int] = {}

@@ -5,6 +5,7 @@ import json
 import shutil
 import subprocess
 import time
+from pathlib import Path
 
 
 def parse_packages(text: str, source: str) -> list[dict]:
@@ -103,7 +104,33 @@ DEFAULT_SKIP_DIRS = (
 )
 
 
-def run_trivy_scan(target: str = "/", timeout: int = 900, cache_dir: str = "", skip_dirs: list[str] | None = None) -> dict:
+SYSTEMD_RUN_DIR = Path("/run/systemd/system")
+
+
+def _throttle_prefix(cpu_quota: str) -> list[str]:
+    """Command prefix that caps the scan's CPU: a systemd scope with CPUQuota.
+
+    Trivy matches every installed package against its vulnerability database in
+    one tight loop, so an unthrottled scan pins a core at ~100% for the whole
+    run. The scope keeps the CPU share at the quota (and lowers IO weight and
+    nice), at the cost of a proportionally longer wall time. Without systemd
+    (containers) it falls back to nice only.
+    """
+    nice = shutil.which("nice")
+    systemd_run = shutil.which("systemd-run")
+    if cpu_quota and systemd_run and SYSTEMD_RUN_DIR.is_dir():
+        probe = [systemd_run, "--scope", "--quiet", "--collect", "-p", f"CPUQuota={cpu_quota}", "true"]
+        try:
+            if subprocess.run(probe, capture_output=True, timeout=15).returncode == 0:
+                return [systemd_run, "--scope", "--quiet", "--collect", "-p", f"CPUQuota={cpu_quota}",
+                        "-p", "IOWeight=10"]
+        except Exception:  # noqa: BLE001
+            pass
+    return [nice, "-n", "10"] if nice else []
+
+
+def run_trivy_scan(target: str = "/", timeout: int = 900, cache_dir: str = "", skip_dirs: list[str] | None = None,
+                   cpu_quota: str = "50%") -> dict:
     started = time.time()
     result = {
         "scanner": "trivy",
@@ -119,13 +146,14 @@ def run_trivy_scan(target: str = "/", timeout: int = 900, cache_dir: str = "", s
     skipped = [d for d in (skip_dirs if skip_dirs is not None else DEFAULT_SKIP_DIRS) if d]
     # Trivy's own default --timeout is 5 minutes; a full rootfs scan needs more.
     trivy_timeout = f"{max(1, int(timeout) // 60)}m"
-    args = ["trivy", "rootfs", "--scanners", "vuln", "--format", "json", "--quiet", "--no-progress",
-            "--offline-scan", "--parallel", "2", "--timeout", trivy_timeout, "--pkg-types", "os"]
+    args = [shutil.which("trivy") or "trivy", "rootfs", "--scanners", "vuln", "--format", "json", "--quiet",
+            "--no-progress", "--offline-scan", "--parallel", "1", "--timeout", trivy_timeout, "--pkg-types", "os"]
     if skipped:
         args += ["--skip-dirs", ",".join(skipped)]
     if cache_dir:
         args += ["--cache-dir", cache_dir]
     args.append(target)
+    args = _throttle_prefix(cpu_quota) + args
     try:
         proc = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
     except Exception as exc:  # noqa: BLE001
