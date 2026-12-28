@@ -18,11 +18,12 @@ DEFAULT_GROUP_CONFIG = {
             "sshd.service", "ssh.service", "sudo", "auditd", "cron.service", "systemd-logind",
             "chronyd.service", "chrony", "dnf", "firewalld",
         ],
-        "files": [
-            "/var/log/secure", "/var/log/audit/audit.log", "/var/log/messages",
-            "/var/log/httpd/*access*", "/var/log/nginx/*access*.log",
-        ],
+        # Journald already carries sshd/sudo/cron/auditd records; tailing the audit
+        # log as well duplicated every line and produced ~80 events/second on a busy
+        # host. Add files per group (or per host) where a service only writes to a file.
+        "files": [],
         "docker": False,
+        "send_interval_sec": 10,
     },
     "fim": {
         "enabled": True,

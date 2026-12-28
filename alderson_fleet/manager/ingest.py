@@ -37,6 +37,19 @@ def _normalize(raw_event: dict) -> dict | None:
     }
 
 
+_SIDECAR_META_INTERVAL = 5.0
+_sidecar_meta_ts = 0.0
+
+
+def _sidecar_meta_due() -> bool:
+    return (time.time() - _sidecar_meta_ts) >= _SIDECAR_META_INTERVAL
+
+
+def _mark_sidecar_meta() -> None:
+    global _sidecar_meta_ts
+    _sidecar_meta_ts = time.time()
+
+
 def ingest_events(store: Store, settings: Settings, sidecar: Sidecar, agent_id: str, raw_events: list[dict]) -> dict:
     events = [e for e in (_normalize(x) for x in raw_events[:MAX_EVENTS_PER_BATCH]) if e]
     if not events:
@@ -60,9 +73,13 @@ def ingest_events(store: Store, settings: Settings, sidecar: Sidecar, agent_id: 
         decisions = [None] * len(fresh)
         store.set_meta("sidecar_last_error", f"{type(exc).__name__}: {str(exc)[:200]}")
         store.set_meta("sidecar_last_error_ts", str(time.time()))
+        _mark_sidecar_meta()
     else:
-        store.set_meta("sidecar_last_error", "")
-        store.set_meta("sidecar_last_ok_ts", str(time.time()))
+        # Two meta writes per ingest request is pure overhead at fleet request rates.
+        if _sidecar_meta_due():
+            store.set_meta("sidecar_last_error", "")
+            store.set_meta("sidecar_last_ok_ts", str(time.time()))
+            _mark_sidecar_meta()
 
     cols = {
         "ts": [], "seq": [], "source": [], "surface": [], "category": [], "entity_id": [], "tier": [],

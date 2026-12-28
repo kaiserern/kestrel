@@ -255,13 +255,45 @@ class Agent:
     def _send_pending_locked(self, limit: int = 20) -> dict:
         sent = 0
         failed = 0
-        for item in self.spool.due(limit=limit):
+        items = self.spool.due(limit=limit)
+        # One ingest request per send cycle. A busy host queues an outbox item every
+        # collect tick; sending one request per item multiplies the manager's request
+        # rate by the number of items, and request count (not event count) is what
+        # saturates the manager when hundreds of agents report at once.
+        event_items = [it for it in items if it["kind"] == "events"]
+        if event_items:
+            merged: list[dict] = []
+            for it in event_items:
+                merged.extend(it["payload"].get("events") or [])
+            ok = True
+            for i in range(0, len(merged), 2000):
+                try:
+                    self.client.ingest(merged[i : i + 2000])
+                except ApiError as exc:
+                    ok = False
+                    if exc.status in (401, 403):
+                        self.log(f"send auth error: {exc}")
+                    for it in event_items:
+                        self.spool.mark_failed(it["id"], f"auth: {exc}" if exc.status in (401, 403) else str(exc))
+                    failed += 1
+                    break
+                except Exception as exc:  # noqa: BLE001
+                    ok = False
+                    for it in event_items:
+                        self.spool.mark_failed(it["id"], f"{type(exc).__name__}: {exc}")
+                    failed += 1
+                    break
+            if ok:
+                for it in event_items:
+                    self.spool.mark_done(it["id"])
+                sent += 1
+        for item in items:
             kind = item["kind"]
             payload = item["payload"]
+            if kind == "events":
+                continue
             try:
-                if kind == "events":
-                    self.client.ingest(payload.get("events") or [])
-                elif kind == "sca":
+                if kind == "sca":
                     self.client.report("sca", payload)
                 elif kind == "fim_baseline":
                     self.client.report("fim_baseline", payload)
@@ -516,6 +548,25 @@ class Agent:
                 self.log(f"collect error: {type(exc).__name__}: {exc}")
             self.stop.wait(2)
 
+    def send_jitter_sec(self) -> float:
+        """Stable per-agent offset so a fleet does not fire its send cycle in lockstep.
+
+        Without it every agent that restarted together keeps arriving in the same
+        second, which is the burst that fills the manager queue.
+        """
+        import zlib
+
+        span = float(self.send_interval_sec())
+        return (zlib.crc32((self.cfg.agent_id or self.cfg.host or "agent").encode()) % 1000) / 1000.0 * span
+
+    def send_interval_sec(self) -> int:
+        """Group setting collect.send_interval_sec wins over the agent config file."""
+        try:
+            value = int((self.group_cfg("collect") or {}).get("send_interval_sec") or 0)
+        except (TypeError, ValueError):
+            value = 0
+        return value if value > 0 else max(1, int(self.cfg.interval_send_sec))
+
     def send_loop(self) -> None:
         while not self.stop.is_set():
             try:
@@ -524,7 +575,7 @@ class Agent:
                     self.log(f"send: {out} pending={self.spool.pending_count()}")
             except Exception as exc:  # noqa: BLE001
                 self.log(f"send loop error: {type(exc).__name__}: {exc}")
-            self.stop.wait(max(1, self.cfg.interval_send_sec))
+            self.stop.wait(self.send_interval_sec() + self.send_jitter_sec())
 
     def compliance_loop(self) -> None:
         while not self.stop.is_set():

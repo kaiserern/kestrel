@@ -42,6 +42,9 @@ def main() -> int:
     ap.add_argument("--agents", type=int, default=20)
     ap.add_argument("--eps", type=float, default=1.0)
     ap.add_argument("--seconds", type=float, default=30.0)
+    ap.add_argument("--interval", type=float, default=1.0,
+                    help="seconds between requests per agent (default 1.0; a real agent sends once per "
+                         "send interval, 5-30 s, and only when it has events)")
     ap.add_argument("--manager", default="http://127.0.0.1:8100")
     ap.add_argument("--tag", default=f"bench{int(time.time())}")
     args = ap.parse_args()
@@ -57,7 +60,8 @@ def main() -> int:
         identities.append((out["agent_id"], out["secret"]))
     print(f"enrolled {len(identities)} bench agents")
 
-    results = {"agents": args.agents, "eps_per_agent": args.eps, "seconds": args.seconds, "sent": 0, "accepted": 0,
+    results = {"agents": args.agents, "eps_per_agent": args.eps, "request_interval_sec": args.interval,
+               "seconds": args.seconds, "sent": 0, "accepted": 0,
                "errors": 0, "latencies": [], "status_counts": {}}
     lock = threading.Lock()
     stop_at = time.time() + args.seconds
@@ -90,7 +94,7 @@ def main() -> int:
                 with lock:
                     results["errors"] += 1
                     results["status_counts"][type(exc).__name__] = results["status_counts"].get(type(exc).__name__, 0) + 1
-            sleep = args.eps / batch - (time.time() - batch_start)
+            sleep = args.interval - (time.time() - batch_start)
             if sleep > 0:
                 time.sleep(sleep)
 

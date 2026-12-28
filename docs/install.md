@@ -258,8 +258,38 @@ One-event requests are dominated by per-request overhead (scoring call + alert/c
 | notifications not arriving | `alderson-fleet manager test-notify --channel all` and check the JSON result |
 | scoring workers answer slowly (health check > 5 s) | `systemctl show 'alderson-serve@*' -p MemoryCurrent -p MemoryHigh`; each worker keeps ~430–500 MB of per-tenant entity state, so `MemoryHigh` below that throttles the cgroup — the unit template ships `MemoryHigh=1G` / `MemoryMax=1536M` |
 
-## 8. Sizing notes
+## 8. Sizing notes (100–300 agents)
 
-- Manager: 2 vCPU / 4 GB handles a small fleet (≤ 30 agents at low event rates) comfortably. The scoring sidecar is the throughput ceiling: one 2-thread sidecar ≈ 9 EPS in one-event requests; a pool of 4 workers (one per ~1.5 vCPU, ~450–500 MB RSS each, unit `MemoryHigh=1G`) measured 85 EPS end-to-end with batched events on a 6 vCPU VM. For 70–150 agents, scale the sidecar pool (§2.2) and re-run `scripts/bench_fleet.py` with your own batch shape; beyond the single database, add the second manager (§2.3) only when the load balancer or one process is the bottleneck — the database is still the single writer.
-- Disk: budget from the event rate, not the agent count. 365 days of events for a quiet office fleet is a few GB; a chatty web server can multiply that. Watch `pg_total_relation_size('events')` and adjust `ALDFLEET_EVENT_RETENTION_DAYS` only with the auditor in the room.
-- Agent: 512 MB RAM idle is generous; FIM of `/etc` + `/usr/bin` on a typical server is a few thousand files.
+- **The unit of load is a request, not an event.** An agent sends at most one request per
+  `collect.send_interval_sec` (default 10 s, per group) and only when it has events, so a quiet
+  host sends a request or two a minute. One manager (2 vCPU / 4 GB) measured **35 requests/s**
+  with single-event requests and no errors; 100 agents at 10 s interval = 10 req/s, 300 agents
+  = 30 req/s.
+- **Measured on the 6 vCPU lab VM** (manager + PostgreSQL + 4 sidecar workers, `--interval 10`):
+
+  | Agents | Events/request | Demand | Accepted | Errors | p50 | p95 |
+  |---|---|---|---|---|---|---|
+  | 100 | 1 | 10 req/s | 300 | 0 | 2.1 s | 3.1 s |
+  | 200 | 1 | 20 req/s | 600 | 0 | 3.3 s | 5.0 s |
+  | 300 | 1 | 30 req/s | 900 | 0 | 4.2 s | 6.6 s |
+  | 200 | 5 | 100 EPS | 2,985 | 0 | 8.2 s | 12.7 s |
+  | 2 managers × 150 | 1 | 30 req/s | 900 | 0 | 3.9 s | 7.8 s |
+
+  The latency is queueing from the bench firing every agent in the same second (a restart does
+  the same); agents now add a stable per-agent jitter so the cycles spread out. Throughput
+  stays flat at ~30–35 req/s whether one or two managers run, because both share the same
+  sidecar pool (4 workers × 2 threads = 8 concurrent scoring calls). Raise sidecar threads or
+  add workers before adding a third manager.
+- **Knobs, in order:** `collect.send_interval_sec` 10 → 20–30 on chatty groups (halves or thirds
+  the request rate); sidecar workers/threads; a second manager behind nginx (`upstream` with
+  two `server 127.0.0.1:8100/8102`; give only one of them `ALDFLEET_WAZUH_API_PORT`); keep
+  `ALDFLEET_DB_POOL_MAX` (default 16) under PostgreSQL `max_connections`.
+- **Disk:** 0.66 KB per event measured (`pg_total_relation_size('events')` / rows). 100 agents
+  at 0.1 EPS = 0.57 GB/day ≈ 210 GB/year; 1 EPS per agent = 5.7 GB/day ≈ 2 TB/year. Budget
+  from the event rate, not the agent count, and settle the retention number with the auditor.
+- **What 0.4.0 changed for scale:** ingest/report routes run in the threadpool instead of
+  blocking the event loop (was ~15 req/s serialised); the alert advisory lock is per case key
+  instead of global; agents coalesce all queued event items into one ingest request per send
+  cycle; the per-request `set_meta` writes are throttled; the DB pool defaults to 16.
+- Agent: 512 MB RAM idle is generous; FIM of `/etc` + `/usr/bin` on a typical server is a few
+  thousand files.

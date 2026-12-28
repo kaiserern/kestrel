@@ -51,10 +51,14 @@ def dt_to_ts(value) -> float | None:
 class Store:
     def __init__(self, dsn: str):
         self.dsn = dsn
+        try:
+            pool_max = max(2, int(os.environ.get("ALDFLEET_DB_POOL_MAX", "16")))
+        except ValueError:
+            pool_max = 16
         self.pool = ConnectionPool(
             conninfo=dsn,
             min_size=1,
-            max_size=8,
+            max_size=pool_max,
             timeout=10,
             open=True,
             kwargs={"row_factory": dict_row, "autocommit": False},

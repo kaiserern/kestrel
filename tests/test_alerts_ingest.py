@@ -114,3 +114,44 @@ def test_alert_description_and_redaction(store, settings, fake_sidecar):
     row = store.query_one("SELECT raw, severity, tier FROM alerts")
     assert row["severity"] == "CRITICAL" and row["tier"] == "auto_block"
     assert "SuperSecret123" not in row["raw"] or "redacted" in row["raw"]
+
+
+def test_create_alert_does_not_block_on_the_global_alert_lock(store, settings):
+    """Alert creation must not serialise the whole fleet behind one advisory lock."""
+    import threading
+
+    import psycopg
+
+    from alderson_fleet.manager import alerts as alert_svc
+
+    aid = _agent(store, settings)
+    dsn = store.dsn
+    holder = psycopg.connect(dsn, autocommit=True)
+    holder.execute("SELECT pg_advisory_lock(hashtext('alderson_fleet_alerts'))")
+    result = []
+    try:
+        def run():
+            result.append(alert_svc.create_alert(store, settings, {
+                "agent_id": aid, "tier": "incident_page", "severity": "HIGH", "category": "auth",
+                "entity_id": "user:root", "title": "Alert while the global lock is held",
+                "dedupe_key": f"{aid}|auth|tpl|user:root", "raw": "x",
+            }))
+        t = threading.Thread(target=run, daemon=True)
+        t.start()
+        t.join(3)
+    finally:
+        holder.execute("SELECT pg_advisory_unlock(hashtext('alderson_fleet_alerts'))")
+        holder.close()
+    assert result and result[0], "create_alert blocked on the global alert lock"
+
+
+def test_sidecar_ok_meta_is_throttled_per_request(store, settings, fake_sidecar):
+    aid = _agent(store, settings)
+    sidecar = fake_sidecar(tiers=["allow"] * 4)
+    ingest_events(store, settings, sidecar, aid, _events(1))
+    first = store.get_meta("sidecar_last_ok_ts")
+    ingest_events(store, settings, sidecar, aid, [{
+        "seq": 2, "ts": 1_800_000_100, "source": "file:/var/log/secure", "kind": "file",
+        "raw": "sshd[12]: Accepted publickey for ops from 203.0.113.9 port 22 ssh2",
+    }])
+    assert store.get_meta("sidecar_last_ok_ts") == first

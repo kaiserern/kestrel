@@ -233,3 +233,56 @@ def test_sca_evaluators_against_fake_root(tmp_path, monkeypatch):
     assert result["passed"] > 10 and result["failed"] > 0
     assert 0 < result["score"] < 100
     assert result["policy_sha256"]
+
+
+def _bare_agent(tmp_path):
+    from alderson_fleet.agent.config import AgentConfig
+    from alderson_fleet.agent.main import Agent
+    cfg = AgentConfig(manager_url="http://127.0.0.1:1", agent_id="a" * 24, secret="s" * 40,
+                      state_dir=str(tmp_path / "state"), log_dir=str(tmp_path / "log"))
+    return Agent(cfg, str(tmp_path / "agent.json"))
+
+
+def test_send_pending_coalesces_due_event_items_into_one_request(tmp_path):
+    ag = _bare_agent(tmp_path)
+    calls = []
+
+    class Client:
+        def ingest(self, events):
+            calls.append(list(events))
+            return {"accepted": len(events)}
+
+        def report(self, kind, payload):
+            calls.append((kind, payload))
+
+    ag.client = Client()
+    for i in range(3):
+        ag.spool.enqueue("events", {"events": [{"seq": i + 1, "ts": 1_800_000_000 + i, "source": "journald:sshd",
+                                                "raw": "x", "kind": "journald"}]})
+    ag.spool.enqueue("sca", {"policy": "p"})
+    out = ag.send_pending()
+    event_calls = [c for c in calls if isinstance(c, list)]
+    assert len(event_calls) == 1, f"expected one merged ingest call, got {len(event_calls)}"
+    assert [e["seq"] for e in event_calls[0]] == [1, 2, 3]
+    assert ("sca", {"policy": "p"}) in calls
+    assert out["sent"] == 2 and ag.spool.pending_count() == 0
+
+
+def test_send_interval_reads_group_config(tmp_path):
+    ag = _bare_agent(tmp_path)
+    assert ag.send_interval_sec() == 5
+    ag.cfg.group_config = {"collect": {"send_interval_sec": 20}}
+    assert ag.send_interval_sec() == 20
+    ag.cfg.group_config = {"collect": {"send_interval_sec": 0}}
+    assert ag.send_interval_sec() == 5
+
+
+def test_send_jitter_is_stable_and_inside_the_interval(tmp_path):
+    ag = _bare_agent(tmp_path)
+    ag.cfg.group_config = {"collect": {"send_interval_sec": 20}}
+    first = ag.send_jitter_sec()
+    assert first == ag.send_jitter_sec()
+    assert 0 <= first < 20
+    ag.cfg.agent_id = "b" * 24
+    other = ag.send_jitter_sec()
+    assert other != first, "different agents must not share the same offset"

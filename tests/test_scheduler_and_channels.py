@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import smtplib
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from alderson_fleet.config import Settings
 from alderson_fleet.manager import notify, scheduler
@@ -75,14 +75,16 @@ def test_schedule_due_and_run(store, settings):
         retention_time="03:00", actor="tester",
     )
     assert cfg["digest_time"] == "07:30"
-    morning = datetime(2026, 12, 27, 8, 0)
+    # run_job stamps the day from the real clock, so the fixture has to sit on today's date
+    today = datetime.now().replace(second=0, microsecond=0)
+    morning = today.replace(hour=8, minute=0)
     assert scheduler.due_jobs(store, settings, morning) == ["digest"]
-    assert scheduler.due_jobs(store, settings, datetime(2026, 12, 27, 7, 0)) == []
+    assert scheduler.due_jobs(store, settings, today.replace(hour=7, minute=0)) == []
     # once a day
     scheduler.run_job(store, settings, "digest")
-    assert scheduler.due_jobs(store, settings, datetime(2026, 12, 27, 23, 59)) == []
+    assert scheduler.due_jobs(store, settings, today.replace(hour=23, minute=59)) == []
     # next day it is due again
-    assert scheduler.due_jobs(store, settings, datetime(2026, 12, 28, 8, 0)) == ["digest"]
+    assert scheduler.due_jobs(store, settings, (today + timedelta(days=1)).replace(hour=8, minute=0)) == ["digest"]
 
 
 def test_schedule_rejects_bad_time_and_saves_meta(store, settings):

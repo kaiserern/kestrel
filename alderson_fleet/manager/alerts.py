@@ -60,10 +60,13 @@ def _attach_case(c, agent_id: str, category: str, entity_id: str, severity: str,
 def create_alert(store: Store, settings: Settings, alert: dict) -> int | None:
     """Insert one alert unless cooldown or the per-minute cap suppresses it.
 
-    Runs in one transaction under a transaction-scoped advisory lock: dedupe
-    state, the per-minute count and the open-case lookup are read-then-write,
-    and several managers may ingest at once (HA). The lock is global for alert
-    creation because alert volume is capped at a few per minute; the HTTP
+    Runs in one transaction under a transaction-scoped advisory lock keyed on the
+    case key (agent, category, entity): dedupe state and the open-case lookup are
+    read-then-write and several managers may ingest at once (HA). The lock used to
+    be global, which serialised the whole fleet at ~15 requests/second — a per-key
+    lock keeps dedupe and case creation correct while unrelated hosts ingest in
+    parallel. The per-minute cap is counted outside the lock and is therefore
+    approximate by up to the number of in-flight transactions. The HTTP
     notification is sent after commit so a slow Telegram/Teams/SMTP call never
     holds the lock.
     """
@@ -74,7 +77,8 @@ def create_alert(store: Store, settings: Settings, alert: dict) -> int | None:
     alert_id: int | None = None
     case_id: int | None = None
     with store.conn() as c:
-        c.execute("SELECT pg_advisory_xact_lock(hashtext('alderson_fleet_alerts'))")
+        case_key = f"{alert['agent_id']}|{alert.get('category') or ''}|{alert.get('entity_id') or ''}"
+        c.execute("SELECT pg_advisory_xact_lock(hashtext('alderson_fleet_alerts'), hashtext(%s))", (case_key,))
         if dedupe_key:
             state = c.execute(
                 "SELECT last_alert_ts, suppressed FROM alert_state WHERE dedupe_key = %s", (dedupe_key,)

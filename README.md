@@ -38,7 +38,7 @@ No cloud account. No inbound port on the agent. No JVM, no Elasticsearch, no 8 G
 | Item | Minimum | Notes |
 |---|---|---|
 | OS | Ubuntu 24.04 LTS or RHEL 9 | RHEL 9 needs `python3.12` (`dnf install python3.12 python3.12-pip`) |
-| CPU / RAM | 2 vCPU / 4 GB | plus ~450 MB RSS per scoring sidecar worker; see `docs/install.md` §5–§8 for measured capacity |
+| CPU / RAM | 2 vCPU / 4 GB | plus ~450 MB RSS per scoring sidecar worker; measured capacity and the 100–300 agent rollout recipe: [docs/scaling.md](docs/scaling.md) |
 | Disk | 40 GB | one year of events, alerts, scans and audit log for a small fleet (retention is configurable) |
 | Python | 3.11+ | only for the manager virtualenv |
 | PostgreSQL | 14+ | local or reachable over the network; shared by managers in the HA setup |

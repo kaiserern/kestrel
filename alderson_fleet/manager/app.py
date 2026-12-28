@@ -10,6 +10,7 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Annotated
 
+from starlette.concurrency import run_in_threadpool
 from fastapi import Depends, FastAPI, Form, Header, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
@@ -252,13 +253,17 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
         events = payload.get("events") or []
         if not isinstance(events, list):
             raise HTTPException(status_code=400, detail="events must be a list")
-        return ingest_events(store, settings, sidecar, agent["agent_id"], events)
+        # ingest_events does blocking DB + sidecar I/O; calling it inline in an async
+        # endpoint blocks the event loop, which serialised every agent behind one
+        # request at a time (~15 req/s measured). Run it in the worker threadpool.
+        return await run_in_threadpool(ingest_events, store, settings, sidecar, agent["agent_id"], events)
 
     @app.post("/v1/report/{kind}")
     async def report_route(kind: str, request: Request, agent: dict = Depends(agent_auth)):
         payload = await _read_json(request)
         aid = agent["agent_id"]
-        try:
+
+        def run_report():
             if kind == "sca":
                 return reports.report_sca(store, settings, aid, payload)
             if kind == "fim_baseline":
@@ -269,9 +274,12 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
                 return reports.report_inventory(store, aid, payload)
             if kind == "vulns":
                 return reports.report_vulns(store, settings, aid, payload)
+            raise HTTPException(status_code=404, detail="unknown report type")
+
+        try:
+            return await run_in_threadpool(run_report)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
-        raise HTTPException(status_code=404, detail="unknown report type")
 
     # ------------------------------------------------------------------ operator auth
     @app.get("/login", response_class=HTMLResponse)
