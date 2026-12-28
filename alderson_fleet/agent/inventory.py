@@ -1,6 +1,7 @@
 """Software inventory (rpm/dpkg) and vulnerability scan via Trivy."""
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 import subprocess
@@ -102,6 +103,36 @@ DEFAULT_SKIP_DIRS = (
     "/var/lib/docker", "/var/lib/containerd", "/var/cache", "/var/log",
     "/root/.cache", "/root/.hermes", "/home", "/nonexistent",
 )
+
+
+def _db_signature(cache_dir: str) -> dict:
+    """Identity of the vulnerability database the scan would read."""
+    base = Path(cache_dir) if cache_dir else Path.home() / ".cache" / "trivy"
+    try:
+        meta = json.loads((base / "db" / "metadata.json").read_text(encoding="utf-8"))
+        return {"version": meta.get("Version"), "updated": meta.get("UpdatedAt"), "downloaded": meta.get("DownloadedAt")}
+    except Exception:  # noqa: BLE001
+        try:
+            st = (base / "db" / "trivy.db").stat()
+            return {"size": st.st_size, "mtime": int(st.st_mtime)}
+        except OSError:
+            return {"db": None}
+
+
+def scan_fingerprint(target: str = "/", skip_dirs: list[str] | None = None, cache_dir: str = "") -> str:
+    """Hash of everything a scan result depends on.
+
+    Same installed packages, scanner version, DB snapshot, target and skip list
+    give the same findings, so the agent can reuse the cached report instead of
+    running trivy again.
+    """
+    skipped = [d for d in (skip_dirs if skip_dirs is not None else DEFAULT_SKIP_DIRS) if d]
+    digest = hashlib.sha256()
+    digest.update(f"trivy={trivy_version()}|target={target}|skip={','.join(skipped)}|".encode())
+    digest.update(json.dumps(_db_signature(cache_dir), sort_keys=True).encode())
+    for pkg in sorted(collect_packages(), key=lambda p: (p.get("name", ""), p.get("version", ""), p.get("arch", ""))):
+        digest.update(f"\n{pkg.get('name', '')}\t{pkg.get('version', '')}\t{pkg.get('arch', '')}".encode())
+    return digest.hexdigest()
 
 
 SYSTEMD_RUN_DIR = Path("/run/systemd/system")

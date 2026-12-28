@@ -190,3 +190,34 @@ def test_failed_vuln_scan_keeps_findings_open_and_is_not_fresh(store, settings):
     reports.report_vulns(store, settings, aid, failed)
     assert store.scalar("SELECT count(*) FROM vulns WHERE resolved_at IS NULL") == 1
     assert compliance.DERIVED["vuln_fresh"](store, settings)["status"] == "pass"
+
+
+def test_vuln_report_cached_keeps_findings_open(store, settings):
+    import time
+
+    aid = _agent(store, settings)
+    reports.report_vulns(store, settings, aid, {
+        "scanner": "trivy", "started_at": 1_800_000_000, "findings": [
+            {"cve_id": "CVE-2026-0001", "package": "openssl", "installed_version": "1.0", "severity": "HIGH"},
+            {"cve_id": "CVE-2026-0002", "package": "curl", "installed_version": "2.0", "severity": "LOW"},
+        ]})
+    before = store.query(
+        "SELECT cve_id, last_seen_at, resolved_at FROM vulns WHERE agent_id = %s ORDER BY cve_id", (aid,))
+    assert len(before) == 2 and all(r["resolved_at"] is None for r in before)
+
+    time.sleep(0.01)
+    out = reports.report_vulns(store, settings, aid, {
+        "scanner": "trivy", "started_at": 1_800_000_100, "partial": False, "chunk": 1, "chunks": 1,
+        "cached": True, "findings": [], "total_findings": 2, "severity_counts": {"HIGH": 1, "LOW": 1},
+    })
+    assert out["findings"] == 2
+    after = store.query(
+        "SELECT cve_id, last_seen_at, resolved_at FROM vulns WHERE agent_id = %s ORDER BY cve_id", (aid,))
+    assert [r["cve_id"] for r in after] == ["CVE-2026-0001", "CVE-2026-0002"]
+    assert all(r["resolved_at"] is None for r in after)
+    assert all(a["last_seen_at"] > b["last_seen_at"] for a, b in zip(after, before))
+    scan = store.query_one(
+        "SELECT findings, high, low, error, finished_at FROM vuln_scans WHERE agent_id = %s ORDER BY id DESC LIMIT 1",
+        (aid,))
+    assert scan["findings"] == 2 and scan["high"] == 1 and scan["low"] == 1
+    assert scan["error"] == "" and scan["finished_at"] is not None

@@ -89,6 +89,12 @@ class Client:
     def config(self) -> dict:
         return self._request("GET", "/v1/config")
 
+    def healthz(self) -> dict:
+        url = self.cfg.manager_url.rstrip("/") + "/healthz"
+        req = urllib.request.Request(url, headers={"User-Agent": f"alderson-fleet-agent/{__version__}"}, method="GET")
+        with urllib.request.urlopen(req, timeout=10, context=self.ctx) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+
     def tasks(self) -> list[dict]:
         return self._request("GET", "/v1/tasks").get("tasks") or []
 
@@ -130,6 +136,16 @@ def iso_boot_time() -> str | None:
     except Exception:  # noqa: BLE001
         pass
     return None
+
+
+def _version_tuple(value: str) -> tuple[int, ...]:
+    parts = []
+    for part in str(value or "").strip().lstrip("vV").split(".")[:3]:
+        digits = "".join(ch for ch in part if ch.isdigit())
+        if not digits:
+            return ()
+        parts.append(int(digits))
+    return tuple(parts)
 
 
 def _chunk_findings(findings: list[dict], max_items: int = 2000, max_bytes: int = 2 * 1024 * 1024) -> list[list[dict]]:
@@ -470,15 +486,68 @@ class Agent:
         finally:
             self._vuln_lock.release()
 
+    def _vuln_cache_path(self) -> Path:
+        return self.cfg.state_path / "vuln-cache.json.gz"
+
+    def _load_vuln_cache(self, fingerprint: str) -> dict | None:
+        if not fingerprint:
+            return None
+        try:
+            with gzip.open(self._vuln_cache_path(), "rt", encoding="utf-8") as fh:
+                data = json.load(fh)
+        except (OSError, ValueError):
+            return None
+        if not isinstance(data, dict) or data.get("fingerprint") != fingerprint:
+            return None
+        result = data.get("result")
+        return result if isinstance(result, dict) else None
+
+    def _save_vuln_cache(self, fingerprint: str, result: dict) -> None:
+        path = self._vuln_cache_path()
+        tmp = path.with_suffix(".tmp")
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with gzip.open(tmp, "wt", encoding="utf-8") as fh:
+                json.dump({"fingerprint": fingerprint, "result": result}, fh)
+            os.replace(tmp, path)
+        except OSError as exc:
+            self.log(f"vuln cache save error: {type(exc).__name__}: {exc}")
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+
+    def _manager_supports_cached_reports(self) -> bool:
+        """Compact cached report (no findings payload) needs manager 0.6.7+."""
+        try:
+            info = self.client.healthz()
+        except Exception:  # noqa: BLE001
+            return False
+        return _version_tuple(str(info.get("version") or "")) >= (0, 6, 7)
+
     def _run_vuln_locked(self) -> dict:
         cfg = self.group_cfg("vuln")
-        result = inventory.run_trivy_scan(
-            target=cfg.get("target", "/"),
-            timeout=int(cfg.get("timeout_sec") or 900),
-            cache_dir=cfg.get("cache_dir", "") or "",
-            skip_dirs=cfg.get("skip_dirs"),
-            cpu_quota=str(cfg.get("cpu_quota", "50%") or ""),
-        )
+        target = cfg.get("target", "/")
+        cache_dir = cfg.get("cache_dir", "") or ""
+        skip_dirs = cfg.get("skip_dirs")
+        fingerprint = ""
+        result: dict | None = None
+        try:
+            fingerprint = inventory.scan_fingerprint(target=target, skip_dirs=skip_dirs, cache_dir=cache_dir)
+            result = self._load_vuln_cache(fingerprint)
+        except Exception as exc:  # noqa: BLE001
+            self.log(f"vuln cache read error: {type(exc).__name__}: {exc}")
+        cached = result is not None
+        if not cached:
+            result = inventory.run_trivy_scan(
+                target=target,
+                timeout=int(cfg.get("timeout_sec") or 900),
+                cache_dir=cache_dir,
+                skip_dirs=skip_dirs,
+                cpu_quota=str(cfg.get("cpu_quota", "50%") or ""),
+            )
+            if fingerprint and not result.get("error"):
+                self._save_vuln_cache(fingerprint, result)
         findings = result.get("findings") or []
         sev_counts: dict[str, int] = {}
         for f in findings:
@@ -489,19 +558,27 @@ class Agent:
             "scanner": result.get("scanner") or "trivy", "scanner_version": result.get("scanner_version") or "",
             "error": result.get("error") or "", "total_findings": len(findings), "severity_counts": sev_counts,
         }
-        # Manager rejects bodies > 8 MiB after decompression; a full rootfs scan can carry
-        # tens of thousands of findings, so upload them in bounded chunks.
-        chunks = list(_chunk_findings(findings)) or [[]]
+        # Same packages and DB snapshot as last scan: nothing to recompute. The manager
+        # only needs the scan timestamp refreshed, so it accepts a compact body for it.
+        compact = cached and self._manager_supports_cached_reports()
+        if compact:
+            chunks = [[]]
+        else:
+            # Manager rejects bodies > 8 MiB after decompression; a full rootfs scan can carry
+            # tens of thousands of findings, so upload them in bounded chunks.
+            chunks = list(_chunk_findings(findings)) or [[]]
         for i, chunk in enumerate(chunks):
             payload = dict(base)
-            payload.update({"findings": chunk, "chunk": i + 1, "chunks": len(chunks), "partial": i < len(chunks) - 1})
+            payload.update({"findings": chunk, "chunk": i + 1, "chunks": len(chunks), "partial": i < len(chunks) - 1,
+                            "cached": compact})
             self.spool.enqueue("vulns", payload)
         self._last_vuln = time.time()
         self.spool.set_state("last_vuln_ts", self._last_vuln)
         if result.get("error"):
             self.log(f"vuln scan error: {result['error'][:160]}")
-        self.log(f"vuln scan: findings={len(findings)} chunks={len(chunks)} error={result.get('error') or '-'}")
-        return {"findings": len(findings), "error": result.get("error", "")}
+        self.log(f"vuln scan: findings={len(findings)} chunks={len(chunks)} cached={cached} "
+                 f"error={result.get('error') or '-'}")
+        return {"findings": len(findings), "error": result.get("error", ""), "cached": cached}
 
     # ---------------------------------------------------------------- tasks
     def handle_tasks(self) -> int:

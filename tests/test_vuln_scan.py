@@ -1,5 +1,4 @@
 import json
-import subprocess
 
 from alderson_fleet.agent import inventory
 from alderson_fleet.agent import main as agent_main
@@ -100,10 +99,110 @@ def test_agent_passes_group_cpu_quota_to_scan(tmp_path, monkeypatch):
                 "scanner": "trivy", "scanner_version": ""}
 
     monkeypatch.setattr(agent_main.inventory, "run_trivy_scan", fake_scan)
+    monkeypatch.setattr(agent_main.inventory, "scan_fingerprint", lambda **kw: "")
     agent.run_vuln()
     assert seen["cpu_quota"] == "25%" and seen["target"] == "/"
 
     cfg.group_config = {"vuln": {"enabled": True}}
     agent.run_vuln()
     assert seen["cpu_quota"] == "50%"
-    assert isinstance(subprocess.run, object)  # keep the import
+
+
+def test_scan_fingerprint_tracks_packages_scanner_and_db(tmp_path, monkeypatch):
+    pkgs = {"list": [{"name": "openssl", "version": "3.0.1", "arch": "amd64"}]}
+    monkeypatch.setattr(inventory, "collect_packages", lambda: list(pkgs["list"]))
+    monkeypatch.setattr(inventory, "trivy_version", lambda: "0.77.0")
+    dbdir = tmp_path / "db"
+    dbdir.mkdir()
+    (dbdir / "metadata.json").write_text(json.dumps(
+        {"Version": 2, "UpdatedAt": "2026-12-28T00:00:00Z", "DownloadedAt": "2026-12-28T01:00:00Z"}))
+
+    fp1 = inventory.scan_fingerprint(target="/", cache_dir=str(tmp_path))
+    assert fp1 == inventory.scan_fingerprint(target="/", cache_dir=str(tmp_path))
+
+    pkgs["list"] = [{"name": "openssl", "version": "3.0.2", "arch": "amd64"}]
+    fp2 = inventory.scan_fingerprint(target="/", cache_dir=str(tmp_path))
+    assert fp2 != fp1
+
+    monkeypatch.setattr(inventory, "trivy_version", lambda: "0.78.0")
+    assert inventory.scan_fingerprint(target="/", cache_dir=str(tmp_path)) != fp2
+
+    monkeypatch.setattr(inventory, "trivy_version", lambda: "0.77.0")
+    (dbdir / "metadata.json").write_text(json.dumps(
+        {"Version": 2, "UpdatedAt": "2026-12-29T00:00:00Z", "DownloadedAt": "2026-12-29T01:00:00Z"}))
+    assert inventory.scan_fingerprint(target="/", cache_dir=str(tmp_path)) != fp2
+
+    assert inventory.scan_fingerprint(target="/tmp", cache_dir=str(tmp_path)) != fp2
+
+
+def _agent(tmp_path):
+    cfg = AgentConfig(state_dir=str(tmp_path / "state"), log_dir=str(tmp_path / "log"),
+                      manager_url="http://127.0.0.1:1", host="h", agent_id="a1")
+    cfg.group_config = {"vuln": {"enabled": True, "cpu_quota": "50%"}}
+    return agent_main.Agent(cfg, str(tmp_path / "agent.json"))
+
+
+def _payloads(agent):
+    rows = agent.spool.db.execute("SELECT payload FROM outbox WHERE kind = 'vulns' ORDER BY id").fetchall()
+    return [json.loads(r[0]) for r in rows]
+
+
+def _clear_outbox(agent):
+    agent.spool.db.execute("DELETE FROM outbox WHERE kind = 'vulns'")
+    agent.spool.db.commit()
+
+
+def test_agent_reuses_cached_scan_and_sends_compact_report(tmp_path, monkeypatch):
+    agent = _agent(tmp_path)
+    scans = {"n": 0}
+
+    def fake_scan(**kwargs):
+        scans["n"] += 1
+        return {"findings": [{"cve_id": f"CVE-{i}", "package": "openssl", "installed_version": "1",
+                              "severity": "HIGH"} for i in range(5)],
+                "error": "", "started_at": 1, "finished_at": 2, "scanner": "trivy", "scanner_version": "0.77.0"}
+
+    monkeypatch.setattr(inventory, "scan_fingerprint", lambda **kw: "fp-1")
+    monkeypatch.setattr(inventory, "run_trivy_scan", fake_scan)
+    monkeypatch.setattr(agent_main.Agent, "_manager_supports_cached_reports", lambda self: True)
+
+    first = agent.run_vuln()
+    assert first["cached"] is False and scans["n"] == 1
+    assert (agent.cfg.state_path / "vuln-cache.json.gz").is_file()
+    payloads = _payloads(agent)
+    assert len(payloads) == 1 and payloads[0]["cached"] is False and len(payloads[0]["findings"]) == 5
+
+    _clear_outbox(agent)
+    second = agent.run_vuln()
+    assert second["cached"] is True and scans["n"] == 1  # trivy not run again
+    payloads = _payloads(agent)
+    assert len(payloads) == 1 and payloads[0]["cached"] is True and payloads[0]["findings"] == []
+    assert payloads[0]["total_findings"] == 5 and payloads[0]["severity_counts"] == {"HIGH": 5}
+    assert payloads[0]["partial"] is False
+
+    monkeypatch.setattr(inventory, "scan_fingerprint", lambda **kw: "fp-2")
+    third = agent.run_vuln()
+    assert third["cached"] is False and scans["n"] == 2
+
+
+def test_agent_cached_scan_falls_back_to_full_chunks_for_old_manager(tmp_path, monkeypatch):
+    agent = _agent(tmp_path)
+    monkeypatch.setattr(inventory, "scan_fingerprint", lambda **kw: "fp-1")
+    monkeypatch.setattr(inventory, "run_trivy_scan", lambda **kw: {
+        "findings": [{"cve_id": f"CVE-{i}", "package": "openssl", "severity": "HIGH"} for i in range(3)],
+        "error": "", "started_at": 1, "finished_at": 2, "scanner": "trivy", "scanner_version": ""})
+    monkeypatch.setattr(agent_main.Agent, "_manager_supports_cached_reports", lambda self: False)
+
+    agent.run_vuln()
+    _clear_outbox(agent)
+    second = agent.run_vuln()
+    assert second["cached"] is True
+    payloads = _payloads(agent)
+    assert len(payloads) == 1 and payloads[0]["cached"] is False and len(payloads[0]["findings"]) == 3
+
+
+def test_manager_version_tuple():
+    assert agent_main._version_tuple("0.6.7") == (0, 6, 7)
+    assert agent_main._version_tuple("v0.6.10") == (0, 6, 10)
+    assert agent_main._version_tuple("") == ()
+    assert agent_main._version_tuple("0.6.7") < (0, 6, 8)

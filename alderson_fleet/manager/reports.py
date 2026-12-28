@@ -244,6 +244,7 @@ def report_vulns(store: Store, settings: Settings, agent_id: str, body: dict) ->
     if not isinstance(findings, list):
         raise ValueError("findings must be a list")
     partial = bool(body.get("partial"))
+    cached = bool(body.get("cached"))
     chunk = int(body.get("chunk") or 0)
     scan_id = int(body.get("scan_id") or 0)
     scanner = str(body.get("scanner") or "trivy")[:20]
@@ -319,11 +320,19 @@ def report_vulns(store: Store, settings: Settings, agent_id: str, body: dict) ->
             )
             # A failed scan proves nothing about findings it did not report.
             if not body.get("error"):
-                c.execute(
-                    "UPDATE vulns SET resolved_at = now() WHERE agent_id = %s AND resolved_at IS NULL "
-                    "AND last_seen_at < (SELECT started_at FROM vuln_scans WHERE id = %s)",
-                    (agent_id, scan_id),
-                )
+                if cached:
+                    # Cached report carries no findings: the agent's package set and DB
+                    # snapshot did not change, so keep every open finding alive.
+                    c.execute(
+                        "UPDATE vulns SET last_seen_at = now() WHERE agent_id = %s AND resolved_at IS NULL",
+                        (agent_id,),
+                    )
+                else:
+                    c.execute(
+                        "UPDATE vulns SET resolved_at = now() WHERE agent_id = %s AND resolved_at IS NULL "
+                        "AND last_seen_at < (SELECT started_at FROM vuln_scans WHERE id = %s)",
+                        (agent_id, scan_id),
+                    )
         c.commit()
     if partial:
         return {"partial": True, "scan_id": scan_id, "chunk": chunk, "findings": len(seen_keys), "severity": sev_count}
