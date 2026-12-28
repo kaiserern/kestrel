@@ -16,6 +16,8 @@ TENANT="${ALDFLEET_TENANT:-fleet}"
 ADMIN_USER="admin"
 ADMIN_PASSWORD="${ALDFLEET_ADMIN_PASSWORD:-}"
 PORT="${ALDFLEET_PORT:-8100}"
+UNIT_NAME="${ALDFLEET_UNIT_NAME:-alderson-fleet-manager}"
+ENV_FILE="${ALDFLEET_ENV_FILE:-/etc/alderson-fleet/manager.env}"
 WHEELS=""
 
 while [[ $# -gt 0 ]]; do
@@ -29,6 +31,8 @@ while [[ $# -gt 0 ]]; do
     --admin-user) ADMIN_USER="$2"; shift 2;;
     --admin-password) ADMIN_PASSWORD="$2"; shift 2;;
     --port) PORT="$2"; shift 2;;
+    --unit-name) UNIT_NAME="$2"; shift 2;;
+    --env-file) ENV_FILE="$2"; shift 2;;
     --wheels) WHEELS="$2"; shift 2;;
     -h|--help) sed -n '2,8p' "$0"; exit 0;;
     *) echo "unknown argument: $1" >&2; exit 2;;
@@ -60,9 +64,8 @@ else
   "$PREFIX/.venv/bin/pip" install --quiet -r "$PREFIX/requirements.txt"
 fi
 
-echo "[3/6] environment file /etc/alderson-fleet/manager.env"
-install -d -m 0750 /etc/alderson-fleet /var/backups/alderson-fleet /var/lib/alderson-fleet
-ENV_FILE=/etc/alderson-fleet/manager.env
+echo "[3/6] environment file $ENV_FILE"
+install -d -m 0750 "$(dirname "$ENV_FILE")" /var/backups/alderson-fleet /var/lib/alderson-fleet
 declare -A KV=()
 if [[ -f "$ENV_FILE" ]]; then
   while IFS= read -r line; do
@@ -95,12 +98,13 @@ echo "[4/6] schema migration + admin user"
 
 echo "[5/6] systemd unit"
 sed -e "s#/root/src/alderson-fleet#$PREFIX#g" -e "s#--port 8100#--port $PORT#g" \
-  "$SRC/deploy/alderson-fleet-manager.service" > /etc/systemd/system/alderson-fleet-manager.service
+  -e "s#/etc/alderson-fleet/manager.env#$ENV_FILE#g" \
+  "$SRC/deploy/alderson-fleet-manager.service" > "/etc/systemd/system/${UNIT_NAME}.service"
 systemctl daemon-reload
 
 echo "[6/6] start + health"
-systemctl enable alderson-fleet-manager.service >/dev/null
-systemctl restart alderson-fleet-manager.service >/dev/null
+systemctl enable "${UNIT_NAME}.service" >/dev/null
+systemctl restart "${UNIT_NAME}.service" >/dev/null
 for _ in $(seq 1 30); do
   if curl -fsS --max-time 2 "http://127.0.0.1:$PORT/healthz" >/dev/null 2>&1; then
     echo "OK: manager is running on http://127.0.0.1:$PORT"
@@ -108,6 +112,6 @@ for _ in $(seq 1 30); do
   fi
   sleep 1
 done
-journalctl -u alderson-fleet-manager -n 30 --no-pager
+journalctl -u "$UNIT_NAME" -n 30 --no-pager
 echo "manager did not become healthy on port $PORT" >&2
 exit 1

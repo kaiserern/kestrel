@@ -22,7 +22,7 @@ CA_BUNDLE=""
 CONFIG=/etc/alderson-fleet/agent.json
 STATE_DIR=/var/lib/alderson-fleet
 LOG_DIR=/var/log/alderson-fleet
-UNIT=alderson-fleet-agent.service
+UNIT="${ALDFLEET_AGENT_UNIT:-alderson-fleet-agent}.service"
 WHEELS=""
 PYTHON_BIN="${PYTHON_BIN:-python3}"
 UNINSTALL=0
@@ -40,6 +40,7 @@ while [[ $# -gt 0 ]]; do
     --site) SITE="$2"; shift 2;;
     --ca-bundle) CA_BUNDLE="$2"; shift 2;;
     --config) CONFIG="$2"; shift 2;;
+    --unit-name) UNIT="$2.service"; shift 2;;
     --state-dir) STATE_DIR="$2"; shift 2;;
     --log-dir) LOG_DIR="$2"; shift 2;;
     --wheels) WHEELS="$2"; shift 2;;
@@ -189,7 +190,7 @@ else
   say "  the service is running; the first heartbeat can take up to a minute"
 fi
 say ""
-say "Done. Open $MANAGER_URL and the server appears under Today within a minute."
+say "Done. Open $MANAGER_URL and the server appears under Agents within a minute."
 say "The installer touched only:"
 say "  - $PREFIX (code + virtualenv)"
 say "  - $CONFIG (agent identity, mode 0600)"

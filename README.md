@@ -60,7 +60,21 @@ No cloud account. No inbound port on the agent. No JVM, no Elasticsearch, no 8 G
 
 ## Quick start
 
-### 1. Manager (one host, 2–3 minutes)
+### 0. Whole stack in one command (recommended)
+
+```bash
+git clone https://github.com/kaiserern/alderson-fleet.git && cd alderson-fleet
+sudo bash deploy/install-all.sh --admin-password 'AdminPassword12+'
+```
+
+Installs and starts **everything** on a fresh Ubuntu 24.04 / RHEL 9 host: PostgreSQL
+role + database, the Alderson ONNX scoring sidecar pool (upstream clone, venv, model
+bundle), the manager + dashboard on `127.0.0.1:8100`, a local agent enrolled against
+it, and (with `--domain fleet.office.internal` or `--with-nginx`) the nginx reverse
+proxy. Flags for existing PostgreSQL (`--pg-dsn`), air-gapped bundles (`--bundle-dir`),
+worker count, and skipping parts are listed in [docs/install.md](docs/install.md) §0.
+
+### 1. Manager only (if you install pieces yourself)
 
 ```bash
 git clone https://github.com/kaiserern/alderson-fleet.git && cd alderson-fleet

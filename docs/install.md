@@ -8,6 +8,44 @@ Requirements are summarised in the [README](../README.md#requirements). Quick re
 - **Agent:** Linux with systemd (Ubuntu 22.04/24.04, RHEL 9, Rocky/Alma 9), Python 3.9+, root, no inbound port. Trivy is used when present.
 - **No Windows agent** in this release.
 
+## 0. One command for the whole stack
+
+`deploy/install-all.sh` installs everything on a fresh Ubuntu 24.04 / RHEL 9 host:
+PostgreSQL role + database, the Alderson ONNX scoring sidecar pool (upstream clone +
+virtualenv + model bundle), the manager + dashboard, a local agent enrolled against the
+manager, and optionally the nginx reverse proxy — then it verifies `/healthz`, `/readyz`
+(db, sidecar workers) and the login page. Re-running is safe: it reuses the existing
+database, env file, sidecar install and admin user.
+
+```bash
+git clone https://github.com/kaiserern/alderson-fleet.git && cd alderson-fleet
+sudo bash deploy/install-all.sh --admin-password 'AdminPassword12+' \
+  --domain fleet.office.internal          # omit --domain for 127.0.0.1:8100 only
+```
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--prefix` / `--port` | `/opt/alderson-fleet` / `8100` | manager path and port |
+| `--site` / `--tenant` | `office` / `fleet` | dashboard labels |
+| `--admin-user` / `--admin-password` | `admin` / – | dashboard admin (password required, 12+ chars with letters and digits) |
+| `--pg-dsn` | – | use an existing PostgreSQL instead of creating the local role/db |
+| `--db-name` / `--db-user` | `alderson_fleet` / `alderson_fleet` | local database and role names |
+| `--skip-pg` | off | never touch PostgreSQL (requires `--pg-dsn`) |
+| `--sidecar-prefix` | `/opt/alderson` | sidecar install path (`src/`, `venv/`, `models/`) |
+| `--sidecar-workers` | 1–4 by CPU count | number of `alderson-serve` workers |
+| `--sidecar-port` | `8097` | first worker port (then `+1`, `+2` …) |
+| `--sidecar-source` | `https://github.com/divergentlabsxyz/alderson.git` | upstream sidecar repo |
+| `--bundle-dir DIR` | – | local model bundle for air-gapped hosts (skips the HuggingFace pull) |
+| `--skip-sidecar` | off | manager only (events stay `tier=unscored`) |
+| `--skip-agent` | off | do not install the local agent on this host |
+| `--with-nginx` / `--domain NAME` | off | install nginx and proxy the dashboard on port 80 |
+
+The sidecar entry point is `alderson-serve` (`pip install <upstream>/python`); the model
+bundle (`encoder.onnx`, `state_step.onnx`, tokenizer) comes from
+`huggingface.co/divergentlabs/alderson` via `alderson-pull` unless `--bundle-dir` is given.
+The remaining sub-sections document what the script does step by step, for hosts where a
+piece is already in place.
+
 ## 1. PostgreSQL
 
 ```sql
