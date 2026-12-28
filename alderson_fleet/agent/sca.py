@@ -35,8 +35,15 @@ def available_policies() -> list[str]:
 
 
 def auto_policy_for(os_family: str) -> str:
-    """Pick the policy whose os_family matches the host (fallback: rhel9-cis-l1)."""
+    """Policy whose os_family matches the host; empty when none does.
+
+    Never fall back to another family's policy: RHEL checks evaluated on a Debian host
+    report fails/passes that look like compliance evidence but verify nothing. Callers
+    must skip the scan (and say so) until the group sets an explicit `sca.policy`.
+    """
     family = (os_family or "").lower()
+    if not family:
+        return ""
     for path in sorted(POLICY_DIR.glob("*.yaml")):
         try:
             data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
@@ -44,7 +51,7 @@ def auto_policy_for(os_family: str) -> str:
             continue
         if str(data.get("os_family") or "").lower() == family:
             return path.stem
-    return "rhel9-cis-l1"
+    return ""
 
 
 def _read(root: str, path: str) -> str | None:

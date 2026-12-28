@@ -154,4 +154,5 @@ change them to `/hostfs/...`; SCA evaluates the container's Debian OS; Trivy, dp
   (58 KB dump, sha256 recorded).
 - Lab agent container: enrolled (`docker-lab-agent-…`), active in `agents`, 8 `journald:sshd`
   events ingested from the host journal and scored (`tier=allow`) by the sidecar pool.
+- **Bare-metal agent → compose manager over HTTPS**: `install-agent.sh --manager-url https://<host-ip>:18654 --ca-bundle fleet.crt --enroll-token …` enrolled `vm-docker-e2e`, `agents` row `active` with `agent_version` matching the image version, journald events ingested and scored (`tier=watch`), SCA scan stored (`ubuntu24-cis-l1` 61/36 pass/23 fail).
 - Fresh `docker compose down -v` leaves no containers, volumes or networks behind.

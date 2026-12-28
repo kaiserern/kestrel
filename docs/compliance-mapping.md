@@ -6,7 +6,7 @@ References:
 
 - **PCI DSS v4.0.1** — requirement 1, 2, 4, 8, 10, 11; titles in `frameworks.yaml` are taken from that document.
 - **ISO/IEC 27001:2022 Annex A** — controls A.5 / A.8 per the Annex A table.
-- SCA policies: `alderson_fleet/compliance/policies/rhel9-cis-l1.yaml` (version `1.1.0`, 65 checks) and `ubuntu24-cis-l1.yaml` (version `1.0.0`, 59 checks). Group config `sca.policy: "auto"` picks the policy from the host OS (`ubuntu` → Ubuntu 24.04, otherwise RHEL 9). Each scan records `policy_id`, `policy_version` and the policy sha256.
+- SCA policies: `alderson_fleet/compliance/policies/rhel9-cis-l1.yaml` (version `1.1.0`, 65 checks) and `ubuntu24-cis-l1.yaml` (version `1.0.0`, 59 checks). Group config `sca.policy: "auto"` matches the host's os-release ID (`ubuntu` → `ubuntu24-cis-l1`, `rhel` → `rhel9-cis-l1`); hosts of any other family are skipped (`not_verified`) instead of running checks that do not apply — set `sca.policy` explicitly to override. Each scan records `policy_id`, `policy_version` and the policy sha256.
 - Frameworks in `frameworks.yaml`: `pci_dss`, `iso_27001`, `gdpr`, `hipaa`, `nist_800_53`, `tsc`. PCI DSS and ISO use per-check `compliance:` tags; the four added frameworks map whole check-id families with a `checks:` glob list (e.g. `"*AUD-*"`) plus derived controls, so a new check of the same family is covered without retagging every scan.
 
 > Check ids (`RHEL9-*`) are **not** official CIS Benchmark numbers. They are an internal subset of RHEL 9 Level 1 hardening; do not call them "CIS certified" in an audit document.

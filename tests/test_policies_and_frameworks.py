@@ -47,7 +47,9 @@ def test_check_globs_map_checks_to_new_frameworks(store, settings):
 def test_ubuntu_policy_auto_selection_and_new_check_types(tmp_path):
     assert sca.auto_policy_for("ubuntu") == "ubuntu24-cis-l1"
     assert sca.auto_policy_for("rhel") == "rhel9-cis-l1"
-    assert sca.auto_policy_for("") == "rhel9-cis-l1"
+    # no policy for another OS family: skip the scan instead of borrowing rhel checks
+    assert sca.auto_policy_for("") == ""
+    assert sca.auto_policy_for("debian") == ""
 
     policy = sca.load_policy("ubuntu24-cis-l1")
     checks = {c["id"]: c for c in policy["checks"]}

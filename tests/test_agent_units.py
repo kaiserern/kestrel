@@ -286,3 +286,31 @@ def test_send_jitter_is_stable_and_inside_the_interval(tmp_path):
     ag.cfg.agent_id = "b" * 24
     other = ag.send_jitter_sec()
     assert other != first, "different agents must not share the same offset"
+
+def test_run_sca_skips_when_no_policy_matches_os_family(tmp_path, monkeypatch):
+    """A Debian host must not be scored with the RHEL policy (false evidence)."""
+    from alderson_fleet.agent import main as agent_main
+    ag = _bare_agent(tmp_path)
+    ag.cfg.group_config = {"sca": {"policy": "auto"}}
+    monkeypatch.setattr(agent_main, "os_release", lambda: ("debian", "12"))
+    out = ag.run_sca()
+    assert out["policy"] is None and "skipped" in out
+    assert ag.spool.pending_count() == 0, "a skipped scan must not report compliance data"
+
+
+def test_refresh_config_resets_sca_timer_when_policy_changes(tmp_path):
+    ag = _bare_agent(tmp_path)
+
+    class Client:
+        def config(self):
+            return {"config_rev": 2, "group": "default", "config": {"sca": {"policy": "rhel9-cis-l1"}}}
+
+    ag.client = Client()
+    ag.cfg.config_rev = 1
+    ag.cfg.group_config = {"sca": {"policy": "auto"}}
+    ag._last_sca = 123456.0
+    ag.refresh_config()
+    assert ag._last_sca == 0, "a policy change must run the scan on the next compliance tick"
+    ag._last_sca = 555.0
+    ag.refresh_config()  # rev and policy unchanged: timer untouched
+    assert ag._last_sca == 555.0

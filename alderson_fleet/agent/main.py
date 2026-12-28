@@ -201,9 +201,14 @@ class Agent:
         data = self.client.config()
         rev = int(data.get("config_rev") or 0)
         if force or rev != self.cfg.config_rev or not self.cfg.group_config:
+            old_sca_policy = (self.group_cfg("sca") or {}).get("policy") or "auto"
             self.cfg.config_rev = rev
             self.cfg.group = data.get("group") or self.cfg.group
             self.cfg.group_config = data.get("config") or {}
+            if self.group_cfg("sca").get("policy", "auto") != old_sca_policy:
+                # A changed SCA policy (e.g. auto -> rhel9-cis-l1 after a skipped scan) must
+                # run on the next compliance tick, not after the 24 h interval.
+                self._last_sca = 0
             try:
                 self.cfg.save(self.cfg_path)
             except OSError as exc:
@@ -406,6 +411,18 @@ class Agent:
         if policy_name == "auto":
             family, _ = os_release()
             policy_name = sca.auto_policy_for(family)
+            if not policy_name:
+                # No policy for this OS family: store nothing rather than evaluating another
+                # family's checks (that would be false compliance evidence). The manager shows
+                # configuration assessment as not verified until sca.policy is set explicitly.
+                self._last_sca = time.time()
+                self.spool.set_state("last_sca_ts", self._last_sca)
+                self.log(
+                    f"sca skipped: no policy for os family '{family}' — set sca.policy in the "
+                    f"group config ({', '.join(sca.available_policies())})"
+                )
+                return {"policy": None, "score": None, "passed": 0, "failed": 0,
+                        "skipped": f"no policy for os family {family}"}
         policy = sca.load_policy(policy_name)
         result = sca.run_policy(policy)
         self.spool.enqueue("sca", result)

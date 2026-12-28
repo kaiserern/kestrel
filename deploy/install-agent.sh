@@ -107,13 +107,19 @@ fi
 say "  python  : $("$PYTHON_BIN" -c 'import platform; print(platform.python_version())')"
 
 # manager reachable? (read-only health probe, no token needed)
+# With --ca-bundle (self-signed / internal CA) the probe must trust it too, or the installer
+# reports "cannot reach /healthz" for a manager the agent would happily talk to.
 if command -v curl >/dev/null; then
-  HEALTH=$(curl -fsS --max-time 10 "$MANAGER_URL/healthz" 2>/dev/null || true)
+  CURL_CA=()
+  [[ -n "$CA_BUNDLE" ]] && CURL_CA=(--cacert "$CA_BUNDLE")
+  HEALTH=$(curl -fsS --max-time 10 ${CURL_CA[@]+"${CURL_CA[@]}"} "$MANAGER_URL/healthz" 2>/dev/null || true)
 else
-  HEALTH=$("$PYTHON_BIN" - "$MANAGER_URL" <<'PY' 2>/dev/null || true
-import sys, urllib.request
+  HEALTH=$("$PYTHON_BIN" - "$MANAGER_URL" "$CA_BUNDLE" <<'PY' 2>/dev/null || true
+import ssl, sys, urllib.request
+ctx = ssl.create_default_context(cafile=sys.argv[2]) if len(sys.argv) > 2 and sys.argv[2] else None
 try:
-    print(urllib.request.urlopen(sys.argv[1].rstrip('/') + '/healthz', timeout=10).read().decode())
+    with urllib.request.urlopen(sys.argv[1].rstrip('/') + '/healthz', timeout=10, context=ctx) as resp:
+        print(resp.read().decode())
 except Exception:
     pass
 PY
@@ -154,6 +160,7 @@ install -d -m 0750 "$(dirname "$CONFIG")" "$STATE_DIR" "$LOG_DIR"
 if [[ ! -f "$CONFIG" ]]; then
   ( cd "$PREFIX" && .venv/bin/python -m alderson_fleet agent enroll --config "$CONFIG" \
       --manager "$MANAGER_URL" --token "$TOKEN" --host "$HOSTNAME_ARG" --site "$SITE" \
+      --state-dir "$STATE_DIR" --log-dir "$LOG_DIR" \
       ${CA_BUNDLE:+--ca-bundle "$CA_BUNDLE"} )
   chmod 0600 "$CONFIG"
   say "  enrolled as $(basename "$(dirname "$CONFIG")")/$(basename "$CONFIG")"
