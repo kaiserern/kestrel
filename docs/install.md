@@ -15,7 +15,8 @@ PostgreSQL role + database, the Alderson ONNX scoring sidecar pool (upstream clo
 virtualenv + model bundle), the manager + dashboard, a local agent enrolled against the
 manager, and optionally the nginx reverse proxy — then it verifies `/healthz`, `/readyz`
 (db, sidecar workers) and the login page. Re-running is safe: it reuses the existing
-database, env file, sidecar install and admin user.
+database, env file, sidecar install and admin user (the admin password is not changed).
+To keep the password out of the process list, pass it as `ALDFLEET_ADMIN_PASSWORD` instead of the flag.
 
 ```bash
 git clone https://github.com/kaiserern/alderson-fleet.git && cd alderson-fleet
@@ -53,7 +54,7 @@ piece is already in place.
 ## 1. PostgreSQL
 
 ```sql
-CREATE USER alderson_fleet WITH PASSWORD 'ChangeThisLongPassword';
+CREATE USER alderson_fleet WITH CREATEDB PASSWORD 'ChangeThisLongPassword';  -- CREATEDB: restore drill
 CREATE DATABASE alderson_fleet OWNER alderson_fleet;
 CREATE DATABASE alderson_fleet_test OWNER alderson_fleet;   -- used by pytest
 ```
@@ -66,8 +67,8 @@ The schema is applied by the installer (and again on every manager start): `migr
 
 1. Copies the repo to `/opt/alderson-fleet`, builds a virtualenv, installs `requirements.txt`.
 2. Writes `/etc/alderson-fleet/manager.env` (0600). Keys that already exist in the file and are not passed as flags are kept, so re-running the installer does not wipe your Telegram/Teams settings.
-3. Installs `alderson-fleet-manager.service` (listens on `127.0.0.1:8100`, restarts automatically, `ProtectSystem=strict` with `ReadWritePaths` only for the backup/data dirs).
-4. Applies migrations and creates the admin user (`$ALDFLEET_ADMIN_PASSWORD` or `--admin-password`).
+3. Installs `alderson-fleet-manager.service` (runs as the system user `alderson-fleet`, listens on `127.0.0.1:8100`, restarts automatically, `ProtectSystem=strict` with `ReadWritePaths` only for the backup/data dirs).
+4. Applies migrations and creates the admin user (`$ALDFLEET_ADMIN_PASSWORD` or `--admin-password`). An existing admin keeps their password; reset it with `manager create-admin` without `--if-absent`.
 5. Enables, restarts and waits for `/healthz`.
 
 ```bash
@@ -120,7 +121,7 @@ curl -s http://127.0.0.1:8100/readyz | jq '{status, db, sidecar}'
 
 The default of 365 days satisfies the PCI DSS 10.5.1 one-year audit-log requirement; if you lower it, the compliance check `event_retention_12m` turns red on purpose. Size the disk for your event rate: the collector keeps security-relevant journald units and log files, not every line of every service.
 
-Other tuning lives on the `Settings` object in `alderson_fleet/config.py` (`cooldown_sec=600`, `max_alerts_per_min=60` per agent, `sca_stale_hours=26`, …). After changing a value, restart the manager and prove it with `alderson-fleet manager retention` (prints deleted rows per table).
+Other tuning lives on the `Settings` object in `alderson_fleet/config.py` (`cooldown_sec=600`, `max_alerts_per_min=60` per agent; CRITICAL alerts are exempt, `sca_stale_hours=26`, …). After changing a value, restart the manager and prove it with `alderson-fleet manager retention` (prints deleted rows per table).
 
 ### TLS reverse proxy
 
@@ -183,7 +184,7 @@ server {
   listen 8443 ssl;
   server_name fleet.office.internal;
   location / { proxy_pass http://aldfleet; proxy_set_header Host $host;
-               proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+               proxy_set_header X-Forwarded-For $remote_addr;
                proxy_set_header X-Forwarded-Proto https; client_max_body_size 8m; }
 }
 ```

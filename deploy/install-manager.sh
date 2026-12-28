@@ -17,6 +17,7 @@ ADMIN_USER="admin"
 ADMIN_PASSWORD="${ALDFLEET_ADMIN_PASSWORD:-}"
 PORT="${ALDFLEET_PORT:-8100}"
 LISTEN="${ALDFLEET_LISTEN:-127.0.0.1}"
+SERVICE_USER=alderson-fleet   # same name as in deploy/alderson-fleet-manager.service
 UNIT_NAME="${ALDFLEET_UNIT_NAME:-alderson-fleet-manager}"
 ENV_FILE="${ALDFLEET_ENV_FILE:-/etc/alderson-fleet/manager.env}"
 WHEELS=""
@@ -56,7 +57,9 @@ command -v "$PYTHON_BIN" >/dev/null || { echo "python3 not found" >&2; exit 1; }
 echo "[1/6] copying code to $PREFIX"
 install -d -m 0755 "$PREFIX"
 ( cd "$SRC" && tar --exclude=.venv --exclude=.git --exclude=__pycache__ --exclude=.pytest_cache \
-    --exclude=.env.local --exclude='*.pyc' --exclude=.agents -cf - . ) | ( cd "$PREFIX" && tar -xf - )
+    --exclude=.env.local --exclude=.env --exclude=deploy/docker/tls --exclude='*.pyc' --exclude=.agents -cf - . ) | \
+  ( cd "$PREFIX" && tar --no-same-owner --no-same-permissions -xf - )
+chmod -R a+rX "$PREFIX"   # the service user must read it even when the checkout was 0700
 
 echo "[2/6] virtualenv + dependencies"
 if [[ ! -x "$PREFIX/.venv/bin/python" ]]; then "$PYTHON_BIN" -m venv "$PREFIX/.venv"; fi
@@ -67,7 +70,9 @@ else
 fi
 
 echo "[3/6] environment file $ENV_FILE"
-install -d -m 0750 "$(dirname "$ENV_FILE")" /var/backups/alderson-fleet /var/lib/alderson-fleet
+id "$SERVICE_USER" >/dev/null 2>&1 || \
+  useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin "$SERVICE_USER"
+install -d -m 0750 -o root -g "$SERVICE_USER" "$(dirname "$ENV_FILE")"
 declare -A KV=()
 if [[ -f "$ENV_FILE" ]]; then
   while IFS= read -r line; do
@@ -88,6 +93,11 @@ KV[ALDFLEET_TENANT]="$TENANT"
 KV[ALDFLEET_EVENT_RETENTION_DAYS]="${KV[ALDFLEET_EVENT_RETENTION_DAYS]:-${ALDFLEET_EVENT_RETENTION_DAYS:-365}}"
 KV[ALDFLEET_ALERT_RETENTION_DAYS]="${KV[ALDFLEET_ALERT_RETENTION_DAYS]:-${ALDFLEET_ALERT_RETENTION_DAYS:-365}}"
 KV[ALDFLEET_BACKUP_DIR]="${KV[ALDFLEET_BACKUP_DIR]:-/var/backups/alderson-fleet}"
+BACKUP_DIR="${KV[ALDFLEET_BACKUP_DIR]}"; STATE_DIR="${KV[ALDFLEET_STATE_DIR]}"
+install -d -m 0750 "$BACKUP_DIR"
+chown -R "$SERVICE_USER:$SERVICE_USER" "$BACKUP_DIR"
+# Shared with the root agent on this host: sticky, so the manager cannot replace the agent's spool.
+install -d -m 1770 -o root -g "$SERVICE_USER" "$STATE_DIR"
 umask 077
 : > "$ENV_FILE"
 for k in "${!KV[@]}"; do printf '%s=%s\n' "$k" "${KV[$k]}" >> "$ENV_FILE"; done
@@ -96,12 +106,20 @@ umask 022
 
 echo "[4/6] schema migration + admin user"
 ( cd "$PREFIX" && set -a && . "$ENV_FILE" && set +a && \
-  ALDFLEET_ADMIN_PASSWORD="$ADMIN_PASSWORD" .venv/bin/python -m alderson_fleet manager create-admin --username "$ADMIN_USER" )
+  ALDFLEET_ADMIN_PASSWORD="$ADMIN_PASSWORD" .venv/bin/python -m alderson_fleet manager create-admin --if-absent --username "$ADMIN_USER" )
+[[ ! -f "$STATE_DIR/node_id" ]] || chown "$SERVICE_USER:$SERVICE_USER" "$STATE_DIR/node_id"
+for k in ALDFLEET_TELEGRAM_TOKEN_FILE ALDFLEET_SMTP_PASSWORD_FILE ALDFLEET_IOC_FILE; do
+  f="${KV[$k]:-}"
+  [[ -n "$f" ]] || continue
+  runuser -u "$SERVICE_USER" -- test -r "$f" || \
+    echo "WARNING: $k=$f is not readable by user $SERVICE_USER; run: chgrp $SERVICE_USER $f && chmod g+r $f" >&2
+done
 
 echo "[5/6] systemd unit"
 sed -e "s#/root/src/alderson-fleet#$PREFIX#g" -e "s#--port 8100#--port $PORT#g" \
   -e "s#--host 127.0.0.1#--host $LISTEN#g" \
   -e "s#/etc/alderson-fleet/manager.env#$ENV_FILE#g" \
+  -e "s#^ReadWritePaths=.*#ReadWritePaths=$BACKUP_DIR $STATE_DIR#" \
   "$SRC/deploy/alderson-fleet-manager.service" > "/etc/systemd/system/${UNIT_NAME}.service"
 systemctl daemon-reload
 

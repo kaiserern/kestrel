@@ -177,17 +177,22 @@ def create_task(store: Store, agent_id: str, task_type: str, payload: dict | Non
 
 
 def pending_tasks(store: Store, agent_id: str, limit: int = 20) -> list[dict]:
-    """Return pending tasks and mark them delivered."""
+    """Return pending tasks and mark them delivered.
+
+    A scan without a result after 2 h (agent died mid-run) is handed out again for a day.
+    active_response is not: a late block is worse than a missing one.
+    """
     rows = store.query(
-        "SELECT id, type, payload, created_at FROM agent_tasks WHERE agent_id = %s AND status = 'pending' "
-        "ORDER BY id LIMIT %s",
+        "SELECT id, type, payload, created_at FROM agent_tasks WHERE agent_id = %s AND (status = 'pending' "
+        "OR (status = 'delivered' AND type <> 'active_response' AND delivered_at < now() - interval '2 hours' "
+        "AND created_at > now() - interval '1 day')) ORDER BY id LIMIT %s",
         (agent_id, limit),
     )
     if rows:
         ids = [r["id"] for r in rows]
         store.execute(
             "UPDATE agent_tasks SET status = 'delivered', delivered_at = now() WHERE id = ANY(%s::bigint[]) "
-            "AND status = 'pending'",
+            "AND status IN ('pending', 'delivered')",
             (ids,),
         )
     return [

@@ -220,7 +220,8 @@ class Agent:
 
     # ---------------------------------------------------------------- events
     def next_seq(self, count: int) -> list[int]:
-        base = int(self.spool.get_state("event_seq", "0") or 0)
+        # Lost spool: start from the clock, not 0. The manager drops (agent_id, seq) pairs it has seen.
+        base = int(self.spool.get_state("event_seq") or time.time() * 1000)
         seqs = [base + i + 1 for i in range(count)]
         self.spool.set_state("event_seq", base + count)
         return seqs
@@ -247,7 +248,9 @@ class Agent:
         # split so each outbox item stays below ~500 events
         for i in range(0, len(batch), 250):
             self.spool.enqueue("events", {"events": batch[i : i + 250]})
-        self.spool.prune()
+        dropped = self.spool.prune()
+        if dropped:
+            self.log(f"spool full: dropped the {dropped} oldest items (manager unreachable for too long?)")
         return len(batch)
 
     # ---------------------------------------------------------------- sender
@@ -308,6 +311,8 @@ class Agent:
                     self.client.report("inventory", payload)
                 elif kind == "vulns":
                     self.client.report("vulns", payload)
+                elif kind == "task_result":
+                    self.client.task_result(**payload)
                 else:
                     self.log(f"unknown spool kind {kind}; dropping")
                 self.spool.mark_done(item["id"])
@@ -353,13 +358,20 @@ class Agent:
         payload_entries = [
             {k: e.get(k) for k in ("path", "sha256", "size", "mode", "uid", "gid", "mtime")} for e in entries
         ]
+        payload_entries.sort(key=lambda e: e["path"])
+        # each chunk replaces only its own slice (after, upto] of the sorted paths
+        after = ""
         for i in range(0, len(payload_entries), 20000):
-            self.spool.enqueue("fim_baseline", {"files": payload_entries[i : i + 20000], "replace": i == 0})
+            chunk = payload_entries[i : i + 20000]
+            upto = chunk[-1]["path"] if i + 20000 < len(payload_entries) else ""
+            self.spool.enqueue("fim_baseline", {"files": chunk, "replace": True, "after": after, "upto": upto})
+            after = upto
 
     def push_fim_changes(self, changes: list[dict]) -> None:
         if not changes:
             return
-        clean = [{k: ch.get(k) for k in ("ts", "path", "change", "sha256", "old_sha256", "size", "mode")} for ch in changes]
+        clean = [{k: ch.get(k) for k in ("ts", "path", "change", "sha256", "old_sha256", "size", "mode",
+                                         "uid", "gid", "mtime")} for ch in changes]
         for i in range(0, len(clean), 1000):
             self.spool.enqueue("fim_changes", {"changes": clean[i : i + 1000]})
 
@@ -373,6 +385,9 @@ class Agent:
             try:
                 self._fim_watcher = fim.InotifyWatcher(paths, exclude)
                 self.log(f"inotify watcher active on {len(self._fim_watcher.wd_to_dir)} directories")
+                if self._fim_watcher.missed:
+                    self.log(f"inotify: {self._fim_watcher.missed} directories not watched (limit reached); "
+                             f"changes there are found by the full scan every {interval}s")
             except Exception as exc:  # noqa: BLE001
                 self.log(f"inotify unavailable ({exc}); falling back to periodic polling")
         pending: set[str] = set()
@@ -381,6 +396,11 @@ class Agent:
             if self._fim_watcher:
                 try:
                     pending.update(self._fim_watcher.drain(timeout=1.0))
+                    if self._fim_watcher.overflow:
+                        self._fim_watcher.overflow = False
+                        self._fim_watcher.add_all()
+                        self._last_full_fim = 0
+                        self.log("inotify queue overflow; running a full scan")
                 except Exception as exc:  # noqa: BLE001
                     self.log(f"inotify error: {exc}; falling back to periodic polling")
                     self._fim_watcher.close()
@@ -516,7 +536,10 @@ class Agent:
                     status, result = "failed", {"error": f"unknown task: {ttype}"}
             except Exception as exc:  # noqa: BLE001
                 status, result = "failed", {"error": f"{type(exc).__name__}: {exc}"[:300]}
-            self.client.task_result(int(task["id"]), status, result, task_type=ttype or "")
+            # through the spool, so a manager that is down right now still gets the result later
+            self.spool.enqueue("task_result", {"task_id": int(task["id"]), "status": status, "result": result,
+                                               "task_type": ttype or ""})
+            self.send_pending()
             self.log(f"task {task['id']} {ttype} -> {status}")
 
     def execute_active_response(self, payload: dict) -> dict:
@@ -599,23 +622,20 @@ class Agent:
             self.stop.wait(self.send_interval_sec() + self.send_jitter_sec())
 
     def compliance_loop(self) -> None:
+        jobs = (("sca", "_last_sca", self.run_sca), ("inventory", "_last_inventory", self.run_inventory),
+                ("vuln", "_last_vuln", self.run_vuln))
         while not self.stop.is_set():
-            try:
-                now = time.time()
-                sca_cfg = self.group_cfg("sca")
-                if sca_cfg.get("enabled", True) and (self._last_sca == 0 or now - self._last_sca >= int(sca_cfg.get("interval_sec") or 86400)):
-                    self.run_sca()
-                    self.send_pending()
-                inv = self.group_cfg("inventory") or {}
-                if inv.get("enabled", True) and (self._last_inventory == 0 or now - self._last_inventory >= 86400):
-                    self.run_inventory()
-                    self.send_pending()
-                vuln_cfg = self.group_cfg("vuln")
-                if vuln_cfg.get("enabled", True) and (self._last_vuln == 0 or now - self._last_vuln >= int(vuln_cfg.get("interval_sec") or 86400)):
-                    self.run_vuln()
-                    self.send_pending()
-            except Exception as exc:  # noqa: BLE001
-                self.log(f"compliance loop error: {type(exc).__name__}: {exc}")
+            for section, last_attr, job in jobs:
+                # one try per job: a broken SCA policy must not stop inventory and vulnerability scans
+                try:
+                    cfg = self.group_cfg(section)
+                    last = getattr(self, last_attr)
+                    interval = 86400 if section == "inventory" else int(cfg.get("interval_sec") or 86400)
+                    if cfg.get("enabled", True) and (last == 0 or time.time() - last >= interval):
+                        job()
+                        self.send_pending()
+                except Exception as exc:  # noqa: BLE001
+                    self.log(f"{section} error: {type(exc).__name__}: {exc}")
             self.stop.wait(30)
 
     def run(self) -> int:

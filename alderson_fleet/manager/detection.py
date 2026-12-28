@@ -10,6 +10,7 @@ alert even when the model is down. Loading is cached by file mtime.
 """
 from __future__ import annotations
 
+import logging
 import os
 import re
 import threading
@@ -286,4 +287,5 @@ def detect_event(settings: Settings, agent_id: str, event: dict) -> list[dict]:
             )
         return out
     except Exception:  # noqa: BLE001 - detection must never break ingest
+        logging.getLogger(__name__).exception("detection failed; event not evaluated")
         return []

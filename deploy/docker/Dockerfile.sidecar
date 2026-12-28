@@ -13,14 +13,19 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
  && rm -rf /var/lib/apt/lists/*
 
 ARG ALDERSON_REPO=https://github.com/divergentlabsxyz/alderson.git
-ARG ALDERSON_REF=main
+# Pinned upstream code and model; keep in sync with deploy/install-all.sh.
+ARG ALDERSON_REF=6fe0fcfc374cd11d5a041d5e261e9e0e3fa8f0f7
 ARG ALDERSON_BUNDLE_REPO=divergentlabs/alderson
-RUN git clone --depth 1 --branch "${ALDERSON_REF}" "${ALDERSON_REPO}" /src \
+ARG ALDERSON_BUNDLE_REVISION=e61213d34cdc1f019d47b759140ec07abc5e6e5f
+RUN git init -q /src \
+ && git -C /src fetch -q --depth 1 "${ALDERSON_REPO}" "${ALDERSON_REF}" \
+ && git -C /src checkout -q FETCH_HEAD \
  && pip install --no-cache-dir /src/python \
  && rm -rf /src
 
 # Model bundle (~70 MB) from HuggingFace; registry pulls only need the build host to reach it once.
-RUN alderson-pull --repo "${ALDERSON_BUNDLE_REPO}" --out /models/alderson \
+RUN python -c 'import sys; from huggingface_hub import snapshot_download as d; d(sys.argv[1], revision=sys.argv[2], allow_patterns=["onnx/*"], local_dir="/models/alderson")' \
+      "${ALDERSON_BUNDLE_REPO}" "${ALDERSON_BUNDLE_REVISION}" \
  && test -f /models/alderson/onnx/encoder.onnx \
  && adduser --system --uid 10002 --no-create-home --home /nonexistent alderson \
  && chmod -R a+rX /models

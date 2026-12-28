@@ -8,6 +8,7 @@ Type=simple
 User=root
 WorkingDirectory=/var/lib/alderson-fleet
 Environment=PYTHONDONTWRITEBYTECODE=1
+UMask=0077
 Environment=PYTHONPATH=/opt/alderson-fleet-agent
 ExecStart=/opt/alderson-fleet-agent/.venv/bin/python -m alderson_fleet agent run --config /etc/alderson-fleet/agent.json
 Restart=always
@@ -20,7 +21,7 @@ ProtectSystem=strict
 ProtectHome=read-only
 ProtectKernelTunables=true
 ProtectControlGroups=true
-ReadWritePaths=/var/lib/alderson-fleet /var/log/alderson-fleet /etc/alderson-fleet /root/.cache/trivy /run
+ReadWritePaths=/var/lib/alderson-fleet /var/log/alderson-fleet /etc/alderson-fleet -/root/.cache/trivy /run
 LimitMEMLOCK=infinity
 MemoryHigh=4G
 MemoryMax=6G

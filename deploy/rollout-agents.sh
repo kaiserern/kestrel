@@ -17,6 +17,7 @@
 set -euo pipefail
 
 HOSTS=""; GROUP="default"; MANAGER_URL=""; SSH_USER="root"; BATCH=25; APPLY=0; PREFIX="/opt/alderson-fleet-agent"
+MANAGER_PREFIX="/opt/alderson-fleet"; ENV_FILE="${ALDFLEET_ENV_FILE:-/etc/alderson-fleet/manager.env}"
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 while [[ $# -gt 0 ]]; do
@@ -27,6 +28,7 @@ while [[ $# -gt 0 ]]; do
     --ssh-user) SSH_USER="$2"; shift 2;;
     --batch) BATCH="$2"; shift 2;;
     --prefix) PREFIX="$2"; shift 2;;
+    --manager-prefix) MANAGER_PREFIX="$2"; shift 2;;
     --apply) APPLY=1; shift;;
     -h|--help) sed -n '2,20p' "$0"; exit 0;;
     *) echo "unknown argument: $1" >&2; exit 2;;
@@ -35,8 +37,11 @@ done
 [[ -n "$HOSTS" && -n "$MANAGER_URL" ]] || { echo "--hosts and --manager-url are required" >&2; exit 2; }
 [[ -f "$HOSTS" ]] || { echo "hosts file not found: $HOSTS" >&2; exit 2; }
 
-PY="${PREFIX}/.venv/bin/python"
-[[ -x "$PY" ]] || PY="$(command -v python3)"
+PY="${MANAGER_PREFIX}/.venv/bin/python"
+if [[ "$APPLY" == "1" ]]; then
+  [[ -x "$PY" ]] || { echo "manager not found in $MANAGER_PREFIX (use --manager-prefix)" >&2; exit 2; }
+  [[ -r "$ENV_FILE" ]] || { echo "cannot read $ENV_FILE (run as root)" >&2; exit 2; }
+fi
 
 mapfile -t ALL < <(grep -vE '^\s*(#|$)' "$HOSTS" | awk '{print $1}')
 echo "hosts: ${#ALL[@]}  group: ${GROUP}  batch: ${BATCH}  apply: ${APPLY}"
@@ -44,21 +49,23 @@ echo "hosts: ${#ALL[@]}  group: ${GROUP}  batch: ${BATCH}  apply: ${APPLY}"
 TARBALL="$(mktemp -t alderson-fleet-src.XXXXXX.tgz)"
 trap 'rm -f "$TARBALL"' EXIT
 if [[ "$APPLY" == "1" ]]; then
-  tar -C "$REPO_DIR" --exclude=.venv --exclude=.git --exclude=__pycache__ --exclude=.env.local -czf "$TARBALL" .
+  tar -C "$REPO_DIR" --exclude=.venv --exclude=.git --exclude=__pycache__ --exclude=.env.local --exclude=.env --exclude=deploy/docker/tls -czf "$TARBALL" .
   echo "source tarball: $(du -h "$TARBALL" | cut -f1)"
 fi
 
 sent=0
 for host in "${ALL[@]}"; do
   if [[ "$APPLY" == "1" ]]; then
-    token="$("$PY" -m alderson_fleet manager token --group "$GROUP" | sed -n 's/.*"token": "\([^"]*\)".*/\1/p')"
+    token="$(cd "$MANAGER_PREFIX" && set -a && . "$ENV_FILE" && set +a && "$PY" -m alderson_fleet manager token --group "$GROUP" | sed -n 's/.*"token": "\([^"]*\)".*/\1/p')"
     [[ -n "$token" ]] || { echo "$host: could not create an enrollment token" >&2; exit 1; }
     echo "--- $host"
-    scp -o BatchMode=yes -o ConnectTimeout=8 "$TARBALL" "${SSH_USER}@${host}:/tmp/alderson-fleet-src.tgz"
+    # private temp dir on the host; the token goes over stdin, never on a command line
+    tmp="$(ssh -o BatchMode=yes -o ConnectTimeout=8 "${SSH_USER}@${host}" 'mktemp -d')"
+    scp -o BatchMode=yes -o ConnectTimeout=8 "$TARBALL" "${SSH_USER}@${host}:${tmp}/src.tgz"
     ssh -o BatchMode=yes -o ConnectTimeout=8 "${SSH_USER}@${host}" \
-      "mkdir -p /tmp/alderson-fleet-deploy && tar -C /tmp/alderson-fleet-deploy -xzf /tmp/alderson-fleet-src.tgz && \
-       bash /tmp/alderson-fleet-deploy/deploy/install-agent.sh --manager-url '${MANAGER_URL}' \
-            --enroll-token '${token}' --prefix '${PREFIX}' && rm -rf /tmp/alderson-fleet-deploy /tmp/alderson-fleet-src.tgz"
+      "trap 'rm -rf ${tmp}' EXIT; read -r ALDFLEET_ENROLL_TOKEN; export ALDFLEET_ENROLL_TOKEN; \
+       mkdir ${tmp}/src && tar -C ${tmp}/src -xzf ${tmp}/src.tgz && \
+       bash ${tmp}/src/deploy/install-agent.sh --manager-url '${MANAGER_URL}' --prefix '${PREFIX}'" <<<"$token"
     sent=$((sent + 1))
   else
     echo "would: token($GROUP) -> scp tarball -> ssh ${SSH_USER}@${host} install-agent.sh --manager-url ${MANAGER_URL}"
@@ -70,8 +77,7 @@ for host in "${ALL[@]}"; do
 done
 
 if [[ "$APPLY" == "1" ]]; then
-  echo "enrolled ${sent} hosts; check the fleet:"
-  echo "  curl -s ${MANAGER_URL}/readyz | python3 -m json.tool | head -20"
+  echo "enrolled ${sent} hosts; check them under Agents: ${MANAGER_URL}/agents"
 else
   echo "dry run: nothing was changed. Re-run with --apply."
 fi

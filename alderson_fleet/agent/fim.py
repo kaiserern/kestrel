@@ -25,6 +25,7 @@ IN_DELETE = 0x00000200
 IN_DELETE_SELF = 0x00000400
 IN_MOVE_SELF = 0x00000800
 IN_Q_OVERFLOW = 0x00004000
+IN_IGNORED = 0x00008000
 IN_ISDIR = 0x40000000
 IN_NONBLOCK = 0x00000800
 IN_CLOEXEC = 0x00080000
@@ -57,13 +58,14 @@ def hash_file(path: str, max_bytes: int = 5 * 1024 * 1024) -> str | None:
 
 
 def file_entry(path: str, max_bytes: int = 5 * 1024 * 1024) -> dict | None:
+    """Metadata plus hash; files above max_bytes get sha256 "" and are compared by size+mtime."""
     try:
         st = os.stat(path)
     except OSError:
         return None
-    if not stat.S_ISREG(st.st_mode) or st.st_size > max_bytes:
+    if not stat.S_ISREG(st.st_mode):
         return None
-    sha = hash_file(path, max_bytes)
+    sha = "" if st.st_size > max_bytes else hash_file(path, max_bytes)
     if sha is None:
         return None
     return {
@@ -109,6 +111,8 @@ def full_scan(spool: Spool, paths: list[str], exclude: list[str], max_bytes: int
     entries: list[dict] = []
     changes: list[dict] = []
     first_run = not baseline
+    # baselines written before oversize files were tracked: add those files silently, once
+    absorb_oversize = spool.get_state("fim_oversize") is None
     for entry in iter_files(paths, exclude, max_bytes):
         if first_run:
             # baseline pertama kali: catat semua file, jangan dilaporkan sebagai "created"
@@ -119,15 +123,13 @@ def full_scan(spool: Spool, paths: list[str], exclude: list[str], max_bytes: int
         seen.add(path)
         entries.append(entry)
         old = baseline.get(path)
-        if old is None:
-            changes.append(_change(now, path, "created", entry["sha256"], "", entry))
-        elif old["sha256"] != entry["sha256"]:
-            changes.append(_change(now, path, "modified", entry["sha256"], old["sha256"], entry))
-        elif old["mode"] != entry["mode"]:
-            changes.append(_change(now, path, "permission", entry["sha256"], old["sha256"], entry))
-        else:
+        kind = _diff(old, entry)
+        if not kind:
             continue
+        if not (absorb_oversize and old is None and not entry["sha256"]):
+            changes.append(_change(now, path, kind, entry["sha256"], old["sha256"] if old else "", entry))
         spool.fim_upsert(entry)
+    spool.set_state("fim_oversize", 1)
     if first_run:
         return entries, []
     for path, old in baseline.items():
@@ -141,6 +143,17 @@ def full_scan(spool: Spool, paths: list[str], exclude: list[str], max_bytes: int
     return entries, changes
 
 
+def _diff(old: dict | None, entry: dict) -> str | None:
+    if old is None:
+        return "created"
+    if old["sha256"] != entry["sha256"]:
+        return "modified"
+    if not entry["sha256"] and (old["size"], old["mtime"]) != (entry["size"], entry["mtime"]):
+        return "modified"
+    if (old["mode"], old["uid"], old["gid"]) != (entry["mode"], entry["uid"], entry["gid"]):
+        return "permission"
+    return None
+
 def _change(ts: float, path: str, kind: str, sha: str, old_sha: str, entry: dict) -> dict:
     return {"ts": ts, "path": path, "change": kind, "sha256": sha, "old_sha256": old_sha,
             "size": entry.get("size", 0), "mode": entry.get("mode", ""), "uid": entry.get("uid"),
@@ -149,10 +162,9 @@ def _change(ts: float, path: str, kind: str, sha: str, old_sha: str, entry: dict
 
 def check_path(spool: Spool, path: str, max_bytes: int = 5 * 1024 * 1024) -> dict | None:
     """Compare a single path to the baseline (used after an inotify event)."""
-    baseline = spool.fim_rows()
+    old = spool.fim_rows(path).get(path)
     now = time.time()
     if not os.path.lexists(path):
-        old = baseline.get(path)
         if not old:
             return None
         spool.fim_delete(path)
@@ -161,18 +173,11 @@ def check_path(spool: Spool, path: str, max_bytes: int = 5 * 1024 * 1024) -> dic
     entry = file_entry(path, max_bytes)
     if entry is None:
         return None
-    old = baseline.get(path)
-    if old is None:
-        spool.fim_upsert(entry)
-        return _change(now, path, "created", entry["sha256"], "", entry)
-    if old["sha256"] != entry["sha256"]:
-        spool.fim_upsert(entry)
-        return _change(now, path, "modified", entry["sha256"], old["sha256"], entry)
-    if old["mode"] != entry["mode"]:
-        spool.fim_upsert(entry)
-        return _change(now, path, "permission", entry["sha256"], old["sha256"], entry)
-    return None
-
+    kind = _diff(old, entry)
+    if not kind:
+        return None
+    spool.fim_upsert(entry)
+    return _change(now, path, kind, entry["sha256"], old["sha256"] if old else "", entry)
 
 class InotifyWatcher:
     """Minimal recursive inotify watcher using libc through ctypes (no extra deps)."""
@@ -185,7 +190,14 @@ class InotifyWatcher:
         self.wd_to_dir: dict[int, str] = {}
         self.exclude = exclude
         self.max_watches = max_watches
-        for base in paths:
+        self.paths = paths
+        self.missed = 0  # directories without a watch: only the periodic scan covers them
+        self.overflow = False  # kernel queue overflowed: caller must run a full scan
+        self.add_all()
+
+    def add_all(self) -> None:
+        self.missed = 0
+        for base in self.paths:
             if os.path.isdir(base):
                 self._add_tree(base)
             elif os.path.isfile(base):
@@ -193,17 +205,23 @@ class InotifyWatcher:
 
     def _add_watch(self, directory: str) -> int:
         if len(self.wd_to_dir) >= self.max_watches:
+            self.missed += 1
             return -1
         wd = self.libc.inotify_add_watch(self.fd, directory.encode(), WATCH_MASK)
         if wd < 0:
+            self.missed += 1
             return -1
         self.wd_to_dir[wd] = directory
         return wd
 
-    def _add_tree(self, base: str) -> None:
-        for root, dirs, _files in os.walk(base, followlinks=False):
+    def _add_tree(self, base: str) -> list[str]:
+        """Watch base recursively; returns the files already in it."""
+        found: list[str] = []
+        for root, dirs, files in os.walk(base, followlinks=False):
             dirs[:] = [d for d in dirs if not is_excluded(os.path.join(root, d), self.exclude)]
             self._add_watch(root)
+            found += [os.path.join(root, f) for f in files]
+        return found
 
     def close(self) -> None:
         try:
@@ -236,6 +254,10 @@ class InotifyWatcher:
                 offset += name_len
                 name = name_raw.split(b"\x00", 1)[0].decode("utf-8", "replace")
                 if mask & IN_Q_OVERFLOW:
+                    self.overflow = True
+                    continue
+                if mask & IN_IGNORED:  # directory gone: free its slot
+                    self.wd_to_dir.pop(wd, None)
                     continue
                 directory = self.wd_to_dir.get(wd)
                 if not directory:
@@ -246,7 +268,8 @@ class InotifyWatcher:
                     full = directory
                 if mask & IN_ISDIR:
                     if mask & (IN_CREATE | IN_MOVED_TO) and name and not is_excluded(full, self.exclude):
-                        self._add_tree(full)
+                        # files written before the watch existed produce no event of their own
+                        touched += [p for p in self._add_tree(full) if not is_excluded(p, self.exclude)]
                     continue
                 if not is_excluded(full, self.exclude):
                     touched.append(full)

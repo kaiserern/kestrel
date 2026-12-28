@@ -26,7 +26,7 @@
 #   -h, --help
 #
 # Re-running the script is safe: it reuses the existing database, env file,
-# sidecar install and admin user.
+# sidecar install and admin user (its password is not changed).
 set -euo pipefail
 
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -51,6 +51,9 @@ SIDECAR_PREFIX=/opt/alderson
 SIDECAR_WORKERS=""
 SIDECAR_PORT=8097
 SIDECAR_SOURCE="https://github.com/divergentlabsxyz/alderson.git"
+# Pinned upstream code and model; keep in sync with deploy/docker/Dockerfile.sidecar.
+SIDECAR_REF="${ALDFLEET_SIDECAR_REF:-6fe0fcfc374cd11d5a041d5e261e9e0e3fa8f0f7}"
+MODEL_REVISION="${ALDFLEET_MODEL_REVISION:-e61213d34cdc1f019d47b759140ec07abc5e6e5f}"
 BUNDLE_DIR=""
 SKIP_SIDECAR=0
 SKIP_AGENT=0
@@ -107,7 +110,15 @@ if command -v apt-get >/dev/null; then
   if [[ ${#MISSING[@]} -gt 0 ]]; then apt-get update -qq; apt-get install -y -qq "${MISSING[@]}"; fi
   pg_ctl_cluster=postgresql
 elif command -v dnf >/dev/null; then
-  PKGS=(python3.12 python3.12-pip curl git postgresql-server postgresql)
+  PKGS=(python3.12 python3.12-pip git openssl)
+  command -v curl >/dev/null || PKGS+=(curl)   # curl-minimal conflicts with curl
+  [[ "$SKIP_AGENT" -eq 1 ]] || PKGS+=(nftables)   # active response
+  if [[ "$SKIP_PG" -eq 0 && -z "$PG_DSN" ]]; then
+    # EL9 defaults to PostgreSQL 13 (end of life); an installed server keeps its version
+    rpm -q postgresql-server >/dev/null 2>&1 || dnf module enable -y -q postgresql:16 || true
+    PKGS+=(postgresql-server)
+  fi
+  PKGS+=(postgresql)   # pg_dump for backups
   [[ "$WITH_NGINX" -eq 1 ]] && PKGS+=(nginx)
   MISSING=()
   for p in "${PKGS[@]}"; do rpm -q "$p" >/dev/null 2>&1 || MISSING+=("$p"); done
@@ -146,28 +157,29 @@ if [[ -z "$PG_DSN" ]]; then
     pg_ctlcluster "$(pg_lsclusters -h | awk 'NR==1{print $1}')" main start || true
   fi
   # RHEL: initdb the data dir the first time
-  if ! sudo -u postgres psql -tAc 'select 1' >/dev/null 2>&1; then
+  if ! runuser -u postgres -- psql -tAc 'select 1' >/dev/null 2>&1; then
     if command -v postgresql-setup >/dev/null; then postgresql-setup --initdb >/dev/null 2>&1 || true; fi
     systemctl restart postgresql >/dev/null 2>&1 || true
   fi
-  sudo -u postgres psql -tAc 'select 1' >/dev/null || die "cannot connect to the local PostgreSQL as the postgres OS user"
+  runuser -u postgres -- psql -tAc 'select 1' >/dev/null || die "cannot connect to the local PostgreSQL as the postgres OS user"
 
   # RHEL's default pg_hba uses ident over TCP; the DSN needs a password.
-  HBA="$(sudo -u postgres psql -tAc 'show hba_file')"
+  HBA="$(runuser -u postgres -- psql -tAc 'show hba_file')"
   if grep -Eq '^host\s+all\s+all\s+127\.0\.0\.1/32\s+(ident|md5|peer)' "$HBA"; then
     sed -i -E 's#^(host\s+replication\s+all\s+127\.0\.0\.1/32\s+)\S+#\1scram-sha-256#; s#^(host\s+all\s+all\s+127\.0\.0\.1/32\s+)\S+#\1scram-sha-256#' "$HBA"
-    sudo -u postgres psql -tAc 'select pg_reload_conf()' >/dev/null
+    runuser -u postgres -- psql -tAc 'select pg_reload_conf()' >/dev/null
   fi
 
-  PG_PORT="$(sudo -u postgres psql -tAc 'show port' | tr -d '[:space:]')"
+  PG_PORT="$(runuser -u postgres -- psql -tAc 'show port' | tr -d '[:space:]')"
   PG_PORT="${PG_PORT:-5432}"
-  if sudo -u postgres psql -tAc "select 1 from pg_roles where rolname='${DB_USER}'" | grep -q 1; then
+  if runuser -u postgres -- psql -tAc "select 1 from pg_roles where rolname='${DB_USER}'" | grep -q 1; then
     die "PostgreSQL role ${DB_USER} already exists with an unknown password; pass --pg-dsn (or --db-user NAME to use a separate role) instead of rotating an existing role"
   fi
+  # CREATEDB: the restore drill loads the backup into a scratch database
   DB_PASS="$("$PYTHON_BIN" -c 'import secrets; print(secrets.token_urlsafe(24))')"
-  sudo -u postgres psql -q -v ON_ERROR_STOP=1 -c "CREATE ROLE ${DB_USER} WITH LOGIN PASSWORD '${DB_PASS}'"
-  if ! sudo -u postgres psql -tAc "select 1 from pg_database where datname='${DB_NAME}'" | grep -q 1; then
-    sudo -u postgres psql -q -c "CREATE DATABASE \"${DB_NAME}\" OWNER ${DB_USER}"
+  runuser -u postgres -- psql -q -v ON_ERROR_STOP=1 <<<"CREATE ROLE ${DB_USER} WITH LOGIN CREATEDB PASSWORD '${DB_PASS}'"
+  if ! runuser -u postgres -- psql -tAc "select 1 from pg_database where datname='${DB_NAME}'" | grep -q 1; then
+    runuser -u postgres -- psql -q -c "CREATE DATABASE \"${DB_NAME}\" OWNER ${DB_USER}"
   fi
   PG_DSN="postgresql://${DB_USER}:${DB_PASS}@127.0.0.1:${PG_PORT}/${DB_NAME}"
   echo "created database ${DB_NAME} on 127.0.0.1:${PG_PORT}"
@@ -179,9 +191,11 @@ fi
 SIDECAR_URLS=""
 if [[ "$SKIP_SIDECAR" -eq 0 ]]; then
   log "3/7 Alderson ONNX scoring sidecar"
-  if [[ ! -d "$SIDECAR_PREFIX/src/.git" ]]; then
+  if [[ ! -d "$SIDECAR_PREFIX/src/python" ]]; then
     install -d -m 0755 "$SIDECAR_PREFIX"
-    git clone --depth 1 "$SIDECAR_SOURCE" "$SIDECAR_PREFIX/src" >/dev/null
+    git init -q "$SIDECAR_PREFIX/src"
+    git -C "$SIDECAR_PREFIX/src" fetch -q --depth 1 "$SIDECAR_SOURCE" "$SIDECAR_REF"
+    git -C "$SIDECAR_PREFIX/src" checkout -q FETCH_HEAD
   else
     echo "sidecar source already at $SIDECAR_PREFIX/src"
   fi
@@ -201,8 +215,13 @@ if [[ "$SKIP_SIDECAR" -eq 0 ]]; then
       echo "bundle copied from $BUNDLE_DIR"
     else
       echo "pulling model bundle from HuggingFace (divergentlabs/alderson)…"
-      "$SIDECAR_PREFIX/venv/bin/alderson-pull" --repo divergentlabs/alderson --out "$SIDECAR_PREFIX/models/alderson" || \
+      # not alderson-pull: it cannot pin a revision
+      "$SIDECAR_PREFIX/venv/bin/python" - "$MODEL_REVISION" "$SIDECAR_PREFIX/models/alderson" <<'PY' || \
         die "model pull failed; download the bundle yourself and pass --bundle-dir DIR"
+import sys
+from huggingface_hub import snapshot_download
+snapshot_download("divergentlabs/alderson", revision=sys.argv[1], allow_patterns=["onnx/*"], local_dir=sys.argv[2])
+PY
     fi
   fi
   [[ -f "$BUNDLE/encoder.onnx" ]] || die "model bundle missing: $BUNDLE/encoder.onnx"
@@ -242,9 +261,9 @@ fi
 log "4/7 manager + dashboard"
 export ALDFLEET_SIDECAR_URL="${SIDECAR_URLS%%,*}"
 [[ -n "$SIDECAR_URLS" ]] && export ALDFLEET_SIDECAR_URLS="$SIDECAR_URLS"
-bash "$SRC/deploy/install-manager.sh" \
+ALDFLEET_PG_DSN="$PG_DSN" ALDFLEET_ADMIN_PASSWORD="$ADMIN_PASSWORD" bash "$SRC/deploy/install-manager.sh" \
   --prefix "$PREFIX" --port "$PORT" --site "$SITE" --tenant "$TENANT" \
-  --pg-dsn "$PG_DSN" --admin-user "$ADMIN_USER" --admin-password "$ADMIN_PASSWORD" \
+  --admin-user "$ADMIN_USER" \
   --unit-name "$UNIT_NAME" --env-file "$ENV_FILE" --listen "$LISTEN" \
   --sidecar-url "$ALDFLEET_SIDECAR_URL"
 
@@ -275,9 +294,9 @@ if [[ "$SKIP_AGENT" -eq 0 ]]; then
   log "5/7 local agent"
   TOKEN_JSON="$( cd "$PREFIX" && set -a && . "$ENV_FILE" && set +a && \
     .venv/bin/python -m alderson_fleet manager token --group default --ttl-hours 2 )"
-  ENROLL_TOKEN="$("$PYTHON_BIN" -c 'import json,sys; print(json.loads(sys.argv[1])["token"])' "$TOKEN_JSON")"
-  bash "$SRC/deploy/install-agent.sh" \
-    --manager-url "http://127.0.0.1:${PORT}" --enroll-token "$ENROLL_TOKEN" \
+  ENROLL_TOKEN="$("$PYTHON_BIN" -c 'import json,sys; print(json.load(sys.stdin)["token"])' <<<"$TOKEN_JSON")"
+  ALDFLEET_ENROLL_TOKEN="$ENROLL_TOKEN" bash "$SRC/deploy/install-agent.sh" \
+    --manager-url "http://127.0.0.1:${PORT}" \
     --prefix "$AGENT_PREFIX" --config "$AGENT_CONFIG" --unit-name "$AGENT_UNIT" \
     --host "$(hostname -s)"
 else
@@ -306,6 +325,10 @@ if [[ "$WITH_NGINX" -eq 1 ]]; then
       -e "s#server 127.0.0.1:8100#server 127.0.0.1:${PORT}#" \
       "$SRC/deploy/nginx/alderson-fleet.conf" > /etc/nginx/conf.d/alderson-fleet.conf
   nginx -t >/dev/null 2>&1 || { nginx -t; die "nginx config test failed for /etc/nginx/conf.d/alderson-fleet.conf"; }
+  # RHEL with SELinux: nginx may not connect to the manager port by default
+  if command -v setsebool >/dev/null && [[ "$(getenforce 2>/dev/null)" != "Disabled" ]]; then
+    setsebool -P httpd_can_network_connect 1 || echo "WARNING: run 'setsebool -P httpd_can_network_connect 1' or nginx answers 502" >&2
+  fi
   systemctl enable --now nginx >/dev/null 2>&1 || true
   systemctl reload nginx 2>/dev/null || systemctl restart nginx
   # Put the manager behind https for the dashboard and notifications.

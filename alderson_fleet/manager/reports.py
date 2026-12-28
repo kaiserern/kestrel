@@ -116,8 +116,11 @@ def report_fim_baseline(store: Store, settings: Settings, agent_id: str, body: d
                 )
         if body.get("replace"):
             paths = [str(f.get("path") or "") for f in files]
+            after, upto = str(body.get("after") or ""), str(body.get("upto") or "")
             c.execute(
-                "DELETE FROM fim_baseline WHERE agent_id = %s AND NOT (path = ANY(%s::text[]))", (agent_id, paths)
+                "DELETE FROM fim_baseline WHERE agent_id = %s AND NOT (path = ANY(%s::text[])) "
+                "AND path COLLATE \"C\" > %s AND (%s = '' OR path COLLATE \"C\" <= %s)",
+                (agent_id, paths, after, upto, upto),
             )
         c.commit()
     store.set_meta(f"fim_baseline_ts:{agent_id}", str(utcnow().timestamp()))
@@ -172,7 +175,8 @@ def report_fim_changes(store: Store, settings: Settings, agent_id: str, body: di
                     "INSERT INTO fim_baseline(agent_id, path, sha256, size, mode, uid, gid, mtime, first_seen, last_seen) "
                     "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,now(),now()) "
                     "ON CONFLICT (agent_id, path) DO UPDATE SET sha256=EXCLUDED.sha256, size=EXCLUDED.size, "
-                    "mode=EXCLUDED.mode, last_seen=now()",
+                    "mode=EXCLUDED.mode, uid=COALESCE(EXCLUDED.uid, fim_baseline.uid), "
+                    "gid=COALESCE(EXCLUDED.gid, fim_baseline.gid), mtime=EXCLUDED.mtime, last_seen=now()",
                     upsert_rows,
                 )
         if delete_paths:
@@ -222,6 +226,9 @@ def report_inventory(store: Store, agent_id: str, body: dict) -> dict:
                     "ON CONFLICT (agent_id, name, arch, source) DO UPDATE SET version=EXCLUDED.version, collected_at=now()",
                     rows,
                 )
+            # full list: whatever is missing was uninstalled. An empty or truncated report proves nothing.
+            if len(packages) < 20000:
+                c.execute("DELETE FROM inventory WHERE agent_id = %s AND collected_at < now()", (agent_id,))
         c.commit()
     return {"packages": len(packages)}
 

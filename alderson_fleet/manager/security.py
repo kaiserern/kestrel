@@ -8,6 +8,7 @@ import secrets
 from datetime import timedelta
 
 from ..store import Store, utcnow
+from .audit import log_action
 
 SCRYPT_N = 2 ** 14
 SCRYPT_R = 8
@@ -37,6 +38,28 @@ def verify_password(password: str, stored: str) -> bool:
     except Exception:
         return False
 
+
+DUMMY_HASH = hash_password(secrets.token_hex(16))
+LOGIN_MAX_FAILURES = 10  # per source IP per 10 minutes
+
+
+def check_login(store: Store, username: str, password: str, ip: str) -> dict | None:
+    """User row when the credentials are right; shared by the dashboard and the Wazuh API."""
+    failures = store.scalar(
+        "SELECT count(*) FROM audit_log WHERE action = 'login.failed' AND actor_ip = %s "
+        "AND ts > now() - interval '10 minutes'", (ip or "",))
+    # ponytail: per IP only, so nobody can lock the admin out; add a per-user limit if
+    # distributed guessing shows up in the audit log
+    if int(failures or 0) >= LOGIN_MAX_FAILURES:
+        return None
+    row = store.query_one(
+        "SELECT id, username, password_hash, role, disabled FROM users WHERE username = %s", (username,))
+    # same scrypt work for unknown users, so timing does not reveal which names exist
+    ok = verify_password(password, row["password_hash"] if row else DUMMY_HASH)
+    if not row or row["disabled"] or not ok:
+        log_action(store, "login.failed", actor=username[:64], ip=ip, object="session")
+        return None
+    return row
 
 def password_policy_error(password: str) -> str:
     """PCI DSS v4.0 8.3.6-style rule: 12-64 chars, at least one letter and one digit."""

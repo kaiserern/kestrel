@@ -4,6 +4,14 @@
 `/opt/alderson-fleet` on manager nodes via `ansible.builtin.copy`. Define the secret DSN and
 admin password in Ansible Vault; do not put real credentials in inventory or `group_vars`.
 
+Extra `manager.env` keys (HTTPS, notifications) go in `aldfleet_extra_env`; the playbook rewrites the file:
+
+```yaml
+aldfleet_extra_env:
+  ALDFLEET_COOKIE_SECURE: "1"
+  ALDFLEET_DASHBOARD_URL: https://fleet.office.internal
+```
+
 Example:
 
 ```bash

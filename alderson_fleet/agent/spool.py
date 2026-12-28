@@ -128,8 +128,9 @@ class Spool:
         return cut
 
     # -- FIM baseline -----------------------------------------------------
-    def fim_rows(self) -> dict[str, dict]:
-        rows = self.conn().execute("SELECT path, sha256, size, mode, uid, gid, mtime FROM fim").fetchall()
+    def fim_rows(self, path: str | None = None) -> dict[str, dict]:
+        sql = "SELECT path, sha256, size, mode, uid, gid, mtime FROM fim"
+        rows = self.conn().execute(*((sql,) if path is None else (sql + " WHERE path = ?", (path,)))).fetchall()
         return {
             r[0]: {"path": r[0], "sha256": r[1], "size": r[2], "mode": r[3], "uid": r[4], "gid": r[5], "mtime": r[6]}
             for r in rows

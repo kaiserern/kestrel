@@ -12,6 +12,7 @@ paused for longer than the TTL).
 from __future__ import annotations
 
 import asyncio
+import logging
 import socket
 
 from .. import __version__
@@ -112,8 +113,8 @@ async def heartbeat_loop(store: Store, settings: Settings, node_id: str | None =
             await asyncio.to_thread(heartbeat, store, settings, node_id)
         except asyncio.CancelledError:
             raise
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as exc:  # noqa: BLE001
+            logging.getLogger(__name__).warning("manager heartbeat failed: %s", exc)
         await asyncio.sleep(interval)
 
 

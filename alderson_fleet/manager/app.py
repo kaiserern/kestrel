@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 import csv
-import gzip
 import io
 import asyncio
 import json
+import logging
+import zlib
 from datetime import timedelta
 from pathlib import Path
 from typing import Annotated
@@ -29,6 +30,8 @@ from .security import ROLES
 
 TEMPLATES_DIR = Path(__file__).resolve().parent.parent / "dashboard" / "templates"
 STATIC_DIR = Path(__file__).resolve().parent.parent / "dashboard" / "static"
+MAX_BODY = 8 * 1024 * 1024
+log = logging.getLogger(__name__)
 ROLE_RANK = {"viewer": 0, "analyst": 1, "admin": 2}
 
 
@@ -42,7 +45,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
     sidecar = sidecar or Sidecar(urls=settings.sidecar_urls or [settings.sidecar_url], tenant=settings.tenant)
     agent_svc.ensure_default_group(store)
 
-    app = FastAPI(title="Alderson Fleet", version=__version__, docs_url=None, redoc_url=None)
+    app = FastAPI(title="Alderson Fleet", version=__version__, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.settings = settings
     app.state.store = store
     app.state.sidecar = sidecar
@@ -57,7 +60,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
         try:
             cluster_svc.register_node(store, settings, node_id)
         except Exception:  # noqa: BLE001 - a DB that is not migrated yet must not kill startup
-            pass
+            log.exception("could not register this manager node")
         app.state.background_tasks.append(asyncio.create_task(cluster_svc.heartbeat_loop(store, settings, node_id)))
         if settings.scheduler_enabled:
             app.state.background_tasks.append(asyncio.create_task(scheduler_svc.scheduler_loop(store, settings, node_id)))
@@ -70,8 +73,8 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
         if node_id:
             try:
                 cluster_svc.release_scheduler_lease(store, node_id)
-            except Exception:  # noqa: BLE001
-                pass
+            except Exception as exc:  # noqa: BLE001
+                log.warning("scheduler lease not released: %s", exc)
 
     templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
 
@@ -167,9 +170,10 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
         return agent
 
     def client_ip(request: Request) -> str:
+        # last entry: the one our nginx added. Earlier entries are whatever the client sent.
         forwarded = request.headers.get("x-forwarded-for", "")
         if forwarded:
-            return forwarded.split(",")[0].strip()
+            return forwarded.split(",")[-1].strip()
         return request.client.host if request.client else ""
 
     # ------------------------------------------------------------------ agent API
@@ -178,11 +182,16 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
         return {"status": "ok", "service": "alderson-fleet-manager", "version": __version__, "time": utcnow().isoformat()}
 
     @app.get("/readyz")
-    def readyz():
+    def readyz(request: Request):
         try:
             store.scalar("SELECT 1")
-        except Exception as exc:  # noqa: BLE001
-            return JSONResponse({"status": "error", "db": str(exc)[:200]}, status_code=503)
+        except Exception:  # noqa: BLE001
+            log.exception("readyz: database check failed")
+            return JSONResponse({"status": "error", "db": "error"}, status_code=503)
+        # Node names, worker URLs and versions only for a direct (loopback) call or a signed-in
+        # user; nginx always sets X-Forwarded-For, so the internet gets the status only.
+        if request.headers.get("x-forwarded-for") and not current_user(request):
+            return JSONResponse({"status": "ok", "db": "ok"})
         sc = sidecar.health()
         try:
             node_id = getattr(app.state, "node_id", "") or cluster_svc.node_identity(settings)
@@ -229,15 +238,18 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
 
     @app.post("/v1/tasks/{task_id}/result")
     def agent_task_result(task_id: int, payload: dict, agent: dict = Depends(agent_auth)):
-        ok = agent_svc.finish_task(store, agent["agent_id"], task_id, str(payload.get("status") or "failed"), payload.get("result"))
+        result = payload.get("result")
+        result = result if isinstance(result, dict) else {}
+        ok = agent_svc.finish_task(store, agent["agent_id"], task_id, str(payload.get("status") or "failed"), result)
         store.execute("UPDATE agents SET last_seen_at = now() WHERE agent_id = %s", (agent["agent_id"],))
-        if payload.get("type") == "active_response":
+        action_id = str(result.get("response_action_id") or "")
+        if payload.get("type") == "active_response" and action_id.isdecimal() and len(action_id) < 19:
             store.execute(
                 "UPDATE response_actions SET status = %s, detail = %s WHERE id = %s AND agent_id = %s",
                 (
                     "executed" if payload.get("status") == "done" else "failed",
-                    json.dumps(payload.get("result") or {})[:2000],
-                    int((payload.get("result") or {}).get("response_action_id") or 0),
+                    json.dumps(result)[:2000],
+                    int(action_id),
                     agent["agent_id"],
                 ),
             )
@@ -246,13 +258,20 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
     async def _read_json(request: Request) -> dict:
         body = await request.body()
         if request.headers.get("content-encoding", "") == "gzip":
-            body = gzip.decompress(body)
-        if len(body) > 8 * 1024 * 1024:
+            try:
+                # stops at the limit, so a small gzip bomb cannot fill the memory
+                body = zlib.decompressobj(wbits=31).decompress(body, MAX_BODY + 1)
+            except zlib.error:
+                raise HTTPException(status_code=400, detail="invalid gzip body")
+        if len(body) > MAX_BODY:
             raise HTTPException(status_code=413, detail="body terlalu besar")
         try:
-            return json.loads(body.decode("utf-8"))
+            payload = json.loads(body.decode("utf-8"))
         except Exception as exc:  # noqa: BLE001
             raise HTTPException(status_code=400, detail=f"invalid json: {exc}")
+        if not isinstance(payload, dict):
+            raise HTTPException(status_code=400, detail="body must be a JSON object")
+        return payload
 
     @app.post("/v1/ingest")
     async def ingest_route(request: Request, agent: dict = Depends(agent_auth)):
@@ -293,7 +312,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
     def login_page(request: Request, next: str = "/fleet"):
         pre = security.token(16)
         resp = templates.TemplateResponse(request, "login.html", {"error": "", "next": next, "precsrf": pre})
-        resp.set_cookie("alfleet_precsrf", pre, max_age=600, httponly=True, samesite="lax")
+        resp.set_cookie("alfleet_precsrf", pre, max_age=600, httponly=True, samesite="lax", secure=settings.cookie_secure)
         return resp
 
     @app.post("/login")
@@ -302,9 +321,8 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
         cookie_pre = request.cookies.get("alfleet_precsrf", "")
         if not cookie_pre or not security.hmac.compare_digest(cookie_pre, precsrf):
             return RedirectResponse("/login?e=csrf", status_code=303)
-        row = store.query_one("SELECT id, username, password_hash, role, disabled FROM users WHERE username = %s", (username,))
-        if not row or row["disabled"] or not security.verify_password(password, row["password_hash"]):
-            log_action(store, "login.failed", actor=username, ip=client_ip(request), object="session")
+        row = security.check_login(store, username, password, client_ip(request))
+        if not row:
             return RedirectResponse("/login?e=1", status_code=303)
         raw, _csrf = security.create_session(store, row["id"], ip=client_ip(request), user_agent=request.headers.get("user-agent", ""))
         store.execute("UPDATE users SET last_login_at = now() WHERE id = %s", (row["id"],))
@@ -656,10 +674,11 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
             )
         if note.strip():
             store.execute("UPDATE alerts SET notes = notes || %s WHERE id = %s", ("\n" + note.strip(), alert_id))
-        if action == "false_positive" and row["case_id"]:
+        delta = (row["status"] == "false_positive") - (new_status == "false_positive")
+        if delta and row["case_id"]:
             store.execute(
-                "UPDATE cases SET alert_count = GREATEST(alert_count - 1, 0), updated_at = now() WHERE id = %s",
-                (row["case_id"],),
+                "UPDATE cases SET alert_count = GREATEST(alert_count + %s, 0), updated_at = now() WHERE id = %s",
+                (delta, row["case_id"]),
             )
         log_action(store, f"alert.{action}", actor=user["username"], ip=client_ip(request), object=str(alert_id),
                    detail={"from": row["status"], "to": new_status})
@@ -799,7 +818,9 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
     # ------------------------------------------------------------------ settings / admin
     @app.get("/settings", response_class=HTMLResponse)
     def settings_page(request: Request):
-        user = require_page_user(request)
+        return _settings_view(request)
+
+    def _settings_view(request: Request, new_token: str = "", new_secret: str = "") -> HTMLResponse:
         groups = store.query("SELECT name, config, updated_at FROM groups ORDER BY name")
         tokens = store.query(
             "SELECT id, group_name, created_by, created_at, expires_at, used_at, used_by FROM enroll_tokens "
@@ -813,12 +834,12 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
             "restore_ok": store.get_meta("last_restore_drill_ok"),
             "restore_ts": store.get_meta("last_restore_drill_ts"),
             "retention": store.get_meta("last_retention_ts"),
-            "new_token": request.query_params.get("new_token", ""),
-            "new_secret": request.query_params.get("new_secret", ""),
+            "new_token": new_token,
+            "new_secret": new_secret,
             "last_digest": store.get_meta("last_digest_ts"),
         }
         manager_url = settings.dashboard_url.strip() or str(request.base_url).rstrip("/")
-        token_placeholder = request.query_params.get("new_token", "") or "<TOKEN>"
+        token_placeholder = new_token or "<TOKEN>"
         install_cmd = (
             "git clone https://github.com/kaiserern/alderson-fleet.git && cd alderson-fleet\n"
             "sudo bash deploy/install-agent.sh \\\n"
@@ -830,7 +851,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
         if manager_url.startswith("https://"):
             ca_hint = ("Self-signed certificate: copy /etc/pki/tls/certs/fleet.crt from this host to "
                        "the VM and add --ca-bundle fleet.crt to the command above.")
-        return page(
+        resp = page(
             request,
             "settings.html",
             {
@@ -849,6 +870,8 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
                 "wazuh_api_port": settings.wazuh_api_port,
             },
         )
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
 
     @app.post("/settings/token")
     def settings_token(request: Request, group: str = Form("default"), ttl_hours: int = Form(24), csrf: str = Form("")):
@@ -856,7 +879,8 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
         check_csrf(request, user, csrf)
         require_role(user, "admin")
         out = agent_svc.create_enroll_token(store, group_name=group or "default", created_by=user["username"], ttl_hours=max(1, min(ttl_hours, 168)))
-        return RedirectResponse(f"/settings?new_token={out['token']}#enroll-token", status_code=303)
+        # rendered here, not passed in a redirect URL: those end up in access logs and history
+        return _settings_view(request, new_token=out["token"])
 
     @app.post("/settings/group")
     def settings_group(request: Request, group: str = Form(...), config_text: str = Form(""), csrf: str = Form("")):
@@ -918,7 +942,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
         check_csrf(request, user, csrf)
         require_role(user, "admin")
         secret = agent_svc.rotate_secret(store, agent_id, actor=user["username"], ip=client_ip(request))
-        return RedirectResponse(f"/hosts/{agent_id}?notice=new+secret+issued&new_secret={secret}", status_code=303)
+        return _settings_view(request, new_secret=secret)
 
     @app.post("/settings/maintenance")
     def settings_maintenance(request: Request, action: str = Form(...), csrf: str = Form("")):
@@ -931,15 +955,17 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
         if action == "backup":
             try:
                 out = maintenance.backup_now(settings)
-            except Exception as exc:  # noqa: BLE001
-                return RedirectResponse(f"/settings?error=backup+failed:+{str(exc)[:150]}", status_code=303)
+            except Exception:  # noqa: BLE001
+                log.exception("backup failed")
+                return RedirectResponse("/settings?error=backup+failed,+see+the+manager+log", status_code=303)
             log_action(store, "backup.run", actor=user["username"], ip=client_ip(request), object=out["file"])
             return RedirectResponse(f"/settings?notice=backup+ok+{out['bytes']}+bytes", status_code=303)
         if action == "restore_drill":
             try:
                 out = maintenance.restore_drill(settings)
-            except Exception as exc:  # noqa: BLE001
-                return RedirectResponse(f"/settings?error=restore+failed:+{str(exc)[:150]}", status_code=303)
+            except Exception:  # noqa: BLE001
+                log.exception("restore drill failed")
+                return RedirectResponse("/settings?error=restore+failed,+see+the+manager+log", status_code=303)
             log_action(store, "restore.drill", actor=user["username"], ip=client_ip(request), object=out["dump"],
                        detail={"match": out["match"]})
             return RedirectResponse(f"/settings?notice=restore+drill+match={out['match']}", status_code=303)
@@ -1007,8 +1033,8 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
 
         try:
             addr = ipaddress.ip_address(target.strip())
-            if not addr.is_global:
-                raise ValueError("not a public IP")
+            if addr.version != 4 or not addr.is_global:  # the agent's nft set is ipv4_addr
+                raise ValueError("only public IPv4 addresses can be blocked")
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=f"invalid target: {exc}")
         action = store.insert(

@@ -6,7 +6,6 @@ Wants=network-online.target
 [Service]
 Type=simple
 User=nobody
-Group=nogroup
 WorkingDirectory=/opt/alderson
 ExecStart=/opt/alderson/venv/bin/alderson-serve --bundle /opt/alderson/models/alderson/onnx --host 127.0.0.1 --port %i --threads 2
 Restart=on-failure

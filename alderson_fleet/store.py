@@ -94,6 +94,9 @@ class Store:
                     c.execute("INSERT INTO schema_migrations(version) VALUES (%s)", (path.name,))
                     c.commit()
                     applied.append(path.name)
+            except Exception:
+                c.rollback()  # else the unlock fails on the aborted transaction and hides this error
+                raise
             finally:
                 c.execute("SELECT pg_advisory_unlock(hashtext('alderson_fleet_migrate'))")
                 c.commit()

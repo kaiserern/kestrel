@@ -18,8 +18,9 @@ def cmd_agent(args) -> int:
     cfg = AgentConfig.load(args.config)
     if args.manager:
         cfg.manager_url = args.manager
-    if args.token:
-        cfg.enroll_token = args.token
+    token = args.token or os.environ.get("ALDFLEET_ENROLL_TOKEN")  # env: not visible in ps
+    if token:
+        cfg.enroll_token = token
     if args.site:
         cfg.site = args.site
     if args.host:
@@ -85,6 +86,9 @@ def cmd_manager(args) -> int:
     if args.subcommand == "create-admin":
         from .manager import security
 
+        if args.if_absent and store.query_one("SELECT 1 FROM users WHERE username = %s", (args.username.lower(),)):
+            print(json.dumps({"username": args.username.lower(), "unchanged": True}))
+            return 0
         password = os.environ.get("ALDFLEET_ADMIN_PASSWORD") or args.password
         if not password:
             print("set ALDFLEET_ADMIN_PASSWORD or pass --password", file=sys.stderr)
@@ -192,6 +196,7 @@ def main(argv: list[str] | None = None) -> int:
                        help="also serve the Wazuh-compatible API on this port (0 = ALDFLEET_WAZUH_API_PORT)")
     p_mgr.add_argument("--username", default="admin")
     p_mgr.add_argument("--password", default="")
+    p_mgr.add_argument("--if-absent", action="store_true", help="create-admin: keep an existing user's password")
     p_mgr.add_argument("--keep", type=int, default=7)
     p_mgr.add_argument("--dump", default="")
     p_mgr.add_argument("--group", default="default")

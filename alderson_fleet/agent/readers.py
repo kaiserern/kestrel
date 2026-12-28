@@ -19,42 +19,71 @@ def _decode_line(raw: bytes, maxlen: int = MAX_LINE_BYTES) -> str:
     return text.rstrip("\r\n")[:maxlen]
 
 
-def read_new_lines(spool: Spool, path: str, max_bytes: int = 2_000_000, max_lines: int = 1000) -> list[str]:
-    """Read appended lines from a log file, tracking inode+offset in spool state."""
+def _read_chunk(path: str, offset: int, max_bytes: int, max_lines: int, final: bool = False) -> tuple[list[str], int]:
+    """Read up to max_lines whole lines from offset; the returned offset covers only what was consumed."""
+    with open(path, "rb") as fh:
+        fh.seek(offset)
+        data = fh.read(max_bytes)
+    # keep an incomplete last line for the next poll, unless nothing more will be
+    # appended (rotated file) or one line alone fills the whole buffer
+    cut = data.rfind(b"\n") + 1
+    if len(data) < max_bytes and final or len(data) == max_bytes and not cut:
+        cut = len(data)
+    raw = data[:cut].splitlines(keepends=True)[:max_lines]
+    lines = [_decode_line(x) for x in raw]
+    return [x for x in lines if x.strip()], offset + sum(len(x) for x in raw)
+
+
+def _rotated_path(path: str, inode: int) -> str | None:
+    """Where logrotate/docker moved the file we were reading (secure.1, secure-20261228, ...)."""
+    # ponytail: a file already compressed or moved to another directory is not followed;
+    # use delaycompress, or read .gz here if that ever matters
+    stem = os.path.basename(path).split(".")[0]
+    try:
+        with os.scandir(os.path.dirname(path) or ".") as entries:
+            for entry in entries:
+                if entry.name.startswith(stem) and entry.path != path and entry.stat().st_ino == inode:
+                    return entry.path
+    except OSError:
+        pass
+    return None
+
+
+def read_new_lines(spool: Spool, path: str, max_bytes: int = 2_000_000, max_lines: int = 10_000) -> list[str]:
+    """Read appended lines from a log file, tracking inode+offset in spool state.
+
+    At most max_lines per call; the rest stays for the next poll, nothing is skipped.
+    """
     key = f"off:{path}"
     try:
         st = os.stat(path)
     except OSError:
         return []
-    saved = spool.get_state(key)
-    inode, offset = (None, 0)
-    if saved:
-        try:
-            parsed = json.loads(saved)
-            inode, offset = parsed.get("ino"), int(parsed.get("off", 0))
-        except Exception:
-            inode, offset = None, 0
-    if inode != st.st_ino or st.st_size < offset:
-        offset = 0  # rotated or truncated
-    if st.st_size == offset:
-        return []
-    to_read = min(max_bytes, st.st_size - offset)
+    inode, offset = None, 0
     try:
-        with open(path, "rb") as fh:
-            fh.seek(offset)
-            data = fh.read(to_read)
+        parsed = json.loads(spool.get_state(key) or "{}")
+        inode, offset = parsed.get("ino"), int(parsed.get("off", 0))
+    except Exception:
+        pass
+    try:
+        if inode is None:
+            offset = max(0, st.st_size - max_bytes)  # first sight: recent history only
+        elif inode != st.st_ino:
+            old = _rotated_path(path, inode)
+            if old:
+                lines, new_offset = _read_chunk(old, offset, max_bytes, max_lines, final=True)
+                if new_offset > offset:
+                    spool.set_state(key, json.dumps({"ino": inode, "off": new_offset}))
+                    return lines
+            offset = 0
+        elif st.st_size < offset:
+            offset = 0  # truncated
+        lines, new_offset = _read_chunk(path, offset, max_bytes, max_lines)
     except OSError:
         return []
-    new_offset = offset + len(data)
-    if b"\n" in data and not data.endswith(b"\n"):
-        # keep the incomplete last line for the next poll
-        cut = data.rfind(b"\n") + 1
-        new_offset = offset + cut
-        data = data[:cut]
-    spool.set_state(key, json.dumps({"ino": st.st_ino, "off": new_offset}))
-    lines = [_decode_line(x) for x in data.splitlines()]
-    lines = [x for x in lines if x.strip()]
-    return lines[-max_lines:]
+    if inode != st.st_ino or new_offset != offset or offset == 0:
+        spool.set_state(key, json.dumps({"ino": st.st_ino, "off": new_offset}))
+    return lines
 
 
 def tail_files(spool: Spool, patterns: list[str], kind: str = "file") -> list[dict]:
@@ -71,7 +100,8 @@ def tail_files(spool: Spool, patterns: list[str], kind: str = "file") -> list[di
 
 
 def tail_docker(spool: Spool) -> list[dict]:
-    patterns = ["/var/lib/docker/containers/*/*-json.log", "/var/lib/docker/containers/*/*-json.log.*"]
+    # rotated *-json.log.1 is finished by read_new_lines; globbing it too would send it twice
+    patterns = ["/var/lib/docker/containers/*/*-json.log"]
     events = []
     for pattern in patterns:
         for path in sorted(glob.glob(pattern)):

@@ -21,9 +21,8 @@ do
 done
 
 if [ -n "${ALDFLEET_ADMIN_PASSWORD:-}" ]; then
-  python -m alderson_fleet manager create-admin \
-    --username "${ALDFLEET_ADMIN_USER:-admin}" \
-    --password "${ALDFLEET_ADMIN_PASSWORD}"
+  python -m alderson_fleet manager create-admin --if-absent \
+    --username "${ALDFLEET_ADMIN_USER:-admin}"   # password comes from the environment
 fi
 
 exec python -m alderson_fleet manager run --host 0.0.0.0 --port "${ALDFLEET_HTTP_PORT:-8100}"

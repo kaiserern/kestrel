@@ -188,11 +188,9 @@ def create_wazuh_app(settings: Settings, store: Store) -> FastAPI:
             username, password = base64.b64decode(auth.split(" ", 1)[1]).decode().split(":", 1)
         except Exception:  # noqa: BLE001
             return err(401, "Unauthorized", "Malformed Basic credentials")
-        row = store.query_one(
-            "SELECT id, username, password_hash, role, disabled FROM users WHERE username = %s",
-            (username.strip().lower(),),
-        )
-        if not row or row["disabled"] or not security.verify_password(password, row["password_hash"]):
+        row = security.check_login(store, username.strip().lower(), password,
+                                   request.client.host if request.client else "")
+        if not row:
             return err(401, "Unauthorized", "Invalid credentials")
         token = issue_token(jwt_secret(store, settings), row)
         if raw:
@@ -280,7 +278,7 @@ def create_wazuh_app(settings: Settings, store: Store) -> FastAPI:
         user, failure = guard(authorization)
         if failure:
             return failure
-        rows = store.query("SELECT os_family, count(*) AS n FROM agents GROUP BY os_family ORDER BY n DESC")
+        rows = store.query("SELECT os_family, count(*) AS n FROM agents GROUP BY os_family ORDER BY n DESC, os_family = '', os_family")
         return ok([{"os": r["os_family"] or "unknown", "count": int(r["n"])} for r in rows],
                   message="Summary of agents by OS was returned")
 
@@ -307,7 +305,7 @@ def create_wazuh_app(settings: Settings, store: Store) -> FastAPI:
         )
         items = [
             {"name": r["name"], "count": int(r["n"]), "merged_summary": {"all": int(r["n"])},
-             "config_summary": {k: (v if not isinstance(v, dict) else ",".join(v) if all(isinstance(x, str) for x in v.values()) else str(v))
+             "config_summary": {k: (v if not isinstance(v, dict) else ",".join(v.values()) if all(isinstance(x, str) for x in v.values()) else str(v))
                                 for k, v in (r["config"] or {}).items()}}
             for r in rows
         ]

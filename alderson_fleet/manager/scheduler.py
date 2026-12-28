@@ -10,6 +10,7 @@ defaults (``ALDFLEET_DIGEST_TIME`` / ``ALDFLEET_RETENTION_TIME``).
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
 from datetime import datetime
 
@@ -131,5 +132,5 @@ async def scheduler_loop(store: Store, settings: Settings, node_id: str | None =
         except asyncio.CancelledError:
             raise
         except Exception:  # noqa: BLE001 - keep the loop alive; errors stay in the log
-            pass
+            logging.getLogger(__name__).exception("scheduler tick failed")
         await asyncio.sleep(interval)

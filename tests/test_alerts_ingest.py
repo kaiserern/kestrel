@@ -157,6 +157,22 @@ def test_sidecar_ok_meta_is_throttled_per_request(store, settings, fake_sidecar)
     assert store.get_meta("sidecar_last_ok_ts") == first
 
 
+def test_critical_bypasses_cap_and_capped_alert_starts_no_cooldown(store, settings):
+    from alderson_fleet.manager.alerts import create_alert
+    aid = _agent(store, settings, host="vm-office-13")
+    for i in range(settings.max_alerts_per_min):
+        store.execute(
+            "INSERT INTO alerts(agent_id, tier, severity, category, dedupe_key, title) "
+            "VALUES (%s, 'incident_page', 'HIGH', 'auth', %s, %s)",
+            (aid, f"crit{i}", f"filler {i}"),
+        )
+    base = {"agent_id": aid, "category": "auth", "entity_id": "203.0.113.50", "title": "x"}
+    high = {**base, "severity": "HIGH", "dedupe_key": f"{aid}|high"}
+    assert create_alert(store, settings, {**base, "severity": "CRITICAL", "dedupe_key": f"{aid}|crit"})
+    assert create_alert(store, settings, high) is None
+    store.execute("UPDATE alerts SET created_at = now() - interval '2 minutes' WHERE agent_id = %s", (aid,))
+    assert create_alert(store, settings, high)
+
 def test_rate_cap_is_per_agent_not_fleet_wide(store, settings, fake_sidecar):
     """One noisy host must not starve every other host's alerts."""
     noisy = _agent(store, settings, host="vm-office-11")

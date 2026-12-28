@@ -4,20 +4,17 @@
   become: true
   vars:
     repo_src: "{{ playbook_dir }}/../.."
-    required_python: "3.11"
-    aldfleet_src_archive: "/tmp/alderson-fleet-src.tgz"
   tasks:
-    - name: Check python version
-      ansible.builtin.command: "{{ aldfleet_python_bin }} -c 'import sys; assert sys.version_info[:2] >= (3,11)'"
-      changed_when: false
-
     - name: Install OS packages (venv + pg client)
       ansible.builtin.package:
         name:
-          - python3-venv
-          - postgresql-client
+          "{{ ['python3.12', 'python3.12-pip', 'postgresql'] if ansible_facts['os_family'] == 'RedHat'
+              else ['python3-venv', 'postgresql-client'] }}"
         state: present
-      failed_when: false   # package names differ between RHEL and Ubuntu; the venv step below still runs
+
+    - name: Check python version
+      ansible.builtin.command: "{{ aldfleet_python_bin }} -c 'import sys; assert sys.version_info[:2] >= (3,11)'"
+      changed_when: false
 
     - name: Create prefix directory
       ansible.builtin.file:
@@ -26,10 +23,20 @@
         mode: "0755"
       when: aldfleet_prefix != repo_src
 
+    - name: Temporary archive on the controller
+      ansible.builtin.tempfile:
+        suffix: .tgz
+      delegate_to: localhost
+      become: false
+      run_once: true
+      changed_when: false
+      register: aldfleet_src_archive
+      when: aldfleet_prefix != repo_src
+
     - name: Pack the source on the controller
       ansible.builtin.command: >
         tar --exclude=.venv --exclude=.git --exclude=__pycache__ --exclude=.pytest_cache
-        --exclude=.agents --exclude=.env.local -czf {{ aldfleet_src_archive }} -C {{ repo_src }} .
+        --exclude=.agents --exclude=.env.local --exclude=.env --exclude=deploy/docker/tls -czf {{ aldfleet_src_archive.path }} -C {{ repo_src }} .
       delegate_to: localhost
       become: false
       run_once: true
@@ -38,9 +45,9 @@
 
     - name: Copy source archive to prefix
       ansible.builtin.copy:
-        src: "{{ aldfleet_src_archive }}"
+        src: "{{ aldfleet_src_archive.path }}"
         dest: "{{ aldfleet_prefix }}/src.tgz"
-        mode: "0644"
+        mode: "0600"
       notify: restart manager
       when: aldfleet_prefix != repo_src
 
@@ -49,8 +56,19 @@
         src: "{{ aldfleet_prefix }}/src.tgz"
         dest: "{{ aldfleet_prefix }}/"
         remote_src: true
-        creates: "{{ aldfleet_prefix }}/alderson_fleet/version.py"
+        owner: root
+        group: root
       notify: restart manager
+      when: aldfleet_prefix != repo_src
+
+    - name: Remove the temporary archive
+      ansible.builtin.file:
+        path: "{{ aldfleet_src_archive.path }}"
+        state: absent
+      delegate_to: localhost
+      become: false
+      run_once: true
+      changed_when: false
       when: aldfleet_prefix != repo_src
 
     - name: Create venv + install requirements
@@ -59,15 +77,25 @@
         [ -x "{{ aldfleet_prefix }}/.venv/bin/python" ] || {{ aldfleet_python_bin }} -m venv "{{ aldfleet_prefix }}/.venv"
         "{{ aldfleet_prefix }}/.venv/bin/pip" install -q -r "{{ aldfleet_prefix }}/requirements.txt"
 
+    - name: Create service user
+      ansible.builtin.user:
+        name: alderson-fleet
+        system: true
+        create_home: false
+        home: /nonexistent
+        shell: /usr/sbin/nologin
+
     - name: Create dirs
       ansible.builtin.file:
-        path: "{{ item }}"
+        path: "{{ item.path }}"
         state: directory
-        mode: "0750"
+        owner: "{{ item.owner }}"
+        group: alderson-fleet
+        mode: "{{ item.mode }}"
       loop:
-        - "{{ aldfleet_env_dir | default('/etc/alderson-fleet') }}"
-        - "{{ aldfleet_backup_dir | default('/var/backups/alderson-fleet') }}"
-        - "{{ aldfleet_state_dir | default('/var/lib/alderson-fleet') }}"
+        - {path: "{{ aldfleet_env_dir | default('/etc/alderson-fleet') }}", owner: root, mode: "0750"}
+        - {path: "{{ aldfleet_backup_dir | default('/var/backups/alderson-fleet') }}", owner: alderson-fleet, mode: "0750"}
+        - {path: "{{ aldfleet_state_dir | default('/var/lib/alderson-fleet') }}", owner: root, mode: "1770"}
 
     - name: Write manager.env
       ansible.builtin.copy:
@@ -78,9 +106,14 @@
           ALDFLEET_SIDECAR_URL={{ aldfleet_sidecar_url }}
           ALDFLEET_SITE={{ aldfleet_site }}
           ALDFLEET_TENANT={{ aldfleet_tenant }}
-          ALDFLEET_EVENT_RETENTION_DAYS={{ aldfleet_event_retention_days | default(3) }}
-          ALDFLEET_ALERT_RETENTION_DAYS={{ aldfleet_alert_retention_days | default(180) }}
+          ALDFLEET_EVENT_RETENTION_DAYS={{ aldfleet_event_retention_days | default(365) }}
+          ALDFLEET_ALERT_RETENTION_DAYS={{ aldfleet_alert_retention_days | default(365) }}
           ALDFLEET_BACKUP_DIR={{ aldfleet_backup_dir | default('/var/backups/alderson-fleet') }}
+          ALDFLEET_STATE_DIR={{ aldfleet_state_dir | default('/var/lib/alderson-fleet') }}
+          {% for key, value in (aldfleet_extra_env | default({})).items() %}
+          {{ key }}={{ value }}
+          {% endfor %}
+      notify: restart manager
       no_log: true
 
     - name: Migrate schema and create admin
@@ -88,8 +121,11 @@
         set -e
         set -a; . {{ aldfleet_env_dir | default('/etc/alderson-fleet') }}/manager.env; set +a
         cd {{ aldfleet_prefix }}
-        ALDFLEET_ADMIN_PASSWORD="{{ aldfleet_admin_password }}" \
-          .venv/bin/python -m alderson_fleet manager create-admin --username admin
+        .venv/bin/python -m alderson_fleet manager create-admin --if-absent --username admin
+        if [ -f "$ALDFLEET_STATE_DIR/node_id" ]; then chown alderson-fleet: "$ALDFLEET_STATE_DIR/node_id"; fi
+      environment:
+        ALDFLEET_ADMIN_PASSWORD: "{{ aldfleet_admin_password }}"
+      no_log: true
       changed_when: true
 
     - name: Install systemd unit

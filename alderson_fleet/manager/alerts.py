@@ -65,7 +65,8 @@ def create_alert(store: Store, settings: Settings, alert: dict) -> int | None:
     read-then-write and several managers may ingest at once (HA). The lock used to
     be global, which serialised the whole fleet at ~15 requests/second — a per-key
     lock keeps dedupe and case creation correct while unrelated hosts ingest in
-    parallel. The per-minute cap (settings.max_alerts_per_min) is per agent and
+    parallel. CRITICAL alerts skip the per-minute cap (cooldown still applies). The
+    per-minute cap (settings.max_alerts_per_min) is per agent and
     counted outside the lock, so it is approximate by up to the number of in-flight
     transactions. The HTTP notification is sent after commit so a slow
     Telegram/Teams/SMTP call never holds the lock.
@@ -94,10 +95,11 @@ def create_alert(store: Store, settings: Settings, alert: dict) -> int | None:
             "SELECT count(*) AS n FROM alerts WHERE agent_id = %s AND created_at > now() - interval '60 seconds'",
             (alert["agent_id"],),
         ).fetchone()
-        if int((recent or {}).get("n") or 0) >= settings.max_alerts_per_min:
+        if severity != "CRITICAL" and int((recent or {}).get("n") or 0) >= settings.max_alerts_per_min:
             if dedupe_key:
+                # epoch, not now(): nothing was stored, so this must not start a cooldown
                 c.execute(
-                    "INSERT INTO alert_state(dedupe_key, last_alert_ts, suppressed) VALUES (%s, now(), 1) "
+                    "INSERT INTO alert_state(dedupe_key, last_alert_ts, suppressed) VALUES (%s, to_timestamp(0), 1) "
                     "ON CONFLICT (dedupe_key) DO UPDATE SET suppressed = alert_state.suppressed + 1",
                     (dedupe_key,),
                 )

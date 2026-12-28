@@ -58,6 +58,22 @@ def test_file_tailer_reads_appends_and_rotation(tmp_path):
     assert readers.read_new_lines(sp, str(log)) == ["rotated-1"]
 
 
+def test_file_tailer_loses_nothing_on_burst_or_rotation(tmp_path):
+    sp = Spool(str(tmp_path / "spool.db"))
+    log = tmp_path / "secure"
+    log.write_text("start\n")
+    assert readers.read_new_lines(sp, str(log)) == ["start"]
+    with open(log, "a") as fh:
+        fh.writelines(f"n{i}\n" for i in range(25))
+    got = readers.read_new_lines(sp, str(log), max_lines=10)
+    assert got == [f"n{i}" for i in range(10)]
+    # rotated with 15 lines unread: they come first, then the new file
+    log.rename(tmp_path / "secure-20261228")
+    log.write_text("fresh\n")
+    for _ in range(4):
+        got += readers.read_new_lines(sp, str(log), max_lines=10)
+    assert got == [f"n{i}" for i in range(25)] + ["fresh"]
+
 def test_tail_files_glob(tmp_path):
     sp = Spool(str(tmp_path / "spool.db"))
     sub = tmp_path / "logs"
@@ -323,6 +339,7 @@ def test_refresh_config_resets_sca_timer_when_policy_changes(tmp_path):
 def test_fim_periodic_scan_runs_without_inotify(monkeypatch, mode):
     class Watcher:
         wd_to_dir = {}
+        missed = 0
 
         def __init__(self, *_):
             if mode == "init_fails":

@@ -8,7 +8,9 @@ import shutil
 import subprocess
 import time
 from pathlib import Path
-from urllib.parse import urlparse, urlunparse
+
+import psycopg
+from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
 from ..config import Settings
 from ..store import Store, utcnow
@@ -49,8 +51,10 @@ def _pg_bin(name: str) -> str:
     found = shutil.which(name)
     if found:
         return found
-    for candidate in Path("/usr/lib/postgresql").glob(f"*/bin/{name}"):
-        return str(candidate)
+    # newest version first; Debian/Ubuntu path, then PGDG packages on RHEL
+    found_all = [*Path("/usr/lib/postgresql").glob(f"*/bin/{name}"), *Path("/usr").glob(f"pgsql-*/bin/{name}")]
+    if found_all:
+        return str(max(found_all, key=lambda p: int("".join(filter(str.isdigit, p.parts[-3])) or 0)))
     raise RuntimeError(f"{name} not found")
 
 
@@ -63,10 +67,18 @@ def backup_now(settings: Settings, keep: int = 7) -> dict:
     os.chmod(backup_dir, 0o700)
     stamp = time.strftime("%Y%m%d-%H%M%S")
     dump_path = backup_dir / f"alderson-fleet-{stamp}.dump"
-    subprocess.run(
-        [_pg_bin("pg_dump"), "--format=custom", "--no-owner", "--dbname", settings.dsn, "--file", str(dump_path)],
-        check=True, capture_output=True, text=True, timeout=1800, env={**os.environ, "PGPASSWORD": _password(settings.dsn)},
-    )
+    dsn, env = _cli_dsn(settings.dsn)
+    # Count and dump the same snapshot: the restore drill compares against these numbers,
+    # and rows keep arriving while the dump runs.
+    with psycopg.connect(settings.dsn) as snap:
+        snap.isolation_level = psycopg.IsolationLevel.REPEATABLE_READ
+        snapshot = snap.execute("SELECT pg_export_snapshot()").fetchone()[0]
+        counts = {t: snap.execute(f"SELECT count(*) FROM {t}").fetchone()[0] for t in RESTORE_TABLES}
+        subprocess.run(
+            [_pg_bin("pg_dump"), "--format=custom", "--no-owner", f"--snapshot={snapshot}", "--dbname", dsn,
+             "--file", str(dump_path)],
+            check=True, capture_output=True, text=True, timeout=1800, env=env,
+        )
     os.chmod(dump_path, 0o600)
     digest = hashlib.sha256(dump_path.read_bytes()).hexdigest()
     (backup_dir / (dump_path.name + ".sha256")).write_text(f"{digest}  {dump_path.name}\n")
@@ -84,9 +96,6 @@ def backup_now(settings: Settings, keep: int = 7) -> dict:
     store.set_meta("last_backup_ts", str(time.time()))
     store.set_meta("last_backup_file", str(dump_path))
     store.set_meta("last_backup_sha256", digest)
-    # Row counts at dump time: the restore drill compares against these, not against
-    # the live tables, which keep moving while the dump ages.
-    counts = {t: int(store.scalar(f"SELECT count(*) FROM {t}") or 0) for t in RESTORE_TABLES}
     store.set_meta("last_backup_counts", json.dumps({"file": str(dump_path), "counts": counts}))
     return {
         "file": str(dump_path),
@@ -97,15 +106,11 @@ def backup_now(settings: Settings, keep: int = 7) -> dict:
     }
 
 
-def _password(dsn: str) -> str:
-    parsed = urlparse(dsn)
-    return parsed.password or ""
-
-
-def _swap_db(dsn: str, dbname: str) -> str:
-    parsed = urlparse(dsn)
-    return urlunparse(parsed._replace(path="/" + dbname))
-
+def _cli_dsn(dsn: str) -> tuple[str, dict]:
+    """DSN without the password, plus an environment carrying it: arguments show up in ps."""
+    parts = conninfo_to_dict(dsn)
+    password = parts.pop("password", None)
+    return make_conninfo(**parts), {**os.environ, **({"PGPASSWORD": password} if password else {})}
 
 RESTORE_TABLES = ["agents", "events", "alerts", "cases", "sca_results", "fim_baseline", "vulns",
                   "inventory", "audit_log", "users"]
@@ -139,18 +144,15 @@ def restore_drill(settings: Settings, dump_path: str | None = None) -> dict:
     if not dump_path or not Path(dump_path).exists():
         raise RuntimeError("backup dump not found")
     scratch = f"alderson_fleet_restore_{int(time.time())}"
-    parsed = urlparse(settings.dsn)
-    admin_dsn = urlunparse(parsed._replace(path="/postgres"))
-    os.environ.setdefault("PGPASSWORD", _password(settings.dsn))
-    import psycopg
-
+    admin_dsn = make_conninfo(settings.dsn, dbname="postgres")
     with psycopg.connect(admin_dsn, autocommit=True) as admin:
         admin.execute(f'CREATE DATABASE "{scratch}"')
-    scratch_dsn = _swap_db(settings.dsn, scratch)
+    scratch_dsn = make_conninfo(settings.dsn, dbname=scratch)
+    cli_dsn, env = _cli_dsn(scratch_dsn)
     try:
         subprocess.run(
-            [_pg_bin("pg_restore"), "--no-owner", "--dbname", scratch_dsn, dump_path],
-            check=True, capture_output=True, text=True, timeout=1800,
+            [_pg_bin("pg_restore"), "--no-owner", "--dbname", cli_dsn, dump_path],
+            check=True, capture_output=True, text=True, timeout=1800, env=env,
         )
         scratch_store = Store(scratch_dsn)
         tables = RESTORE_TABLES

@@ -338,5 +338,9 @@ def evidence_csv(rows: list[dict]) -> str:
     buf = io.StringIO()
     writer = csv.DictWriter(buf, fieldnames=list(rows[0].keys()))
     writer.writeheader()
-    writer.writerows(rows)
+    # agent-supplied text must not run as a formula when the auditor opens this in Excel
+    writer.writerows(
+        {k: "'" + v if isinstance(v, str) and v.startswith(("=", "+", "-", "@", "\t", "\r")) else v for k, v in r.items()}
+        for r in rows
+    )
     return buf.getvalue()

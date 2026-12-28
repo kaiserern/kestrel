@@ -15,7 +15,7 @@ set -euo pipefail
 PREFIX=/opt/alderson-fleet-agent
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MANAGER_URL=""
-TOKEN=""
+TOKEN="${ALDFLEET_ENROLL_TOKEN:-}"   # the env variable keeps the token out of the process list
 HOSTNAME_ARG="$(hostname -s 2>/dev/null || hostname)"
 SITE="office"
 CA_BUNDLE=""
@@ -62,7 +62,10 @@ if [[ "$UNINSTALL" -eq 1 ]]; then
   systemctl disable --now "$UNIT" >/dev/null 2>&1 || true
   rm -f "/etc/systemd/system/$UNIT"
   systemctl daemon-reload
-  rm -rf "$PREFIX" "$STATE_DIR" "$LOG_DIR"
+  rm -rf "$PREFIX" "$LOG_DIR"
+  # the state dir is shared with a manager on the same host: remove only the agent's files
+  rm -f "$STATE_DIR"/spool.db*
+  rmdir "$STATE_DIR" 2>/dev/null || true
   rm -f "$CONFIG"
   if [[ "$PURGE" -eq 1 ]]; then rm -rf /root/.cache/trivy; fi
   echo "Done. The agent service, its files and its config are gone."
@@ -143,7 +146,8 @@ say ""
 say "[2/6] installing the agent into $PREFIX"
 install -d -m 0755 "$PREFIX"
 ( cd "$SRC" && tar --exclude=.venv --exclude=.git --exclude=__pycache__ --exclude=.pytest_cache \
-    --exclude=.env.local --exclude='*.pyc' --exclude=docs/screens --exclude=.agents -cf - . ) | ( cd "$PREFIX" && tar -xf - )
+    --exclude=.env.local --exclude=.env --exclude=deploy/docker/tls --exclude='*.pyc' --exclude=docs/screens --exclude=.agents -cf - . ) | \
+  ( cd "$PREFIX" && tar --no-same-owner --no-same-permissions -xf - )
 
 # ------------------------------------------------------------------ 3. venv
 say "[3/6] Python environment (isolated virtualenv, no system packages touched)"
@@ -156,10 +160,13 @@ fi
 
 # ------------------------------------------------------------------ 4. identity
 say "[4/6] state folders + enrollment"
-install -d -m 0750 "$(dirname "$CONFIG")" "$STATE_DIR" "$LOG_DIR"
+install -d /root/.cache/trivy   # writable path in the unit; systemd only maps it when it exists
+for d in "$(dirname "$CONFIG")" "$STATE_DIR" "$LOG_DIR"; do
+  [[ -d "$d" ]] || install -d -m 0750 "$d"   # keep the owner/mode a manager on this host has set
+done
 if [[ ! -f "$CONFIG" ]]; then
-  ( cd "$PREFIX" && .venv/bin/python -m alderson_fleet agent enroll --config "$CONFIG" \
-      --manager "$MANAGER_URL" --token "$TOKEN" --host "$HOSTNAME_ARG" --site "$SITE" \
+  ( umask 077; cd "$PREFIX" && ALDFLEET_ENROLL_TOKEN="$TOKEN" .venv/bin/python -m alderson_fleet agent enroll --config "$CONFIG" \
+      --manager "$MANAGER_URL" --host "$HOSTNAME_ARG" --site "$SITE" \
       --state-dir "$STATE_DIR" --log-dir "$LOG_DIR" \
       ${CA_BUNDLE:+--ca-bundle "$CA_BUNDLE"} )
   chmod 0600 "$CONFIG"

@@ -95,13 +95,13 @@ auditd, sudo and sshd.
    checked on the lab host; the ssh loop itself was not exercised against a remote VM).
    The first start runs SCA + inventory + Trivy on each host; a batch keeps that burst and
    the upload (27 chunks for 52k findings on a typical Ubuntu host) inside one manager.
-4. **Check after each batch**: `GET /readyz` (sidecar `avg_events_per_sec`, `worker_ok`),
+4. **Check after each batch**: `GET /readyz` on the manager host or while logged in (sidecar `avg_events_per_sec`, `worker_ok`),
    Overview → silent servers, and `SELECT count(*) FROM events WHERE ts > now() - interval '5 min'`.
 5. **Tune after a week of real traffic**: raise the interval on the noisiest group, add a
    second manager if p95 ingest stays above 2 s, then look at ruleset coverage per family
    rather than at the tool as a whole.
 6. **Watch the alert queue, not the raw count**: dedupe/cooldown is 10 min per
-   `agent|rule|entity` and the per-agent cap is 60 alerts/min (`max_alerts_per_min`). If a
+   `agent|rule|entity` and the per-agent cap is 60 alerts/min (`max_alerts_per_min`, CRITICAL exempt). If a
    rule family dominates the queue after a week, tighten its regex rather than raising the
    cap — a suppressed alert is invisible.
 
