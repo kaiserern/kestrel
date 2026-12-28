@@ -816,13 +816,19 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
             "new_secret": request.query_params.get("new_secret", ""),
             "last_digest": store.get_meta("last_digest_ts"),
         }
-        manager_url = settings.dashboard_url or "https://manager.example.internal"
+        manager_url = settings.dashboard_url.strip() or str(request.base_url).rstrip("/")
+        token_placeholder = request.query_params.get("new_token", "") or "<TOKEN>"
         install_cmd = (
+            "git clone https://github.com/kaiserern/alderson-fleet.git && cd alderson-fleet\n"
             "sudo bash deploy/install-agent.sh \\\n"
             f"  --manager-url {manager_url} \\\n"
-            "  --enroll-token <TOKEN> \\\n"
+            f"  --enroll-token '{token_placeholder}' \\\n"
             "  --host \"$(hostname -s)\""
         )
+        ca_hint = ""
+        if manager_url.startswith("https://"):
+            ca_hint = ("Self-signed certificate: copy /etc/pki/tls/certs/fleet.crt from this host to "
+                       "the VM and add --ca-bundle fleet.crt to the command above.")
         return page(
             request,
             "settings.html",
@@ -834,6 +840,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
                 "state": state,
                 "roles": ROLES,
                 "install_cmd": install_cmd,
+                "ca_hint": ca_hint,
                 "schedule": scheduler_svc.schedule_config(store, settings),
                 "cluster": cluster_svc.nodes(store, settings),
                 "cluster_leader": cluster_svc.scheduler_leader(store),

@@ -101,6 +101,13 @@ sudo bash deploy/install-agent.sh \
   --host "$(hostname -s)"
 ```
 
+For that URL to work from another VM the manager has to be reachable: run `install-all.sh` with
+`--domain fleet.office.internal` (nginx + HTTPS, self-signed certificate generated when none
+exists) or, on a pilot LAN only, bind the manager to all interfaces with `--listen 0.0.0.0`.
+With a self-signed certificate add `--ca-bundle fleet.crt` to the agent command (copy
+`/etc/pki/tls/certs/fleet.crt` from the manager host). Step-by-step, firewall ports and the
+per-OS CA trust commands: [docs/install.md §3.1](docs/install.md#31-make-the-manager-reachable-from-other-vms).
+
 What the installer does: checks the manager is reachable, builds an isolated virtualenv in `/opt/alderson-fleet-agent`, enrolls the agent (identity in `/etc/alderson-fleet/agent.json`, mode 0600), installs and starts **only** `alderson-fleet-agent.service`, then confirms the agent is sending data. It does not restart or edit any other unit, opens no port, installs no system package unless Python is missing, and keeps the existing identity when you run it again to upgrade.
 
 ```bash

@@ -26,6 +26,7 @@ sudo bash deploy/install-all.sh --admin-password 'AdminPassword12+' \
 | Flag | Default | Meaning |
 |---|---|---|
 | `--prefix` / `--port` | `/opt/alderson-fleet` / `8100` | manager path and port |
+| `--listen ADDR` | `127.0.0.1` | manager bind address; `0.0.0.0` exposes plain HTTP on the LAN and opens the port on an active firewall |
 | `--site` / `--tenant` | `office` / `fleet` | dashboard labels |
 | `--admin-user` / `--admin-password` | `admin` / – | dashboard admin (password required, 12+ chars with letters and digits) |
 | `--pg-dsn` | – | use an existing PostgreSQL instead of creating the local role/db |
@@ -38,7 +39,7 @@ sudo bash deploy/install-all.sh --admin-password 'AdminPassword12+' \
 | `--bundle-dir DIR` | – | local model bundle for air-gapped hosts (skips the HuggingFace pull) |
 | `--skip-sidecar` | off | manager only (events stay `tier=unscored`) |
 | `--skip-agent` | off | do not install the local agent on this host |
-| `--with-nginx` / `--domain NAME` | off | install nginx and proxy the dashboard on port 80 |
+| `--with-nginx --domain NAME` | off | nginx HTTPS reverse proxy: self-signed cert if none at `/etc/pki/tls/certs/fleet.crt`, `ALDFLEET_COOKIE_SECURE=1`, `ALDFLEET_DASHBOARD_URL`, firewall 80/443 (§3.1) |
 
 The sidecar entry point is `alderson-serve` (`pip install <upstream>/python`); the model
 bundle (`encoder.onnx`, `state_step.onnx`, tokenizer) comes from
@@ -206,15 +207,36 @@ curl -s -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:55000/agents?status=
 
 ## 3. Agent
 
-Create a one-time enrollment token in **Settings → Connect a server** (or `alderson-fleet manager token`). The token works once and expires after 24 hours by default.
+### 3.1 Make the manager reachable from other VMs
+
+The manager listens on `127.0.0.1:8100` by default, so agents on other hosts need one of these:
+
+- **HTTPS with nginx (recommended):** during `install-all.sh` pass `--domain fleet.office.internal` (or `--with-nginx --domain NAME` later). The script writes `/etc/nginx/conf.d/alderson-fleet.conf`, generates a self-signed certificate at `/etc/pki/tls/certs/fleet.crt` when none exists (`CN` + SAN = the domain and the host's LAN IP), sets `ALDFLEET_COOKIE_SECURE=1` and `ALDFLEET_DASHBOARD_URL=https://NAME`, reloads nginx and opens 80/443 on an active ufw/firewalld. Point the office DNS name at this host. With a real internal CA, put `fleet.crt` / `fleet.key` in the same paths first and the script leaves them alone.
+- **Plain HTTP on the LAN (test lab):** `--listen 0.0.0.0` makes the manager bind all interfaces on its port; the script opens that port on an active firewall and prints the `http://<lan-ip>:8100` URL. Anyone on that network can reach the dashboard and agent API, so use it for a pilot network only.
+
+Agents verify the server certificate. With the self-signed certificate, copy it to every agent VM and pass `--ca-bundle` (per host) — or trust it system-wide on each VM:
 
 ```bash
+sudo scp root@FLEET_HOST:/etc/pki/tls/certs/fleet.crt /usr/local/share/ca-certificates/fleet-ca.crt
+sudo update-ca-certificates          # Debian/Ubuntu;  RHEL: sudo cp fleet-crt /etc/pki/ca-trust/source/anchors/ && sudo update-ca-trust
+```
+
+### 3.2 Enroll the VM
+
+Create a one-time enrollment token in **Settings → Connect a server** (or `cd /opt/alderson-fleet && .venv/bin/python -m alderson_fleet manager token --ttl-hours 24 --group default`). The token works once and expires after 24 hours by default. The Settings page shows the command with this host's URL and the fresh token already filled in.
+
+```bash
+git clone https://github.com/kaiserern/alderson-fleet.git && cd alderson-fleet
 sudo bash deploy/install-agent.sh \
   --manager-url "https://fleet.office.internal" \
   --enroll-token "<TOKEN>" \
   --host "$(hostname -s)" --site office \
-  --ca-bundle /etc/pki/ca-trust/source/anchors/office-ca.crt   # only for an internal CA
+  --ca-bundle /etc/alderson-fleet/fleet-crt.pem       # only when the manager uses a self-signed / internal CA
 ```
+
+Verify from the dashboard: **Monitor → Agents** shows the new host online with a last check within a minute; on the VM, `systemctl is-active alderson-fleet-agent` and `journalctl -u alderson-fleet-agent -n 20` show the heartbeat. The message `the agent is sending data to the manager` at the end of the installer is the same check.
+
+Rolling it out to many VMs: `deploy/rollout-agents.sh` mints one token per host, copies the installer over SSH and runs it (dry-run by default — see its `--help`).
 
 The installer runs six steps and prints each one:
 

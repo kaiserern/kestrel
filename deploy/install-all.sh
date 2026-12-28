@@ -8,6 +8,7 @@
 # Optional flags:
 #   --prefix DIR            manager path            (default /opt/alderson-fleet)
 #   --port N                manager port            (default 8100)
+#   --listen ADDR           manager bind address    (default 127.0.0.1; use 0.0.0.0 for plain-HTTP LAN)
 #   --site NAME --tenant N  dashboard labels        (default office / fleet)
 #   --pg-dsn DSN            use an existing PostgreSQL DSN instead of the local
 #   --db-name NAME          local database name     (default alderson_fleet)
@@ -19,8 +20,9 @@
 #   --bundle-dir DIR        local model bundle (air-gapped; skips the HuggingFace pull)
 #   --skip-sidecar          manager only
 #   --skip-agent            do not install the agent on this host
-#   --with-nginx            install and configure the nginx reverse proxy
-#   --domain NAME           server_name for nginx (implies --with-nginx)
+#   --with-nginx --domain NAME   install nginx as an HTTPS reverse proxy; generates a
+#                                self-signed certificate when none exists, sets
+#                                ALDFLEET_COOKIE_SECURE / ALDFLEET_DASHBOARD_URL, opens 80/443
 #   -h, --help
 #
 # Re-running the script is safe: it reuses the existing database, env file,
@@ -30,6 +32,7 @@ set -euo pipefail
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PREFIX=/opt/alderson-fleet
 PORT=8100
+LISTEN=127.0.0.1
 SITE=office
 TENANT=fleet
 ADMIN_USER=admin
@@ -58,6 +61,7 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --prefix) PREFIX="$2"; shift 2;;
     --port) PORT="$2"; shift 2;;
+    --listen) LISTEN="$2"; shift 2;;
     --site) SITE="$2"; shift 2;;
     --tenant) TENANT="$2"; shift 2;;
     --admin-user) ADMIN_USER="$2"; shift 2;;
@@ -241,7 +245,8 @@ export ALDFLEET_SIDECAR_URL="${SIDECAR_URLS%%,*}"
 bash "$SRC/deploy/install-manager.sh" \
   --prefix "$PREFIX" --port "$PORT" --site "$SITE" --tenant "$TENANT" \
   --pg-dsn "$PG_DSN" --admin-user "$ADMIN_USER" --admin-password "$ADMIN_PASSWORD" \
-  --unit-name "$UNIT_NAME" --env-file "$ENV_FILE" --sidecar-url "$ALDFLEET_SIDECAR_URL"
+  --unit-name "$UNIT_NAME" --env-file "$ENV_FILE" --listen "$LISTEN" \
+  --sidecar-url "$ALDFLEET_SIDECAR_URL"
 
 if [[ "$SKIP_SIDECAR" -eq 0 ]]; then
   # install-manager.sh only writes the first sidecar URL; record the whole pool.
@@ -280,19 +285,55 @@ else
 fi
 
 # ----------------------------------------------------------------- 6. nginx
+LAN_IP="$(hostname -I 2>/dev/null | awk '{print $1}')"
+CERT=/etc/pki/tls/certs/fleet.crt
+KEY=/etc/pki/tls/private/fleet.key
 if [[ "$WITH_NGINX" -eq 1 ]]; then
-  log "6/7 nginx reverse proxy"
-  CONF=/etc/nginx/conf.d/alderson-fleet.conf
+  log "6/7 nginx reverse proxy (TLS)"
+  [[ "$DOMAIN" == "" ]] && die "--with-nginx needs --domain NAME (the certificate's hostname; use a real DNS name or the manager's IP)"
   [[ -d /etc/nginx/conf.d ]] || install -d -m 0755 /etc/nginx/conf.d
-  sed -e "s#proxy_pass http://127.0.0.1:8100#proxy_pass http://127.0.0.1:${PORT}#" \
-      -e "s#server_name _;#server_name ${DOMAIN:-_};#" \
-      -e "s#listen 80#listen 80#" \
-      "$SRC/deploy/nginx/alderson-fleet.conf" > "$CONF"
-  nginx -t >/dev/null 2>&1 && (systemctl enable --now nginx >/dev/null 2>&1; systemctl reload nginx || systemctl restart nginx) \
-    || die "nginx config test failed: nginx -t"
-  echo "nginx serves the dashboard on http://${DOMAIN:-<host-ip>}/ (TLS: see docs/install.md §2.1)"
+  install -d -m 0755 "$(dirname "$CERT")" "$(dirname "$KEY")"
+  if [[ ! -f "$CERT" || ! -f "$KEY" ]]; then
+    echo "no certificate at $CERT — generating a self-signed one for ${DOMAIN} (valid 825 days)"
+    openssl req -x509 -newkey rsa:2048 -sha256 -days 825 -nodes \
+      -keyout "$KEY" -out "$CERT" -subj "/CN=${DOMAIN}" \
+      -addext "subjectAltName=DNS:${DOMAIN}${LAN_IP:+,IP:${LAN_IP}}" >/dev/null 2>&1
+    chmod 600 "$KEY"; chmod 644 "$CERT"
+    SELF_SIGNED=1
+  fi
+  sed -e "s#proxy_pass http://alderson_fleet;#proxy_pass http://alderson_fleet;#" \
+      -e "s#server_name fleet.office.internal;#server_name ${DOMAIN};#g" \
+      -e "s#server 127.0.0.1:8100#server 127.0.0.1:${PORT}#" \
+      "$SRC/deploy/nginx/alderson-fleet.conf" > /etc/nginx/conf.d/alderson-fleet.conf
+  nginx -t >/dev/null 2>&1 || { nginx -t; die "nginx config test failed for /etc/nginx/conf.d/alderson-fleet.conf"; }
+  systemctl enable --now nginx >/dev/null 2>&1 || true
+  systemctl reload nginx 2>/dev/null || systemctl restart nginx
+  # Put the manager behind https for the dashboard and notifications.
+  "$PYTHON_BIN" - "$ENV_FILE" "https://${DOMAIN}" <<'PY'
+import sys
+path, base = sys.argv[1], sys.argv[2]
+kv = {}
+order = []
+for line in open(path).read().splitlines():
+    if "=" in line and line.split("=", 1)[0].isupper():
+        k, v = line.split("=", 1); kv[k] = v
+        if k not in order: order.append(k)
+kv["ALDFLEET_COOKIE_SECURE"] = "1"
+kv["ALDFLEET_DASHBOARD_URL"] = base
+open(path, "w").write("\n".join(f"{k}={kv[k]}" for k in order) + "\n")
+PY
+  systemctl restart "$UNIT_NAME" >/dev/null
+  for _ in $(seq 1 30); do curl -fsS --max-time 2 "http://127.0.0.1:${PORT}/healthz" >/dev/null 2>&1 && break; sleep 1; done
+  # Firewall: open 80/443 when a supported firewall is active.
+  if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "Status: active"; then
+    ufw allow 80/tcp >/dev/null; ufw allow 443/tcp >/dev/null; echo "ufw: allowed 80/tcp, 443/tcp"
+  elif command -v firewall-cmd >/dev/null && firewall-cmd --state >/dev/null 2>&1; then
+    firewall-cmd --permanent --add-service=http --add-service=https >/dev/null && firewall-cmd --reload >/dev/null
+    echo "firewalld: allowed http, https"
+  fi
+  echo "nginx: https://${DOMAIN}/ -> 127.0.0.1:${PORT}"
 else
-  log "6/7 nginx skipped (pass --with-nginx or --domain NAME)"
+  log "6/7 nginx skipped (pass --with-nginx --domain NAME to serve HTTPS)"
 fi
 
 # ---------------------------------------------------------------- 7. verify
@@ -309,7 +350,36 @@ print("db:", d.get("db"), "| sidecar:", d.get("sidecar"),
 code="$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:${PORT}/login")"
 echo "login page: HTTP $code"
 echo
-echo "Dashboard:   http://127.0.0.1:${PORT}/  (user: ${ADMIN_USER})"
+if [[ "$WITH_NGINX" -eq 1 ]]; then
+  MANAGER_URL="https://${DOMAIN}"
+  echo "Dashboard:   ${MANAGER_URL}/  (user: ${ADMIN_USER})"
+elif [[ "$LISTEN" == "127.0.0.1" ]]; then
+  MANAGER_URL="http://127.0.0.1:${PORT}"
+  echo "Dashboard:   ${MANAGER_URL}/  (user: ${ADMIN_USER})"
+else
+  MANAGER_URL="http://${LAN_IP:-<host-ip>}:${PORT}"
+  echo "Dashboard:   ${MANAGER_URL}/  (user: ${ADMIN_USER})"
+  if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "Status: active"; then
+    ufw allow "${PORT}/tcp" >/dev/null || true; echo "ufw: allowed ${PORT}/tcp"
+  elif command -v firewall-cmd >/dev/null && firewall-cmd --state >/dev/null 2>&1; then
+    firewall-cmd --permanent --add-port="${PORT}/tcp" >/dev/null && firewall-cmd --reload >/dev/null
+    echo "firewalld: allowed ${PORT}/tcp"
+  fi
+fi
 [[ "$SKIP_SIDECAR" -eq 0 ]] && echo "Sidecar pool: ${SIDECAR_URLS}"
-[[ "$WITH_NGINX" -eq 1 ]] && echo "nginx:       http://${DOMAIN:-<host-ip>}/"
+echo
+echo "Connect a server on another VM:"
+echo "  1. Dashboard -> Settings -> Connect a server -> Create token (one-time, default 24 h)"
+echo "     (CLI: cd ${PREFIX} && .venv/bin/python -m alderson_fleet manager token --ttl-hours 24)"
+echo "  2. On the VM:"
+echo "       git clone https://github.com/kaiserern/alderson-fleet.git && cd alderson-fleet"
+if [[ "$WITH_NGINX" -eq 1 ]]; then
+  echo "       scp root@$(hostname -s):${CERT} ./fleet-ca.crt    # self-signed certificate"
+  echo "       sudo bash deploy/install-agent.sh --manager-url ${MANAGER_URL} \\"
+  echo "         --enroll-token '<TOKEN>' --ca-bundle ./fleet-ca.crt --host \"\$(hostname -s)\""
+else
+  echo "       sudo bash deploy/install-agent.sh --manager-url ${MANAGER_URL} \\"
+  echo "         --enroll-token '<TOKEN>' --host \"\$(hostname -s)\""
+fi
+[[ "$WITH_NGINX" -eq 1 ]] && echo "  TLS: self-signed certificate at ${CERT} — pass it as --ca-bundle on every agent VM (or install it in their trust store)."
 echo "Done."

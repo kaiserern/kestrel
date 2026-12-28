@@ -16,6 +16,7 @@ TENANT="${ALDFLEET_TENANT:-fleet}"
 ADMIN_USER="admin"
 ADMIN_PASSWORD="${ALDFLEET_ADMIN_PASSWORD:-}"
 PORT="${ALDFLEET_PORT:-8100}"
+LISTEN="${ALDFLEET_LISTEN:-127.0.0.1}"
 UNIT_NAME="${ALDFLEET_UNIT_NAME:-alderson-fleet-manager}"
 ENV_FILE="${ALDFLEET_ENV_FILE:-/etc/alderson-fleet/manager.env}"
 WHEELS=""
@@ -31,6 +32,7 @@ while [[ $# -gt 0 ]]; do
     --admin-user) ADMIN_USER="$2"; shift 2;;
     --admin-password) ADMIN_PASSWORD="$2"; shift 2;;
     --port) PORT="$2"; shift 2;;
+    --listen) LISTEN="$2"; shift 2;;
     --unit-name) UNIT_NAME="$2"; shift 2;;
     --env-file) ENV_FILE="$2"; shift 2;;
     --wheels) WHEELS="$2"; shift 2;;
@@ -98,6 +100,7 @@ echo "[4/6] schema migration + admin user"
 
 echo "[5/6] systemd unit"
 sed -e "s#/root/src/alderson-fleet#$PREFIX#g" -e "s#--port 8100#--port $PORT#g" \
+  -e "s#--host 127.0.0.1#--host $LISTEN#g" \
   -e "s#/etc/alderson-fleet/manager.env#$ENV_FILE#g" \
   "$SRC/deploy/alderson-fleet-manager.service" > "/etc/systemd/system/${UNIT_NAME}.service"
 systemctl daemon-reload

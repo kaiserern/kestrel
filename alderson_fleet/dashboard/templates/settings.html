@@ -38,6 +38,7 @@
   </form>
 
   <pre class="code-block">{{ install_cmd }}</pre>
+  {% if ca_hint %}<p class="hint">{{ ca_hint }}</p>{% endif %}
 
   <div class="swipe" aria-hidden="true">swipe the table →</div>
   <div class="table-wrap" style="margin-top:16px">
