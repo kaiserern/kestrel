@@ -1,7 +1,8 @@
 {% extends "base.html" %}
 {% block title %}Alerts · Alderson Fleet{% endblock %}
+{% block module %}Alerts{% endblock %}
 {% block heading %}Alerts{% endblock %}
-{% block note %}<p class="note">{{ total }} alert{{ '' if total == 1 else 's' }} match this view, newest first. Decide on each one: acknowledge it, resolve it, or mark it as noise.</p>{% endblock %}
+{% block note %}<p class="note">{{ total }} alert{{ '' if total == 1 else 's' }} match this view, newest first. Acknowledge it, resolve it, or mark it as noise.</p>{% endblock %}
 
 {% block content %}
 <form method="get" action="/alerts" class="filter-row">
@@ -29,7 +30,7 @@
   <button class="btn btn-secondary" type="submit">Filter</button>
 </form>
 
-<section class="section" aria-label="Alerts">
+<section class="section-block" aria-label="Alerts"><div class="card">
   {% if not alerts %}
     <div class="empty">Nothing matches this filter. <a class="link" href="/alerts">Clear the filters</a> to see every alert.</div>
   {% else %}
@@ -75,5 +76,5 @@
   </nav>
   {% endif %}
   {% endif %}
-</section>
+</div></section>
 {% endblock %}

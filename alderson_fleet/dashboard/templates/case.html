@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block title %}Case #{{ case.id }} · Alderson Fleet{% endblock %}
+{% block module %}Case #{{ case.id }}{% endblock %}
 {% block heading %}Case #{{ case.id }}{% endblock %}
 {% block note %}<p class="note">{{ case.title }} · <a class="link" href="/hosts/{{ case.agent_id }}">{{ case.agent_id }}</a> · {{ case.alert_count }} alert{{ '' if case.alert_count == 1 else 's' }} · opened {{ case.created_at | ts }}</p>{% endblock %}
 
@@ -22,7 +23,7 @@
   <div class="fact"><span class="fact-label">Closed</span><span class="fact-value" style="font-size:13px">{{ case.resolved_at | ts if case.resolved_at else 'still open' }}{% if case.resolved_by %} · {{ case.resolved_by }}{% endif %}</span></div>
 </div>
 
-<section class="section" aria-label="Alerts in this case">
+<section class="section-block" aria-label="Alerts in this case"><div class="card">
   <div class="section-head">
     <h2>Alerts in this case</h2>
     <span class="section-meta">{{ alerts | length }}</span>
@@ -44,9 +45,9 @@
     {% endfor %}
   </ul>
   {% endif %}
-</section>
+</div></section>
 
-<section class="section" aria-label="Notes">
+<section class="section-block" aria-label="Notes"><div class="card">
   <div class="section-head"><h2>Notes</h2><span class="section-meta">{{ notes | length }}</span></div>
   <form method="post" action="/cases/{{ case.id }}/note" class="note-form">
     <input type="hidden" name="csrf" value="{{ csrf }}">
@@ -63,5 +64,5 @@
     <li class="row-item muted small">No notes yet. Write down what you checked so the next person does not repeat it.</li>
     {% endfor %}
   </ul>
-</section>
+</div></section>
 {% endblock %}

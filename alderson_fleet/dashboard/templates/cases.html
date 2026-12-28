@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block title %}Cases · Alderson Fleet{% endblock %}
+{% block module %}Cases{% endblock %}
 {% block heading %}Cases{% endblock %}
 {% block note %}<p class="note">A case gathers every alert about the same server and target while it is still open, so you can finish it in one place.</p>{% endblock %}
 
@@ -12,7 +13,7 @@
 {% endblock %}
 
 {% block content %}
-<section class="section" aria-label="Cases">
+<section class="section-block" aria-label="Cases"><div class="card">
   {% if not cases %}
     <div class="empty">No cases in this view. That is good news.</div>
   {% else %}
@@ -37,5 +38,5 @@
     {% endfor %}
   </ul>
   {% endif %}
-</section>
+</div></section>
 {% endblock %}

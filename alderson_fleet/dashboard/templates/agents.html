@@ -1,0 +1,84 @@
+{% extends "base.html" %}
+{% block title %}Agents · Alderson Fleet{% endblock %}
+{% block module %}Agents{% endblock %}
+{% block heading %}Agents{% endblock %}
+{% block note %}<p class="note">{{ summary.online }} reporting · {{ summary.offline }} silent · {{ summary.total }} total. Each row is one Linux server running the Alderson Fleet agent.</p>{% endblock %}
+{% block tools %}<a class="btn btn-primary" href="/settings#connect">Deploy a server</a>{% endblock %}
+
+{% block content %}
+<section class="kpi-grid" aria-label="Agent status">
+  <article class="kpi">
+    <div class="kpi-label">Reporting</div>
+    <div class="kpi-value text-good">{{ summary.online }} <small>of {{ summary.total }}</small></div>
+    <div class="meter"><span style="width: {{ (100 * summary.online / summary.total) if summary.total else 0 }}%"></span></div>
+  </article>
+  <article class="kpi">
+    <div class="kpi-label">Silent</div>
+    <div class="kpi-value {% if summary.offline %}text-bad{% endif %}">{{ summary.offline }}</div>
+    <div class="kpi-sub">no heartbeat within the allowed window</div>
+  </article>
+  <article class="kpi">
+    <div class="kpi-label">Alerts waiting for a decision</div>
+    <div class="kpi-value">{{ summary.alerts_new | num }}</div>
+    <div class="kpi-sub">{{ summary.alerts_24h | num }} arrived in the last 24 hours</div>
+  </article>
+  <article class="kpi">
+    <div class="kpi-label">Open vulnerability findings</div>
+    <div class="kpi-value">{{ summary.vulns_open | num }}</div>
+    <div class="kpi-sub">{% if summary.vulns_critical_high %}<span class="text-bad">{{ summary.vulns_critical_high | num }} critical or high</span>{% else %}none critical or high{% endif %}</div>
+  </article>
+</section>
+
+<section class="section-block" aria-label="Agents table">
+  <div class="section-label"><h2>Managed agents</h2><span class="section-sub">click a server name to open its page</span></div>
+  <div class="card">
+  {% if not agents %}
+    <div class="empty">No servers yet. <a class="link" href="/settings#connect">Create an enrollment token</a> and run the installer on the VM you want to watch.</div>
+  {% else %}
+  <div class="swipe" aria-hidden="true">swipe the table →</div>
+  <div class="table-wrap">
+    <table class="ledger-table">
+      <thead>
+        <tr>
+          <th>Server</th><th>Status</th><th>Group</th><th>OS</th><th>Last check</th>
+          <th class="num">Alerts</th><th>Checks passed</th><th class="num">Vulnerabilities</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for a in agents %}
+        <tr class="{{ 'is-quiet' if a.derived_status != 'online' }}">
+          <td class="cell-server">
+            <a href="/hosts/{{ a.agent_id }}">
+              <span class="host-name">{{ a.host }}</span>
+              <span class="host-id">{{ a.agent_id }}</span>
+            </a>
+          </td>
+          <td>
+            <span class="status">
+              <span class="dot {{ 'ok' if a.derived_status == 'online' else ('faint' if a.derived_status == 'offline' else 'off') }}" aria-hidden="true"></span>{{ 'reporting' if a.derived_status == 'online' else ('silent' if a.derived_status == 'offline' else 'removed') }}
+            </span>
+          </td>
+          <td class="mono small">{{ a.group_name }}</td>
+          <td class="mono small">{{ a.os_family }} {{ a.os_version }}</td>
+          <td class="mono small">{{ a.last_seen_at | ago }}</td>
+          <td class="num mono">{% if a.alerts_new %}<span class="text-warn">{{ a.alerts_new }}</span>{% else %}0{% endif %}</td>
+          <td>
+            {% if a.sca_score is not none %}
+              <div class="score">
+                <span class="score-bar"><span style="width: {{ a.sca_score }}%"></span></span>
+                <span class="mono small">{{ a.sca_score }}%</span>
+              </div>
+            {% else %}
+              <span class="muted small">no scan yet</span>
+            {% endif %}
+          </td>
+          <td class="num mono">{% if a.vulns_open %}{{ a.vulns_open | num }}{% if a.vulns_critical_high %} <span class="text-bad">({{ a.vulns_critical_high | num }} urgent)</span>{% endif %}{% else %}0{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+  </div>
+</section>
+{% endblock %}

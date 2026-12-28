@@ -209,7 +209,7 @@ alderson-fleet agent once --config /etc/alderson-fleet/agent.json --dry-run
 alderson-fleet agent once --config /etc/alderson-fleet/agent.json --vuln
 ```
 
-Dashboard pages: **Today** (what needs a look), **Alerts**, **Cases**, **Compliance**, **Audit log**, **Settings**.
+Dashboard pages: **Overview** (fleet health, severity findings, top-N cards, needs-attention queue), **Agents** (managed servers table), **Alerts**, **Cases**, **Compliance**, **Audit log**, **Settings**.
 
 ---
 

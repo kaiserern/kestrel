@@ -7,24 +7,40 @@
   <link rel="stylesheet" href="/static/console.css">
 </head>
 <body class="app">
+  <header class="topbar">
+    <a class="topbar-brand" href="/fleet" aria-label="Alderson Fleet home">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <span class="brand-text">
+        <span class="brand-name">Alderson Fleet</span>
+        <span class="brand-sub">{{ settings.site }} · {{ settings.tenant }}</span>
+      </span>
+    </a>
+    <div class="topbar-crumb" aria-label="Breadcrumb">
+      <span class="crumb-root">Home</span>
+      <span class="crumb-sep" aria-hidden="true">/</span>
+      <span class="crumb-current">{% block module %}Overview{% endblock %}</span>
+    </div>
+    <div class="topbar-right">
+      <span class="who"><span class="dot ok" aria-hidden="true"></span><strong>{{ user.username }}</strong> · {{ user.role | role_label }}</span>
+      <form method="post" action="/logout">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="btn btn-quiet btn-xs" type="submit">Sign out</button>
+      </form>
+    </div>
+  </header>
+
   <div class="shell">
     <aside class="side">
-      <a class="brand" href="/fleet" aria-label="Alderson Fleet home">
-        <span class="brand-mark" aria-hidden="true"></span>
-        <span class="brand-text">
-          <span class="brand-name">Alderson Fleet</span>
-          <span class="brand-sub">{{ settings.site }} · {{ settings.tenant }}</span>
-        </span>
-      </a>
       <nav class="nav" aria-label="Main">
         <div class="nav-group">
-          <span class="nav-label">Watch</span>
-          <a href="/fleet" class="nav-item {% if path.startswith('/fleet') or path.startswith('/hosts') %}is-active{% endif %}">Today</a>
-          <a href="/alerts" class="nav-item {% if path.startswith('/alerts') %}is-active{% endif %}">Alerts</a>
+          <span class="nav-label">Monitor</span>
+          <a href="/fleet" class="nav-item {% if path.startswith('/fleet') or path.startswith('/hosts') %}is-active{% endif %}">Overview</a>
+          <a href="/agents" class="nav-item {% if path.startswith('/agents') %}is-active{% endif %}">Agents</a>
+          <a href="/alerts" class="nav-item {% if path.startswith('/alerts') %}is-active{% endif %}"{% if nav_open_high %} title="{{ nav_open_high }} open critical or high alerts waiting for a decision"{% endif %}>Alerts{% if nav_open_high %}<span class="nav-count" aria-label="{{ nav_open_high }} open critical or high alerts">{{ nav_open_high }}</span>{% endif %}</a>
           <a href="/cases" class="nav-item {% if path.startswith('/cases') %}is-active{% endif %}">Cases</a>
         </div>
         <div class="nav-group">
-          <span class="nav-label">Prove</span>
+          <span class="nav-label">Assurance</span>
           <a href="/compliance" class="nav-item {% if path.startswith('/compliance') %}is-active{% endif %}">Compliance</a>
           <a href="/audit" class="nav-item {% if path.startswith('/audit') %}is-active{% endif %}">Audit log</a>
         </div>
@@ -34,29 +50,25 @@
         </div>
       </nav>
       <div class="side-foot">
-        <div class="who"><span class="dot ok" aria-hidden="true"></span><span>{{ user.username }}</span><span class="muted">· {{ user.role | role_label }}</span></div>
-        <form method="post" action="/logout">
-          <input type="hidden" name="csrf" value="{{ csrf }}">
-          <button class="btn-quiet" type="submit">Sign out</button>
-        </form>
+        <span>Data stays on your network</span>
+        <span>Site {{ settings.site }} · tenant {{ settings.tenant }}</span>
       </div>
     </aside>
 
     <main class="main">
-      <header class="masthead">
-        <div class="masthead-title">
-          <div class="kicker">{{ today }} · {{ settings.site }} · {{ settings.tenant }}</div>
-          <h1>{% block heading %}Today{% endblock %}</h1>
+      <header class="pagehead">
+        <div class="pagehead-title">
+          <h1 class="page-title">{% block heading %}Overview{% endblock %}</h1>
           {% block note %}{% endblock %}
         </div>
-        <div class="masthead-tools">{% block tools %}{% endblock %}</div>
+        <div class="page-tools">{% block tools %}{% endblock %}</div>
       </header>
 
       {% if notice %}<div class="flash ok" role="status">{{ notice }}</div>{% endif %}
       {% if error %}<div class="flash err" role="alert">{{ error }}</div>{% endif %}
 
       {% block content %}{% endblock %}
-      <footer class="foot">Alderson Fleet {{ version }} · runs on your own network · <a href="/api/summary">Summary API</a></footer>
+      <footer class="foot">Alderson Fleet {{ version }} · runs on your own network · <a href="/api/summary">Summary API</a><span aria-hidden="true"> · </span><a href="/api/agents">Agents API</a></footer>
     </main>
   </div>
 </body>

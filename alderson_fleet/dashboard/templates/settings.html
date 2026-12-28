@@ -1,30 +1,31 @@
 {% extends "base.html" %}
 {% block title %}Settings · Alderson Fleet{% endblock %}
+{% block module %}Settings{% endblock %}
 {% block heading %}Settings{% endblock %}
 {% block note %}<p class="note">Add servers, invite people, tune what each group checks, and decide how long data stays.</p>{% endblock %}
 
 {% block content %}
 {% if state.new_token %}
-<section class="section" id="enroll-token">
+<section class="section-block" id="enroll-token"><div class="card">
   <div class="section-head"><h2>Your new enrollment token</h2><span class="section-meta">shown once</span></div>
   <p class="section-lead">Paste this token into the install command below. It works once and expires in {{ settings.enrollment_ttl_hours }} hours.</p>
   <pre class="code-block">{{ state.new_token }}</pre>
   <p class="hint">Copy it now — the page will not show it again.</p>
-</section>
+</div></section>
 {% endif %}
 {% if state.new_secret %}
-<section class="section">
+<section class="section-block"><div class="card">
   <div class="section-head"><h2>New agent secret</h2><span class="section-meta">shown once</span></div>
   <pre class="code-block">{{ state.new_secret }}</pre>
-</section>
+</div></section>
 {% endif %}
 
-<section class="section" id="connect" aria-label="Connect a server">
+<section class="section-block" id="connect" aria-label="Connect a server"><div class="card">
   <div class="section-head">
     <h2>Connect a server</h2>
     <span class="section-meta">{{ tokens | length }} tokens issued</span>
   </div>
-  <p class="section-lead">Create a one-time token, then run the installer on the VM. The server shows up under “Today” within a minute. The installer only adds its own service — it does not restart or touch anything else on the machine.</p>
+  <p class="section-lead">Create a one-time token, then run the installer on the VM. The server shows up under “Agents” within a minute. The installer only adds its own service — it does not restart or touch anything else on the machine.</p>
   <form method="post" action="/settings/token" class="inline-form wrap" style="margin-top:14px">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <label class="field-label" for="tok-group">Group</label>
@@ -56,9 +57,9 @@
       </tbody>
     </table>
   </div>
-</section>
+</div></section>
 
-<section class="section" aria-label="People">
+<section class="section-block" aria-label="People"><div class="card">
   <div class="section-head">
     <h2>People</h2>
     <span class="section-meta">{{ users | length }} accounts</span>
@@ -87,9 +88,9 @@
     </table>
   </div>
   <p class="hint">Viewers can read everything. Analysts can also decide on alerts, close cases and run checks. Admins manage people, servers and settings.</p>
-</section>
+</div></section>
 
-<section class="section" aria-label="Groups and checks">
+<section class="section-block" aria-label="Groups and checks"><div class="card">
   <div class="section-head">
     <h2>Groups and checks</h2>
     <span class="section-meta">{{ groups | length }} group{{ '' if groups | length == 1 else 's' }}</span>
@@ -107,9 +108,9 @@
   </details>
   {% endfor %}
   <p class="hint">Saving raises the revision number. Agents pick up the new settings on their next heartbeat.</p>
-</section>
+</div></section>
 
-<section class="section" id="managers" aria-label="Managers">
+<section class="section-block" id="managers" aria-label="Managers"><div class="card">
   <div class="section-head">
     <h2>Managers</h2>
     <span class="section-meta">{{ cluster | selectattr('online') | list | length }} online · this node {{ node_id }}</span>
@@ -132,9 +133,9 @@
   {% if wazuh_api_port %}
   <p class="hint">Wazuh-compatible API on port <span class="mono">{{ wazuh_api_port }}</span>: authenticate, agents, agent groups and cluster nodes. Endpoint list in docs/wazuh-api-compatibility.md.</p>
   {% endif %}
-</section>
+</div></section>
 
-<section class="section" id="automation" aria-label="Automation and alerts">
+<section class="section-block" id="automation" aria-label="Automation and alerts"><div class="card">
   <div class="section-head">
     <h2>Automation and alerts</h2>
     <span class="section-meta">last digest {{ state.last_digest | ago or 'never' }}</span>
@@ -160,9 +161,9 @@
     <button class="btn btn-secondary" type="submit">Send digest now</button>
   </form>
   <p class="hint">Channel credentials live in the manager environment: <span class="mono">ALDFLEET_TELEGRAM_TOKEN_FILE</span>, <span class="mono">ALDFLEET_TEAMS_WEBHOOK</span>, <span class="mono">ALDFLEET_SMTP_HOST</span> / <span class="mono">ALDFLEET_SMTP_TO</span>.</p>
-</section>
+</div></section>
 
-<section class="section two-col" aria-label="Retention and backups">
+<section class="section-block" aria-label="Retention and backups"><div class="card"><div class="two-col">
   <div>
     <div class="section-head"><h2>How long we keep data</h2><span class="section-meta">last run {{ state.retention | ago or 'never' }}</span></div>
     <ul class="row-list small">
@@ -193,9 +194,9 @@
       <button class="btn btn-secondary" name="action" value="restore_drill" type="submit">Test a restore</button>
     </form>
   </div>
-</section>
+</div></section>
 
-<section class="section" aria-label="Registered servers">
+<section class="section-block" aria-label="Registered servers"><div class="card">
   <div class="section-head">
     <h2>Registered servers</h2>
     <span class="section-meta">{{ agents | length }} agents</span>
@@ -215,5 +216,5 @@
       </tbody>
     </table>
   </div>
-</section>
+</div></section>
 {% endblock %}

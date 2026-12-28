@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block title %}{{ host.host }} · Alderson Fleet{% endblock %}
+{% block module %}{{ host.host }}{% endblock %}
 {% block heading %}{{ host.host }}{% endblock %}
 {% block note %}<p class="note">{{ host_voice }} {{ host_note }} · {{ host.os_family }} {{ host.os_version }} · group {{ host.group_name }} · agent {{ host.agent_version }} · <span class="mono">{{ host.agent_id }}</span></p>{% endblock %}
 
@@ -46,7 +47,7 @@
   </div>
 </div>
 
-<section class="section" aria-label="Compliance checks">
+<section class="section-block" aria-label="Compliance checks"><div class="card">
   <div class="section-head">
     <h2>Compliance checks</h2>
     <span class="section-meta">{% if sca.scan %}{{ sca.scan.policy_id }} · {{ sca.scan.policy_version }} · {{ sca.scan.finished_at | ts }}{% else %}no scan yet{% endif %}</span>
@@ -79,9 +80,9 @@
       </table>
     </div>
   {% endif %}
-</section>
+</div></section>
 
-<section class="section two-col" aria-label="Activity">
+<section class="section-block" aria-label="Activity"><div class="card"><div class="two-col">
   <div>
     <div class="section-head">
       <h2>Alerts on this server</h2>
@@ -120,9 +121,9 @@
       {% endfor %}
     </ul>
   </div>
-</section>
+</div></section>
 
-<section class="section" aria-label="File changes">
+<section class="section-block" aria-label="File changes"><div class="card">
   <div class="section-head">
     <h2>File changes</h2>
     <span class="section-meta">{{ fim_count | num }} files watched</span>
@@ -147,9 +148,9 @@
     </table>
   </div>
   {% endif %}
-</section>
+</div></section>
 
-<section class="section" aria-label="Software issues">
+<section class="section-block" aria-label="Software issues"><div class="card">
   <div class="section-head">
     <h2>Software issues</h2>
     <span class="section-meta">{{ vuln_count | num }} open</span>
@@ -174,9 +175,9 @@
     </table>
   </div>
   {% endif %}
-</section>
+</div></section>
 
-<section class="section" aria-label="Temporary block">
+<section class="section-block" aria-label="Temporary block"><div class="card">
   <div class="section-head">
     <h2>Block an IP for a while</h2>
     <span class="section-meta">{{ 'allowed for this group' if (cfg.config.active_response and cfg.config.active_response.enabled) else 'turned off for this group' }}</span>
@@ -188,10 +189,10 @@
     <input class="input input-sm" name="ttl_sec" type="number" value="300" min="30" max="900" aria-label="Seconds" style="width:90px">
     <button class="btn btn-secondary" type="submit" {% if not (cfg.config.active_response and cfg.config.active_response.enabled) %}disabled{% endif %}>Block for this long</button>
   </form>
-</section>
+</div></section>
 
 {% if user.role == 'admin' %}
-<section class="section" aria-label="Agent admin">
+<section class="section-block" aria-label="Agent admin"><div class="card">
   <div class="section-head"><h2>Agent admin</h2></div>
   <div class="inline-form wrap" style="margin-top:12px">
     <form method="post" action="/settings/agent/{{ host.agent_id }}/revoke">
@@ -204,7 +205,7 @@
     </form>
   </div>
   <p class="hint">Removing an agent stops accepting its data immediately. Issuing a new secret means the old agent must enroll again.</p>
-</section>
+</div></section>
 {% endif %}
 
 <details class="config-details">

@@ -336,6 +336,8 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
             "error": request.query_params.get("error", ""),
             "path": request.url.path,
             "today": utcnow().strftime("%A, %d %B %Y"),
+            "nav_open_high": int(store.scalar(
+                "SELECT count(*) FROM alerts WHERE status = 'new' AND severity IN ('CRITICAL', 'HIGH')") or 0),
         }
         base.update(ctx)
         return templates.TemplateResponse(request, name, base, status_code=status_code)
@@ -400,10 +402,44 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
             "vulns_open": sum(r["vulns_open"] for r in rows),
             "vulns_critical_high": sum(r["vulns_critical_high"] for r in rows),
         }
-        rollup = store.query(
-            "SELECT surface, count(*) AS n FROM alerts WHERE ts > now() - interval '24 hours' GROUP BY surface "
-            "ORDER BY n DESC LIMIT 8"
+        cats = store.query(
+            "SELECT category, count(*) AS n FROM alerts WHERE ts > now() - interval '24 hours' "
+            "GROUP BY category ORDER BY n DESC LIMIT 8"
         )
+        sev24 = {r["severity"]: int(r["n"]) for r in store.query(
+            "SELECT severity, count(*) AS n FROM alerts WHERE ts > now() - interval '24 hours' GROUP BY severity")}
+        cur_hour = store.scalar("SELECT date_trunc('hour', now())")
+        raw_hours = {r["h"]: int(r["n"]) for r in store.query(
+            "SELECT date_trunc('hour', ts) AS h, count(*) AS n FROM alerts "
+            "WHERE ts > now() - interval '24 hours' GROUP BY 1")}
+        hourly = [{"label": (cur_hour - timedelta(hours=i)).strftime("%H"),
+                   "n": raw_hours.get(cur_hour - timedelta(hours=i), 0)} for i in range(23, -1, -1)]
+        hourly_max = max([b["n"] for b in hourly] or [0]) or 1
+        events_24h = int(store.scalar("SELECT count(*) FROM events WHERE ts > now() - interval '24 hours'") or 0)
+        sca = store.query_one(
+            "SELECT coalesce(sum(passed), 0) AS passed, coalesce(sum(failed), 0) AS failed, "
+            "coalesce(sum(not_applicable), 0) AS na, round(avg(score)) AS score, count(*) AS agents "
+            "FROM (SELECT DISTINCT ON (agent_id) agent_id, score, passed, failed, not_applicable "
+            "FROM sca_scans ORDER BY agent_id, finished_at DESC) t") or {}
+        sca_top = store.query(
+            "SELECT r.title, count(*) AS n FROM sca_results r "
+            "JOIN (SELECT DISTINCT ON (agent_id) id FROM sca_scans ORDER BY agent_id, finished_at DESC) s "
+            "ON s.id = r.scan_id WHERE r.result = 'fail' GROUP BY r.title ORDER BY n DESC, r.title LIMIT 5")
+        fim = {
+            "watched": int(store.scalar("SELECT count(*) FROM fim_baseline") or 0),
+            "changed_24h": int(store.scalar(
+                "SELECT count(*) FROM fim_changes WHERE ts > now() - interval '24 hours'") or 0),
+        }
+        fim_top = store.query(
+            "SELECT path, count(*) AS n FROM fim_changes WHERE ts > now() - interval '24 hours' "
+            "GROUP BY path ORDER BY n DESC, path LIMIT 5")
+        vulns = store.query_one(
+            "SELECT count(*) FILTER (WHERE resolved_at IS NULL) AS open, "
+            "count(*) FILTER (WHERE resolved_at IS NULL AND severity IN ('CRITICAL', 'HIGH')) AS critical_high "
+            "FROM vulns") or {}
+        vuln_top = store.query(
+            "SELECT package, count(*) AS n FROM vulns WHERE resolved_at IS NULL "
+            "GROUP BY package ORDER BY n DESC, package LIMIT 5")
         needs: list[dict] = []
         fresh_alerts = store.query(
             "SELECT a.id, a.ts, a.severity, a.title, a.category, a.agent_id, a.case_id, ag.host "
@@ -464,13 +500,38 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
             {
                 "agents": rows,
                 "summary": summary,
-                "rollup": rollup,
+                "cats": cats,
+                "sev24": sev24,
+                "hourly": hourly,
+                "hourly_max": hourly_max,
+                "events_24h": events_24h,
+                "sca": sca,
+                "sca_top": sca_top,
+                "fim": fim,
+                "fim_top": fim_top,
+                "vulns": vulns,
+                "vuln_top": vuln_top,
                 "needs": needs,
                 "voice": voice,
                 "voice_note": voice_note,
                 "proof": proof,
             },
         )
+
+    @app.get("/agents", response_class=HTMLResponse)
+    def agents_page(request: Request):
+        require_page_user(request)
+        rows = [r for r in _fleet_rows() if r["status"] != "revoked"]
+        summary = {
+            "total": len(rows),
+            "online": sum(1 for r in rows if r["derived_status"] == "online"),
+            "offline": sum(1 for r in rows if r["derived_status"] == "offline"),
+            "alerts_new": sum(r["alerts_new"] for r in rows),
+            "alerts_24h": sum(r["alerts_24h"] for r in rows),
+            "vulns_open": sum(r["vulns_open"] for r in rows),
+            "vulns_critical_high": sum(r["vulns_critical_high"] for r in rows),
+        }
+        return page(request, "agents.html", {"agents": rows, "summary": summary})
 
     @app.get("/hosts/{agent_id}", response_class=HTMLResponse)
     def host_page(request: Request, agent_id: str):

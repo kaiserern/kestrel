@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block title %}Audit log · Alderson Fleet{% endblock %}
+{% block module %}Audit log{% endblock %}
 {% block heading %}Audit log{% endblock %}
 {% block note %}<p class="note">Who did what: sign-ins, configuration changes, alert and case decisions, temporary blocks and backups. Append-only, kept for {{ settings.audit_retention_days | default('365') }} days.</p>{% endblock %}
 
@@ -9,7 +10,7 @@
   <button class="btn btn-secondary" type="submit">Search</button>
 </form>
 
-<section class="section" aria-label="Audit entries">
+<section class="section-block" aria-label="Audit entries"><div class="card">
   {% if not rows %}
     <div class="empty">No audit entries match.</div>
   {% else %}
@@ -32,5 +33,5 @@
     </table>
   </div>
   {% endif %}
-</section>
+</div></section>
 {% endblock %}
