@@ -458,6 +458,13 @@ each CTI snapshot refresh.
 - Stylesheet links now include the release version (`console.css?v=...`) so mobile/desktop browsers do not keep the pre-redesign stylesheet cached; login context carries the version for the same query string.
 - Mobile navigation spacing tightened and the desktop-only `⌘K` hint hidden on phones. Full suite remains **242 passed**.
 
+### v0.11.2 — Alerts, cases and compliance alignment cleanup
+
+- Alerts page rebuilt as one filter panel plus clean full-width alert rows: no floating filter bar, no duplicated severity labels, wrapped evidence, aligned actions.
+- Cases page rebuilt as an Open/Resolved board with scrollable columns and consistent cards (closer to the Wazuh-Autopilot incident board).
+- Compliance rebuilt with five summary cards, labeled Scope/Control/Result/Evidence columns and aligned requirement rows.
+- Typography contrast and micro-label sizes raised; `Not a threat` is a real bordered button; page padding is consistent across dashboard routes. Full suite remains **242 passed**.
+
 ---
 
 *Sources: git history of `kaiserern/alderson-fleet` through v0.9.0 (following `c1114b5`),
