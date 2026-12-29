@@ -59,7 +59,7 @@ CREATE DATABASE alderson_fleet OWNER alderson_fleet;
 CREATE DATABASE alderson_fleet_test OWNER alderson_fleet;   -- used by pytest
 ```
 
-The schema is applied by the installer (and again on every manager start): `migrations/001_init.sql`, `002_vuln_scans_open.sql`, recorded in `schema_migrations`.
+The schema is applied by the installer and by explicit `Store(dsn).migrate()` runs (tests and install scripts); migrations `001_init.sql` … `004_alert_rule_detail.sql` are recorded in `schema_migrations`. `manager run` alone does not migrate an existing database, so a live code update that adds a migration must apply it explicitly and verify the new columns before restarting the service.
 
 ## 2. Manager
 

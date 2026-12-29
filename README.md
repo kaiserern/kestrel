@@ -186,7 +186,7 @@ Install the manager the same way on a second host against the **same** `ALDFLEET
 | Manager footprint | 2 vCPU / 4 GB / 40 GB (+ ~450 MB per sidecar worker) | 4 core / 8 GB / ~8 GB disk baseline, plus indexer storage |
 | Agent footprint | ~40–60 MB RSS idle, PyYAML only | ~60 MB RSS, C/Rust binary package |
 | Storage | PostgreSQL rows, 365-day retention by day count | indexer with rollover-relative retention (GB/shard or docs) |
-| Detection content | YAML decoders + 25 rules + IoC list + SCA policies + ML sidecar | large ruleset, decoders, IoC and CVE feeds (Wazuh Cloud CTI) |
+| Detection content | 46 decoders, 91 built-in rules + 635 Wazuh 5 CTI rules imported (210 active for Linux/agent sources), IoC list, SCA policies, ML sidecar | large ruleset, decoders, IoC and CVE feeds (Wazuh Cloud CTI) |
 | Compliance | PCI DSS v4.0, ISO/IEC 27001, GDPR, HIPAA, NIST SP 800-53, TSC — CSV/JSON evidence | modules for PCI DSS, GDPR, HIPAA, NIST 800-53, TSC |
 | Alerting | Telegram, Teams, e-mail; built-in scheduler | integrations; cron for digests |
 | HA | 2+ managers on one PostgreSQL, scheduler leader lease | indexer cluster + multiple managers |
@@ -211,9 +211,9 @@ alderson_fleet/
                 backup/restore drill
   compliance/   SCA policies (rhel9-cis-l1 65 checks, ubuntu24-cis-l1 59 checks) and
                 framework map (frameworks.yaml, 6 frameworks)
-  detection/    decoders.yaml (46), rules.yaml (91), iocs.yaml
+  detection/    decoders.yaml (46), rules.yaml (91), wazuh_rules.yaml (635 imported, 210 enabled), iocs.yaml
   dashboard/    Jinja templates + console.css + self-hosted fonts
-migrations/     PostgreSQL schema (001_init.sql, 002_vuln_scans_open.sql, 003_cluster.sql)
+migrations/     PostgreSQL schema (001_init.sql … 004_alert_rule_detail.sql)
 deploy/         systemd units (manager, sidecar worker template), install scripts
                 (install-all.sh one-command, install-manager.sh, install-agent.sh),
                 env example, nginx config, Ansible playbook, docker/ compose stack
@@ -222,7 +222,7 @@ deploy/docker/  compose stack for the manager plane: Dockerfile.manager, Dockerf
 docs/           install, notifications, detection, Wazuh API compatibility, compliance
                 mapping, Wazuh comparison, office baseline, screenshots, docker guide
 scripts/        bench_fleet.py (synthetic N-agent capacity test)
-tests/          pytest (unit + component E2E), 173 tests
+tests/          pytest (unit + component E2E), 223 tests
 ```
 
 **How it flows:** agent spools events and reports in SQLite → `POST /v1/ingest` and `POST /v1/report/*` with `X-Agent-Id` / `X-Agent-Secret` → manager scores with the sidecar → normalises, runs the YAML detection rules and IoCs, correlates, dedupes → PostgreSQL → dashboard, chat/e-mail notifications and evidence export. Idempotency is per `(agent_id, seq)`; a large vulnerability report is uploaded in ≤2 MB chunks and stitched into one scan row. Scoring batches are split across sidecar workers with bounded failover; two managers share one database and elect a single scheduler leader.
@@ -267,9 +267,11 @@ Dashboard pages: **Overview** (fleet health, severity findings, top-N cards, nee
 
 - [docs/install.md](docs/install.md) — full install, TLS reverse proxy, sidecar pool, two managers behind a load balancer, Wazuh-compatible API port, PostgreSQL, air-gapped install, upgrade, uninstall, sizing, troubleshooting
 - [docs/notifications.md](docs/notifications.md) — Telegram bot, Microsoft Teams webhook, SMTP e-mail, message shape, digest and the scheduler
-- [docs/detection.md](docs/detection.md) — decoders, 25 rules, IoC lists, how to add your own
+- [docs/detection.md](docs/detection.md) — decoders, 91 built-in rules, the imported Wazuh 5 CTI pack (635 rules / 210 active), IoC lists, how to add your own
 - [docs/wazuh-api-compatibility.md](docs/wazuh-api-compatibility.md) — Wazuh-compatible endpoint subset, auth, agent object, what is not implemented
-- [docs/wazuh-vs-alderson.md](docs/wazuh-vs-alderson.md) — side-by-side comparison with Wazuh 5.0, honest gaps
+- [docs/project-history.md](docs/project-history.md) — design history and delivery record from the first commit through 0.8.1, with measured numbers and decisions
+- [docs/wazuh-vs-alderson.md](docs/wazuh-vs-alderson.md) — detailed comparison with Wazuh 5.0 (architecture, ruleset/vuln lab numbers, features, gaps)
+- [docs/vuln-scanner.md](docs/vuln-scanner.md) — own Rust scanner, per-distro feeds, parity and report-volume benchmarks
 - [docs/compliance-mapping.md](docs/compliance-mapping.md) — how SCA checks map to six frameworks, derived fleet controls
 - [docs/kantor-baseline.md](docs/kantor-baseline.md) — office baseline notes and lab numbers from the pilot
 

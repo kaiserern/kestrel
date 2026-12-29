@@ -52,8 +52,11 @@ production manager and the 4-worker sidecar pool (load average 6-7 during the ru
 | 500 | 1 @ 30 s | 17 EPS / 17 req/s | 500 | 0 | 8.8 s | 11.4 s | 15.2 EPS |
 | 500 | 3 @ 20 s | 75 EPS / 25 req/s | 3,000 | 0 | 9.5 s | 14.5 s | 70.4 EPS |
 
-Reading: throughput holds with zero errors up to ~300 EPS at 30 req/s, and 91 rules add
-0.55 ms/event. Latency is queueing — the bench starts every agent in the same second (the
+Reading: throughput holds with zero errors up to ~300 EPS at 30 req/s, and at 0.5.0 the 91
+rules added 0.55 ms/event. At 0.8.1 the detection engine also evaluates the 210 enabled
+Wazuh 5 CTI rules (301 active rules total) at ~0.88 ms/event on the mixed-event fixture;
+the bench rows in this section were taken with the 91-rule engine and should be re-run
+before quoting for a Wazuh-pack-enabled heavy-traffic fleet. Latency is queueing — the bench starts every agent in the same second (the
 fleet-restart shape), so the first wave is N simultaneous requests draining at the ~35 req/s
 single-manager ingest ceiling. At 500 agents the interval knob alone does not clear that
 queue in the bench (p50 stays 8–9 s at 20 s and 30 s); real agents spread out with a
@@ -109,8 +112,11 @@ auditd, sudo and sshd.
 
 - No PostgreSQL replication / automatic failover — one database is the single writer.
 - Sidecar pool is per manager host; there is no shared scoring queue across manager hosts.
-- Ruleset is 91 rules / 46 decoders vs Wazuh's 3,104 / 956: the common Linux families are
-  covered (SSH, sudo/su, accounts, persistence, command abuse, web, kernel/systemd, packages,
-  containers) but there is no community content feed; new families are added as YAML with a
-  positive and a near-miss fixture instead of importing GPL content.
+- Detection content is 91 built-in rules / 46 decoders plus the imported Wazuh 5 CTI pack
+  (635 rules stored, 210 active for Linux/agent sources; 425 Windows/cloud rules disabled
+  until collectors exist). The reference Wazuh 5 CTI snapshot has 635 rules / 511 decoders
+  (the older public 4.2 ruleset repo has 3,104 / 956). The common Linux families are covered
+  (SSH, sudo/su, accounts, persistence, command abuse, web, kernel/systemd, packages,
+  containers); the CTI pack is GPLv2 content and carries a redistribution warning, and there
+  is no live community content feed beyond re-running the importer on a new snapshot.
 - Linux agents only.

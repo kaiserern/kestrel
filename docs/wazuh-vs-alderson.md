@@ -1,143 +1,388 @@
-# Alderson Fleet vs Wazuh
+# Alderson Fleet vs Wazuh — detailed comparison (0.8.1)
 
-This document compares Alderson Fleet with Wazuh (5.0 as the reference line, 4.x where noted). It is written for the person who has to pick one for an office of 20–150 Linux VMs and explain the choice to an auditor.
+Reference line: **Wazuh 5.0.0** (documented product behaviour and the lab stack
+run on 29 December 2026); Wazuh 4.x is noted where it matters. Alderson Fleet
+state: **0.8.1** behaviour (`kaiserern/alderson-fleet`, commits through `78fae39`; documentation release 0.8.2 adds this document only).
 
-**Short version.** Wazuh is a full security platform: big ruleset, many integrations, its own indexer and dashboard, Windows/macOS agents, large community. Alderson Fleet is a deliberately small watch desk: one FastAPI manager, one PostgreSQL database, a Python agent that opens no port, and a dashboard written for IT staff who are not security analysts. It is far lighter to run and much easier to read, and it covers the parts this office actually needs — file integrity, per-OS configuration checks, vulnerable packages, log collection with scoring plus a small YAML detection ruleset, alerts to Telegram/Teams/e-mail, compliance evidence for six frameworks, and a two-manager setup on one PostgreSQL. It is not a drop-in replacement for the Wazuh ruleset ecosystem; a Wazuh-API-compatible endpoint (subset) lets existing Wazuh API scripts read agents and the cluster view.
+This is written for the person who has to choose a platform for an office of
+20–150 Linux VMs split across sites/providers and explain the choice to an
+auditor. It separates **what was measured in this lab** from **what Wazuh
+documents**, and it lists what Alderson Fleet still does not do.
+
+**Short version.** Wazuh is the larger platform: a big upstream ruleset, broad
+integrations, its own OpenSearch-based indexer and dashboard, Windows/macOS
+agents, cloud and container content, a large community and GPL/AGPL licensing.
+Alderson Fleet is a small, readable watch desk: one FastAPI manager, one
+PostgreSQL database, a Python agent that opens no inbound port, a small Rust
+scanner with compact per-distro vulnerability feeds, and a plain-language
+dashboard for IT staff. At 0.8.1 it also imports the **Wazuh 5 CTI ruleset in
+full (635 rules stored, 210 enabled for the sources our Linux agent collects)**
+and publishes both the Wazuh `level` and a 4-band severity on every alert and
+case, with description, evidence line, product and MITRE tags. It is not a
+drop-in replacement for Wazuh's full ecosystem (Windows/cloud collectors,
+certified SCA, indexer-scale storage), but for the Linux office baseline it is
+far lighter to run and easier to explain.
 
 ---
 
-## 1. Architecture
+## 1. Architecture and footprint
 
-| | **Alderson Fleet** | **Wazuh 5.0** |
+| | **Alderson Fleet 0.8.1** | **Wazuh 5.0** |
 |---|---|---|
-| Components | agent · manager (FastAPI, 1 or 2 processes) · PostgreSQL · optional ONNX scoring sidecar pool | agent · manager · indexer (OpenSearch-based) · dashboard (OpenSearch Dashboards) · content (CTI) |
-| Agent → manager | HTTPS `POST /v1/ingest`, `/v1/report/*`, `/v1/heartbeat` (443) | HTTPS on 1517 (1514 for 4.x agents) |
-| Manager → storage | direct PostgreSQL writes | manager writes to the indexer directly (Filebeat removed in 5.0) |
-| Detection | SCA YAML policies per OS + YAML decoders/rules/IoC list + manager-side correlation + ML sidecar scores | engine + Sigma-like analytics inside the indexer, ruleset/decoders, IoC and CVE feeds |
-| Config paths | `/etc/alderson-fleet/`, `/opt/alderson-fleet*` | `/etc/wazuh-manager`, `/var/wazuh-manager` (5.0) |
-| Message format | JSON (gzip batch), idempotent per `(agent_id, seq)` | Wazuh event JSON |
+| Components | agent · manager (FastAPI, 1 or 2 processes) · PostgreSQL · optional ONNX scoring sidecar pool · optional feed builder + daily feed-refresh timer | agent · manager · indexer (OpenSearch-based) · dashboard (OpenSearch Dashboards) · CTI content feeds |
+| Agent → manager | HTTPS 443: `POST /v1/ingest`, `/v1/report/*`, `/v1/heartbeat`, feed/scanner manifest endpoints; agent opens no inbound port | HTTPS on 1517 (1514 for 4.x agents) |
+| Manager → storage | direct PostgreSQL writes (SQL tables, explicit indexes) | manager writes to the indexer; CTI index/documents |
+| Detection | SCA YAML policies per OS + 46 decoders + 91 built-in YAML rules + imported Wazuh 5 CTI pack (635 stored / 210 active) + IoC list + manager-side correlation + optional ML sidecar scores | engine + analytics in the indexer, ruleset/decoders, CDB lists, IoC and CVE feeds |
+| Vulnerability scanning | own Rust scanner (`alderson-vuln`) against compact per-distro feeds built from the Apache-2.0 Trivy DB; Trivy remains fallback and feed input | manager-side vulnerability detector against CTI CVE content |
+| Config paths | `/etc/alderson-fleet/`, `/opt/alderson-fleet*`, `/var/lib/alderson-fleet/` | `/etc/wazuh-manager`, `/var/wazuh-manager` (5.0) and package paths |
+| Message format | JSON, gzip batch, idempotent per `(agent_id, seq)` | Wazuh event JSON |
 | Dashboard | server-rendered Jinja + one CSS file, no JS build | OpenSearch Dashboards + Wazuh plugin |
+| Deployment units | 1 systemd unit manager + 1 unit agent per host (+ optional sidecar units); Docker Compose stack for the manager plane | several units + indexer + dashboard + content |
 
-**What that means in practice.** Alderson Fleet has three moving parts you can read in an afternoon (agent daemon, FastAPI app, Postgres schema). Wazuh has a search cluster: more capable, but also more services to size, upgrade and back up.
+**Published minimums.** Alderson Fleet manager: 2 vCPU / 4 GB RAM / 40 GB disk
+for a small fleet with 365-day retention (+ ~450 MB RSS per scoring sidecar
+worker); agent: 1 vCPU / 512 MB, Python venv with PyYAML, ~40–60 MB RSS idle,
+no listening port. Wazuh 5.0 published minimums: manager 4 cores / 8 GB RAM /
+~8 GB disk baseline plus indexer storage; agent ~60 MB RSS as a native C/Rust
+package. (Re-check Wazuh minimums against the current release before quoting
+to an auditor.)
+
+**What the difference means in practice.** Alderson Fleet has three pieces you
+can read in an afternoon: the agent daemon, the FastAPI app, and the Postgres
+schema. Wazuh is a search cluster with more capability and more services to
+size, upgrade, back up and monitor.
 
 ---
 
-## 2. Resource footprint
+## 2. Detection content and ruleset coverage
 
-| | **Alderson Fleet** | **Wazuh 5.0** (published minimums) |
+### 2.1 What Alderson carries today
+
+| Content | Count | Notes |
+|---|---:|---|
+| Built-in decoders | 46 | regex decoders for sshd, sudo/su, auditd, gpg, passwd/shadow, cron, systemd, nginx/apache, docker, etc. |
+| Built-in rules | 91 | YAML rules with positive and near-miss fixtures; SSH/sudo abuse, account/group changes, persistence (cron/systemd/PAM/ld.so.preload/authorized_keys/shell profiles/at/rc.local), command abuse (miners, `/tmp` exec, history clearing, credential dump, offensive frameworks, archives/uploads, paste/tunnel services, DNS tunnelling, netcat listeners, loop enumeration), web attacks (SQLi, traversal, XSS, webshell, Log4Shell, scanner agents, WordPress probes), kernel/systemd, package managers, container escapes |
+| Imported Wazuh 5 CTI rules | **635 stored** | generated by `tools/wazuh-import/import_wazuh_rules.py` into `alderson_fleet/detection/wazuh_rules.yaml` from the Wazuh 5 CTI public ruleset snapshot (`ruleset.stable.zip`, context `t1-ruleset-5`) |
+| Wazuh rules enabled | **210** | enabled only for products the agent can collect: auditd, linux, docker, apache-http, haproxy, wazuh-*, normalized-* |
+| Wazuh rules disabled | 425 | Windows Sysmon/Security/PowerShell/Defender, AWS/GCP/Azure/O365/GitHub, Suricata, etc.; stored in the catalog as `enabled: false` until collectors/decoders exist |
+| Active total | **301** | 91 built-in + 210 Wazuh; evaluation cost ~0.88 ms/event on the lab VM (was 0.55 ms for 91 rules; 1.89 ms before required-field prefilter) |
+| IoC lists | bundled + `ALDFLEET_IOC_FILE` | IPv4, domain, sha256; hits raise a HIGH `ioc` alert |
+| SCA policies | 2 (124 checks) | RHEL 9 CIS-style 65 checks, Ubuntu 24.04 59 checks; `sca.policy: auto`; RHEL policy verified on fake rootfs only |
+
+### 2.2 What the Wazuh 5 CTI snapshot contains
+
+From the snapshot extracted out of the lab indexer's content-manager bundle on
+29 December 2026:
+
+- **635 rules, 511 decoders, 135 integrations, 31 detectors** in 1,331
+  JSON-lines documents.
+- Rule level distribution: **medium 332, high 139, low 99, informational 61,
+  critical 4**.
+- Product distribution (top): windows-sysmon 127, windows-security 101,
+  windows-powershell 55, auditd 51, aws 30, normalized-identity 26,
+  normalized-host 25, normalized-authentication 22, gcp 21, cloud-detection 19,
+  o365 16, apache-http 15, docker 15, github 15, windows 14, linux 11,
+  haproxy 9, suricata 9, windows-defender 6, normalized-network 6, wazuh-fim 6,
+  normalized-config-changes 5, normalized-threats 5, wazuh-vd 5, azure 3,
+  wazuh-* (it-hygiene, rootcheck, manager, ioc, sca) 17, windows-system 1.
+- The rules use nested boolean conditions (and/or/not, parentheses,
+  `1 of selection_*`, `all of selection_*`), per-selection modifiers
+  (`|contains`, `|re`, `|startswith`, `|endswith`, `|all`, wildcard expected
+  values) and ECS-style fields (`event.code`, `event.dataset`, `event.action`,
+  `process.name`, `process.args`, `process.command_line`, `user.name`,
+  `source.address`, `file.path`, `url.original`, `registry.path`,
+  `wazuh.integration.name`, ...).
+
+### 2.3 What the engine supports
+
+`alderson_fleet/manager/detection.py` evaluates the Wazuh condition language
+natively:
+
+- boolean conditions with precedence, parentheses, `not`, and quantifiers
+  `1 of selection_*` / `all of selection_*` (matched by `fnmatch` over selection
+  names);
+- field modifiers `|contains`, `|re`, `|startswith`, `|endswith`, `|all`; list
+  values mean any-match unless `|all` is present;
+- ECS-to-our-field mapping (`message`, `process.name`, `process.command_line`,
+  `process.args`, `process.executable`, `process.pid`, `user.name`,
+  `user.target.name`, `source.ip`/`source.address`, `destination.port`,
+  `file.path`, `url.original`, `url.query`, `http.request.method`,
+  `http.response.status_code`, `event.action`, `event.kind`, `event.outcome`,
+  `event.code`, `event.dataset`, `wazuh.integration.name`, `host.name`,
+  `log.level`, ...);
+- dotted placeholders in titles/descriptions (`{source.address}`) filled by a
+  regex substitution rather than `str.format_map`, so dotted names do not
+  raise attribute errors;
+- an AST-derived required-field prefilter (union for AND, intersection for OR,
+  none for NOT, union for `all of ...`) so rules whose fields are absent are
+  skipped before tree evaluation;
+- **levels**: each Wazuh rule keeps its `level` (informational/low/medium/high/
+  critical) in `alerts.rule_level`, while severity maps to our 4 bands
+  (informational → LOW). Alerts also persist `rule_source` (`wazuh` / `builtin` /
+  `ioc`), `rule_tags` (MITRE/other tags) and `rule_product`.
+
+**Verified real matches** (agent-path journald fixture through `/v1/ingest`):
+- `wz_6c47af5a-cb11-52de-b1e4-55daec23d704` (Wazuh Linux, "SSH root login via
+  password authentication") fires on `sshd Accepted password for root ...` with
+  level medium, product `linux`, category `auth`, entity source IP; publickey
+  login is a quiet near-miss;
+- `wz_9861bab9-0c87-5109-add7-908325584558` (Linux kernel module verification
+  failure) fires on a journald kernel line;
+- a live ingest produced two built-in auth alerts plus the Wazuh medium alert
+  all in one `[auth] <ip>` case.
+
+**Tests**: `tests/test_wazuh_ruleset.py` asserts 635 loaded, 210 enabled, every
+condition parses and evaluates without raising, quantifier/modifier semantics,
+and the real SSH/kernel matches/near-misses;
+`tests/test_alert_detail_ui.py` checks stored columns and rendered `/alerts`,
+`/cases`, `/cases/<id>`. Full suite **223 passed**.
+
+### 2.4 Sizing against Wazuh's own ruleset
+
+Two different Wazuh references are often mixed up:
+
+| | Source / date | Rules | Decoders | Other |
+|---|---|---:|---:|---|
+| Alderson Fleet 0.8.1 | this repo | 91 built-in + 635 Wazuh CTI stored; **301 active** | 46 built-in | 2 SCA policies (124 checks); 6 compliance frameworks |
+| Wazuh 5 CTI snapshot | lab indexer snapshot, 29 Dec 2026 | 635 | 511 | 135 integrations, 31 detectors |
+| Wazuh public ruleset repo v4.2.0 (rev 40200) | `wazuh/wazuh-ruleset`, cloned 27 Dec 2026 | 3,104 | 956 | 133 rule files; 31 SCA files in 9 folders; levels 0:564, 3:503, 5:700, 10:240, 12:157, others 940 |
+
+The 4.2 repo is the larger legacy/community ruleset; the Wazuh 5 CTI snapshot
+is the packaged content that the Wazuh 5 content-manager served in this lab.
+Alderson imports the latter in full and enables the Linux/agent part; it does
+not vendor the 4.2 repo. **Licence:** the Wazuh CTI ruleset is GPLv2 (Wazuh,
+Inc.). The generated pack carries the warning in its header and
+`docs/detection.md` flags it; review licensing before redistributing this pack.
+No GPL Wazuh code is copied; the pack is data under review.
+
+---
+
+## 3. Vulnerability detection: measured comparison
+
+Full lab details: [`docs/wazuh-vuln-comparison.md`](wazuh-vuln-comparison.md).
+Measured on the shared 6 vCPU / 11.9 GiB Ubuntu 24.04 lab VM on 29 December
+2026 against a fresh single-node **Wazuh 5.0.0** Docker stack. Same OS package
+set for both: an Amazon Linux 2023 inventory
+(`amazonlinux:2023.0.20230315.0`, 103 rpm packages), served by the official
+Wazuh 5.0.0 agent (agent 001) to Wazuh, and scanned offline from the same
+exported rootfs by `alderson-vuln` 0.7.0 and `trivy 0.77`.
+
+| Metric | Wazuh 5.0.0 vulnerability detector | alderson-vuln (Rust) | trivy 0.77 |
+|---|---:|---:|---:|
+| Packages scanned | 102 (64 skipped) | 103 | 103 |
+| Vulnerabilities | **671** | **668** | **668** |
+| Overlap | 668 shared; Wazuh has 3 extra | 668/668 in Wazuh | 668/668 in Wazuh; 3 extra |
+| Scan time | packages 61 ms, total ~2 s | 1.19 s wall incl. feed load + JSON; core 0.37–0.46 s on 1,603 pkgs | 18–25 s on this host (1,603 pkgs) |
+| Scan CPU | manager 105–281% (multi-process) | 91% of one core | ~122% (~1+ core) |
+| Peak RSS | manager 0.66 GiB + indexer 3.26 GiB baseline | **66–92 MB** | 2.1 GiB |
+| Feed on manager | 451,154 CVE documents, 223.7 MB index + bundled 164 MB zip | **1.6 MB gz** per distro (Ubuntu 24.04) | Trivy DB 1.9–2.0 GB |
+| Feed bootstrap | **46 min 28 s** (04:48:49 → 05:35:17); download phase 21 min 4 s for 451,154 docs | feed fetch 0.1 s + scan 0.4–0.8 s on host | DB download once |
+| CPU during bootstrap | indexer 203–300% @ 3.2–3.35 GiB; manager 196–281% @ 0.58–0.81 GiB | feed build from Trivy DB ~7 min CPU once per DB snapshot (149 feeds) | n/a |
+
+Details that matter:
+
+- The 668 `alderson-vuln` findings are **identical** to `trivy rootfs` (same
+  CVE/package/version/severity/fixed). Wazuh reported the same 668 plus 3 newer
+  advisories not in the Trivy Amazon bucket on the snapshot day
+  (`CVE-2023-45918` ncurses-base/ncurses-libs, `CVE-2026-9375`
+  python3-pip-wheel). Nothing was found by us/Trivy that Wazuh missed on this
+  fixture.
+- Severity labels agree on **472 / 668 (70.7%)**: Wazuh (NVD/CTI based) gave
+  MEDIUM 369 / HIGH 207 / LOW 95; vendor severity gave HIGH 349 / MEDIUM 291 /
+  LOW 28. This is a severity-source difference, not a detection difference.
+- Stock `wazuh/wazuh-agent:5.0.0` image (93 patched packages) yields 0 findings
+  in both.
+- Per-host scale: on the 1,603-package Ubuntu fixture our scanner still does
+  0.37–0.46 s and 52,721 findings in 0 diff with Trivy, while the Wazuh
+  comparison was limited to the 102-package AL2023 fixture because a Wazuh 5.x
+  agent package for Ubuntu 24.04 was not available from the public 4.x repo.
+- Feed refresh: 149 distro feeds / 53 MB total; Ubuntu 24.04 feed 1,295 packages
+  / 315,955 advisories / 1.7 MB; daily timer fetches the Trivy OCI DB artifact
+  itself (no Trivy binary needed), builds staging, verifies 149 sha256 and
+  swaps atomically in **7 min 16 s CPU** on the lab host.
+- Parity harness: 17 distro images → 16 exact (0 missing / 0 extra), CentOS
+  Stream 9 ours-only 640 findings because Trivy refuses CentOS Stream. Ubuntu
+  ESM detection synthetic parity 108 = 108.
+- Report volume: filtering `vuln.ignore_unfixed: true` turns 52,721 findings
+  into 30,100 on the lab host, cutting ingest from 9.1 s / 27 chunks to
+  3.9 s / 16 chunks (cached compact 2.4 s); 30,100 rows ≈ 32.6 MB.
+
+**Lab caveats.** Shared-VM lab, not bare metal. Wazuh stack idle baseline from
+the earlier Sentinel lab measurement: manager mean CPU 10.28% / PSS 95th 273
+MiB, indexer 17.33% / 3,144 MiB, dashboard 1.33% / 201 MiB, agent 4.28% / 29
+MiB. The Wazuh 5 CTI bootstrap is one-time per deployment (~46 minutes here).
+The AL2023 fixture required swapping the agent's rpmdb to an older snapshot
+because the stock image is already patched. Re-run the lab if Wazuh or Trivy
+content changes materially.
+
+---
+
+## 4. Feature comparison
+
+Legend: **Yes** = implemented and exercised in this repo; **Partial** = a
+documented subset or lab-only path; **No** = not present.
+
+| Capability | Alderson Fleet 0.8.1 | Wazuh 5.0 |
 |---|---|---|
-| Manager | 2 vCPU · 4 GB RAM · 40 GB disk for a small fleet with 365-day retention | 4 cores · 8 GB RAM · ~8 GB disk baseline, plus indexer storage |
-| Agent | ~40–60 MB RSS idle; Python + PyYAML in its own venv | ~60 MB RSS; native package (C/Rust) |
-| Heavy child | Trivy peaks around 2 GB during a scan (unit allows `MemoryHigh=4G`) | vulnerability detector runs on the manager/indexer side |
-| Database | PostgreSQL (the one you already run) | indexer cluster (JVM) |
-| Services per host | manager: 1 systemd unit; agent: 1 unit | manager: several units + indexer + dashboard |
-
-**Measured in the lab** (this repo, `scripts/bench_fleet.py`, manager + PostgreSQL + sidecars on one 6 vCPU VM): one 2-thread sidecar gave **8.6 EPS** with 10 agents sending one event per request (p50 ≈ 0.9 s). A pool of **4 sidecar workers** gave **41.9 EPS** with 10 agents × 5 events/request (p50 0.77 s) and **84.8 EPS** with 10 agents × 10 events/request (p50 0.92 s, 0 errors); the sidecars themselves reported ~305 EPS. One-event requests stay overhead-bound (~12 EPS at 40 agents × 1 EPS) because every request pays the scoring call and a few alert/correlation queries. Agents batch from their spool, so the batch rows are the realistic shape. The numbers are recorded in the repo rather than promised in a README.
-
----
-
-## 3. Feature comparison
-
-| Capability | Alderson Fleet | Wazuh 5.0 |
-|---|---|---|
-| Linux agent, no inbound port | ✅ | ✅ |
-| Windows / macOS agents | ❌ (Linux only today) | ✅ |
-| File integrity monitoring | ✅ sha256 baseline + inotify real-time + periodic full scan | ✅ (Syscheck) |
-| Configuration assessment (SCA) | ✅ YAML policies per OS (`rhel9-cis-l1` 65 checks, `ubuntu24-cis-l1` 59 checks, `auto` by host OS), per-check evidence, 4-state result | ✅ CIS/STIG policies shipped |
-| Vulnerability detection | ✅ Trivy OS-package scan, per-CVE findings, auto-resolve | ✅ CVE feed + inventory-based detection |
-| Log collection | ✅ journald units, files, docker json logs | ✅ many sources, decoders |
-| Rules / detection content | bundled YAML: 46 decoders, 91 rules (SSH, sudo/su, accounts, persistence, command abuse, web, kernel/systemd, packages, containers), IoC list (IP/domain/sha256) + your own files via `ALDFLEET_IOC_FILE`, plus ML sidecar | ✅ very large ruleset, decoders, CDB lists, IoCs |
-| Alerting | ✅ Telegram (HTML) + Microsoft Teams (Adaptive Card) + e-mail over SMTP, human wording, daily digest; in-process scheduler with Settings UI | via integrations (Slack, PagerDuty, email, custom scripts); digest needs cron |
-| Scheduling | ✅ in-process daily digest + retention with per-day dedupe and Settings UI; a 90 s lease keeps exactly one manager running them | indexer/manager job scheduler, cron |
-| Correlation | ✅ brute-then-success, probe-then-success, FIM-then-exec | ✅ rule-based correlation, Active Response |
-| Active response | ✅ temporary nftables IP block with TTL, off by default | ✅ broader (firewall-drop, host-deny, custom scripts) |
-| Compliance mapping | ✅ PCI DSS v4.0, ISO/IEC 27001, GDPR, HIPAA Security Rule, NIST SP 800-53 r5, TSC (SOC 2), CSV/JSON evidence export | ✅ PCI DSS, GDPR, HIPAA, NIST 800-53, TSC modules |
-| Wazuh API compatibility | ◐ subset on port 55000: JWT auth, agents, summaries, groups, manager info, cluster status/nodes/health (docs/wazuh-api-compatibility.md) | ✅ full Wazuh API |
-| Dashboard | ✅ plain-language, 6 pages, mobile-friendly, no JS framework | ✅ OpenSearch Dashboards (powerful, heavier) |
-| RBAC | ✅ viewer / analyst / admin | ✅ roles + RBAC |
-| API | ✅ small JSON API + agent API | ✅ Wazuh API |
-| HA / clustering | ◐ 2+ active/active managers on one PostgreSQL behind a load balancer; scheduler leader lease, advisory-locked alert writes, locked migrations (verified failover in the lab). No DB replication or automatic DB failover | ✅ indexer cluster + multiple managers |
-| Air-gapped install | ✅ offline wheels + `--wheels` flags, no feed needed | ✅ with offline content snapshots |
-| Upgrade | re-run `install-agent.sh` / `install-manager.sh` | package manager + content updates |
-| Licence | Apache-2.0 | GPLv2 (manager/agent) + AGPLv3 (engine) |
+| Linux agent, no inbound port | **Yes** | **Yes** |
+| Windows / macOS agents | **No** (Linux only) | **Yes** |
+| File integrity monitoring | **Yes**: sha256 baseline + inotify realtime + periodic full scan (FIM polls without inotify fallback) | **Yes** (Syscheck) |
+| Configuration assessment (SCA) | **Partial**: YAML policies per OS (`rhel9-cis-l1` 65 checks, `ubuntu24-cis-l1` 59 checks, `auto`; unmatched OS family skips instead of borrowing a wrong policy); per-check evidence, 4-state result; internal subsets, not certified CIS | **Yes**: CIS/STIG policies shipped |
+| Vulnerability detection | **Yes**: own Rust scanner on compact feeds (149 feeds, daily refresh, agent-side binary provisioning, ESM detection, filters); Trivy fallback; 0 diff to Trivy on 16 images; measured vs Wazuh above | **Yes**: CTI CVE feed + inventory-based detection |
+| Log collection | **Yes**: journald units/identifiers, files, docker JSON logs; default excludes `/var/log/audit/audit.log` because journald already carries it (~80 events/s risk) | **Yes**: many sources, decoders |
+| Rules / detection content | **Partial**: 91 built-in rules + **635 Wazuh CTI rules imported (210 active for Linux/agent sources)** + IoC lists + optional ML sidecar; 425 upstream rules stored disabled for lack of collectors | **Yes**: larger ruleset, 511 decoders in the 5 CTI snapshot (3,104/956 in the 4.2 public repo), CDB lists, IoCs, cloud/Windows content |
+| Alerting | **Yes**: Telegram HTML, Microsoft Teams Adaptive Card, SMTP e-mail, daily digest; in-process scheduler; Teams webhook was not live-tested (no webhook in lab) | **Yes** via integrations (Slack, PagerDuty, email, custom scripts); digests need cron/custom |
+| Scheduling | **Yes**: daily digest + retention purge in Settings, once-per-day guard, audited, leader-lease on multi-manager | indexer/manager jobs + cron |
+| Correlation | **Yes**: brute-then-success, probe-then-success, FIM-then-exec | **Yes**: rule-based correlation, Active Response |
+| Active response | **Partial**: temporary nftables IP block with TTL, off by default | **Yes**: broader (firewall-drop, host-deny, custom scripts) |
+| Compliance evidence | **Yes**: six framework maps (PCI DSS v4.0, ISO/IEC 27001, GDPR, HIPAA Security Rule, NIST SP 800-53 r5, TSC/SOC 2), evidence rows, CSV/JSON export; mapping needs control-owner review | **Yes**: modules for PCI DSS, GDPR, HIPAA, NIST 800-53, TSC etc. |
+| Alert/case UX | **Yes**: plain-language cards, severity chip + Wazuh level pill, description, evidence block, source/product/MITRE tags, case summary (severity mix, categories, targets), notes, roles; mobile-friendly; no JS framework | OpenSearch Dashboards + Wazuh plugin (powerful, heavier, analyst-oriented) |
+| Wazuh API compatibility | **Partial**: read-only subset on port 55000 — JWT auth, `/agents` (+ summary/groups/outdated), `/manager/info`, `/cluster/status|nodes|health`; no rules/decoders/active-response/syscollector | **Yes**: full Wazuh API |
+| RBAC | **Yes**: viewer / analyst / admin, CSRF, append-only audit log, password policy | **Yes** |
+| HA / clustering | **Partial**: 2+ active managers on one PostgreSQL behind LB; node registry, 90 s scheduler lease, advisory-locked writes/migrations; **no DB replication/failover**, no shared scoring queue | **Yes**: indexer cluster + multiple managers |
+| Multi-site / remote VMs | **Yes**: agents only need outbound HTTPS; site separation via groups; one manager + Postgres was chosen over a cluster/indexer for this fleet size | **Yes**: manager/agent and indexer cluster |
+| Air-gapped install | **Yes**: offline wheels/`--wheels`; feeds can be built elsewhere and copied | **Yes** with offline content snapshots |
+| Upgrade | re-run `install-agent.sh` / `install-manager.sh`; Docker image tags | package manager + content updates |
+| Licence | **Apache-2.0**; imported Wazuh CTI ruleset is **GPLv2** content under review (flagged in header/docs) | GPLv2 (manager/agent) + AGPLv3 (engine) |
 
 ---
 
-### Ruleset size, measured
+## 5. Scaling, HA and multi-site
 
-Counts taken from `wazuh/wazuh-ruleset` (`VERSION` v4.2.0, revision 40200) cloned on
-2026-12-27 and from `detection.content_stats()` in this repo:
+Measured on the 6 vCPU lab VM (`scripts/bench_fleet.py`, isolated DB; details in
+[`docs/scaling.md`](scaling.md)):
 
-| | Alderson Fleet | Wazuh ruleset |
-|---|---|---|
-| Rule files / rules | 1 file, 91 rules | 133 files, 3,104 rules |
-| Decoders | 46 | 956 (104 files) |
-| SCA policies | 2 (124 checks: RHEL 9 = 65, Ubuntu 24.04 = 59) | 31 files in 9 folders (rhel 4, centos 3, debian 4, sles 2, windows 5, darwin 3, applications 8, generic 1, sunos 1) |
-| Rule levels (Wazuh) | — | 0: 564 · 3: 503 · 5: 700 · 10: 240 · 12: 157 · others: 940 |
-
-The Wazuh ruleset is GPLv2, so it is not vendored into this Apache-2.0 repo; the numbers
-are here to size the gap, not to suggest the ruleset is interchangeable.
+- 0.4.0 single manager: **35 req/s** with single-event requests, 0 errors at
+  300 agents after ingest routes moved to the thread pool, alert locks keyed
+  per `agent|category|entity`, and agent-side batching.
+- 0.5.0 with 91 rules (0.55 ms/event): up to **300 EPS / 30 req/s with 0
+  errors** (300 agents × 10 events: 8,300 accepted, p50 11.1 s, p95 13.7 s,
+  219.9 EPS effective). 500-agent rows were measured; beyond ~300 agents plan a
+  second manager plus more sidecar workers, and watch disk (0.66 KB/event;
+  300 EPS ≈ 17 GB/day ≈ 6 TB/year at 365-day retention).
+- Shared sidecar pool was the next ceiling: p99 scoring latency rose from 1.45 s
+  at 200 agents to 2.6 s at 500.
+- 0.8.1 detection adds the 210 enabled Wazuh rules: **~0.88 ms/event** versus
+  ~0.55 ms for 91 rules on the same mixed-event fixture; the bench numbers
+  above were taken with the 91-rule engine and should be re-run before quoting
+  for a Wazuh-pack-enabled heavy-traffic fleet.
+- Multi-site: one manager + PostgreSQL is sufficient for tens to a few hundred
+  agents across providers because agents dial out over HTTPS; groups/site fields
+  separate sites; no cluster or full-text index is required at this scale. If
+  full-text search over tens of millions of events or cross-region DB failover
+  is needed, that is a different architecture.
+- HA: two managers behind nginx/HAProxy on the same PostgreSQL, distinct
+  `ALDFLEET_NODE_ID`, scheduler leader lease **90 s** (lab takeover 4.3 s in the
+  pilot; no double digest), shared sessions and idempotent ingest.
 
 ---
 
-## 4. Install and day-2 operations
+## 6. Install, day-2 operations, evidence
 
 | | **Alderson Fleet** | **Wazuh** |
 |---|---|---|
-| Manager install | one script: venv, schema, admin user, systemd unit, health check | install indexer, manager, dashboard, certificates, then configure |
-| Agent install | one script: preflight, venv, enroll, unit, heartbeat check | package install + `wazuh-agent` registration with `WAZUH_MANAGER` |
-| Side effects on the host | only its own unit and paths; no port opened; no other service restarted | own services and packages |
-| Retention | explicit day counts, default 365 for events/alerts/scans/audit | indexer ISM policy, rollover-relative by default (GB/shard or docs) |
-| Backup | `pg_dump` + sha256 + restore drill command | indexer snapshots |
-| Evidence export | CSV/JSON per framework from the dashboard or CLI | compliance dashboards / API |
+| Manager install | `install-all.sh` one command (PostgreSQL role/db, sidecar pool, manager, dashboard, optional nginx/TLS, local agent) or Docker Compose for the manager plane; or `install-manager.sh` only | install indexer, manager, dashboard, certificates, then configure |
+| Agent install | one script: preflight, venv, enroll, unit, heartbeat check, optional `--vuln-scanner`; keeps identity on re-run; `--uninstall` cleans up | package install + agent registration with `WAZUH_MANAGER` |
+| Host side effects | own unit/paths only, no listening port, no other service restarted | own services and packages |
+| Retention | explicit day counts, default 365 for events/alerts/scans/audit; reports gap if lowered | indexer ISM policy, rollover-relative by default (GB/shard or docs) |
+| Backup / restore | `pg_dump` + sha256 + `restore-drill` into scratch DB comparing backup counts; verified in pilot (2.3 MB dump, all tables match) | indexer snapshots |
+| Evidence export | CSV/JSON per framework from dashboard or CLI | compliance dashboards / API |
+| Migration discipline | schema migrations in `migrations/` (001–004); installers call `migrate()`, manager `run` does not — live deploys apply explicitly and verify columns | platform migrations handled by packages |
 
-The retention difference matters for audits: PCI DSS 10.5.1 asks for **12 months of audit-log history with the most recent 3 months immediately available**. Alderson Fleet implements a plain day count (default 365) and reports the gap if you lower it; Wazuh's default indexer policy is size-based, so a day-count requirement has to be added explicitly.
+The retention difference matters for audits: PCI DSS 10.5.1 asks for **12
+months of audit-log history with the most recent 3 months immediately
+available**. Alderson Fleet implements a plain day count (default 365) and
+reports the gap if lowered; Wazuh's default indexer policy is size-based, so a
+day-count requirement must be added explicitly.
 
 ---
 
-## 5. Where Alderson Fleet is the better fit
+## 7. Where each is the better fit
 
-- **Small team, no security analyst.** The dashboard speaks in sentences ("Two things need a look", "vm-office-svc has gone quiet") and the chat message says what happened and where.
-- **One database instead of a search cluster.** If you already run PostgreSQL, backup, retention and access control are familiar.
-- **Tiny footprint.** 2 vCPU / 4 GB manager; 40–60 MB per agent; no JVM anywhere.
-- **Direct audit evidence.** Every requirement row carries host, check id, policy version, time and evidence text; CSV/JSON export is one click.
-- **Simple to reason about.** ~5k lines of Python you can read; one agent package, one manager app, one schema.
-- **Notifications that people actually read.** Telegram + Teams with a link straight to the filtered alert list.
+**Alderson Fleet is the better fit when:**
 
-## 6. Where Wazuh is the better fit
+- the fleet is Linux-only or Linux-dominant, 20–150 VMs, and the team is small
+  IT/generalist rather than security analysts;
+- you want **one database instead of a search cluster**, including backup,
+  retention and access control you already understand;
+- footprint matters: 2 vCPU / 4 GB manager, 40–60 MB per idle agent, 0.5 MB
+  scanner binary, 1.6 MB per-distro feed, no JVM;
+- audit evidence must be direct: every requirement row carries host, check id,
+  policy version, time and evidence text, exported CSV/JSON;
+- alert output must be readable: severity + level, description, evidence line,
+  rule source, product, MITRE tags, and cases that group alerts by server +
+  category + target;
+- you want the Linux portion of the Wazuh 5 CTI ruleset (210 active rules) and
+  a working vulnerability detector without operating a 3.2 GiB-RSS indexer and a
+  46-minute CTI bootstrap;
+- agents are split across providers/sites and only outbound HTTPS is allowed.
 
-- **You need the ruleset.** Hundreds of decoders and rules, community content, CDB lists, IoCs, vendor integrations.
-- **Mixed OS fleet.** Windows and macOS agents.
-- **Scale beyond a few hundred agents or HA.** Indexer clustering, multiple managers, long-term cold storage.
-- **Compliance modules you do not want to map yourself.** Wazuh ships mappings for many frameworks out of the box.
-- **A large community and commercial support.** More answers, more third-party how-tos.
+**Wazuh is the better fit when:**
 
-## 7. Honest gaps in Alderson Fleet today
+- you need **Windows/macOS** agents or cloud/container log sources (the 425
+  disabled catalog rules become relevant only with those collectors);
+- you need the full upstream ruleset/community content, CDB lists, vendor
+  integrations and certified CIS/STIG policies;
+- you need indexer clustering, long-term cold storage, multi-node index
+  architecture, or a full API (rules/decoders/active-response/syscollector);
+- you have dedicated security staff and a larger budget for services and
+  cluster operations;
+- you want commercial support and the wider community.
 
-- Linux only; no Windows/macOS agent.
-- No Wazuh-API compatibility and no Sigma engine.
-- Single manager (no clustering); the scoring sidecar is the throughput ceiling until scaled.
-- SCA policies are internal CIS-style subsets (RHEL 9: 65 checks, Ubuntu 24.04: 59 checks), not certified CIS benchmarks; the compliance mapping needs control-owner review.
-- No SMS channel (Telegram, Teams and e-mail only).
-- The Wazuh-compatible API is a read-only subset (identity, agents, groups, cluster). No rules/decoders, active-response or `syscollector` endpoints.
-- HA is two-or-more managers on one PostgreSQL: no indexer-style cluster, no built-in database replication/failover, and the scheduler lease TTL means up to ~90 s before a standby takes over scheduled jobs.
-- Ansible playbook (`deploy/ansible/site.yml`) is tested only against localhost with a disposable prefix/unit/port; no remote target has been exercised.
+**Honest gaps in Alderson Fleet at 0.8.1:**
 
-## 8. Running both (recommended for the pilot)
+1. Linux-only agent; 425 Wazuh rules stored but disabled for missing collectors
+   (Windows/cloud/normalized integrations); no Windows/cloud collector path yet.
+2. The Wazuh-compatible API is a read-only subset; no Sigma engine.
+3. HA has no PostgreSQL replication or automatic failover; scheduler lease means
+   up to ~90 s before a standby takes jobs; scoring pool is per manager host.
+4. SCA policies are internal CIS-style subsets, not certified benchmarks;
+   compliance mapping needs control-owner review; RHEL policy was verified on
+   fake rootfs only.
+5. No SMS channel; Teams was not live-tested in the lab.
+6. Active response is limited to a temporary nftables IP block, off by default.
+7. The Ansible playbook is tested only on localhost with a disposable prefix;
+   the rollout script's remote SSH loop has only had a dry run.
+8. The Wazuh CTI ruleset is GPLv2 content — review before redistributing.
+9. Trivy remains a fallback and the feed input; the agent still invokes it if
+   the Rust scanner binary/feed is unavailable.
 
-1. Install Alderson Fleet on the manager host and enroll 2–3 VMs; leave the existing Wazuh agent in place.
-2. Compare a week of alerts: what Wazuh flagged that Alderson Fleet missed, and the other way round.
-3. Decide per rule family, not per tool: keep Wazuh where its ruleset earns its keep, or move fully once the office baseline is covered.
-4. Both tools are read-only on the host by default (no active response enabled), so they can run side by side.
+---
+
+## 8. Running both during a pilot
+
+1. Install Alderson Fleet on a manager host (`install-all.sh`) and enroll 2–3
+   VMs; leave any existing Wazuh agent in place. Both are read-only on hosts by
+   default (active response off).
+2. Compare a week of alerts and vulnerability findings: what Wazuh flagged that
+   Alderson missed and the reverse. Use `/alerts?category=...` and the
+   `rule_source=wazuh` metadata now stored on alerts to separate imported Wazuh
+   rules from built-in rules.
+3. Compare vulnerable-package sets by `(CVE, package, installed version)` rather
+   than raw counts; the feeds differ (NVD/CTI vs distro), so 3 extra Wazuh
+   advisories on the lab fixture are expected.
+4. Decide per rule family, not per tool: keep Wazuh where its ruleset/collectors
+   earn their keep, or move fully once the office baseline is covered.
+5. Re-check the documented Wazuh minimums/retention facts against the current
+   Wazuh release before quoting them to an auditor.
 
 ## 9. Decision guide
 
-| If this is you… | Pick |
+| If this is you... | Pick |
 |---|---|
-| ≤ 150 Linux VMs, small IT team, PCI DSS / ISO evidence, want it light and readable | **Alderson Fleet** |
-| Mixed OS, need the ruleset/community/integrations, hundreds of agents, HA | **Wazuh** |
+| ≤150 Linux VMs, small IT team, PCI DSS/ISO/NIST evidence, light footprint, readable alerts, sites split across providers | **Alderson Fleet** |
+| Mixed OS, need Windows/cloud collectors, full Wazuh ruleset/community, indexer-scale storage, full API, commercial support | **Wazuh** |
 | Both, staged | Run Wazuh today, pilot Alderson Fleet beside it with the steps above |
 
 ---
 
-*Wazuh facts in this document come from the Wazuh 5.0 documentation (component list, default ports, published minimums, default ISM retention, licence) as of the pilot. Re-check them against the current Wazuh release before quoting to an auditor.*
+*Verification sources: `docs/project-history.md` (full delivery record and
+decisions), `docs/wazuh-vuln-comparison.md` (raw lab tables),
+`docs/vuln-scanner.md` (scanner/feed/parity/ingest numbers), `docs/detection.md`
+(rule counts, Wazuh CTI import, level model, GPLv2 warning),
+`docs/scaling.md` (bench rows), `docs/pilot-test-report-2026-12-27.md`,
+`tests/test_wazuh_ruleset.py`, `tests/test_alert_detail_ui.py`, and git history
+through v0.8.1 (`78fae39`). Wazuh product facts (component list, default ports,
+published minimums, default ISM retention, licence) come from Wazuh 5.0
+documentation as of the pilot and the local 5.0.0 lab stack; re-check before
+quoting externally.*
