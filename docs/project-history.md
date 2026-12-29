@@ -447,6 +447,12 @@ each CTI snapshot refresh.
 - Wazuh-Autopilot concept port documented in `docs/wazuh-autopilot-port.md`; MIT notice in `THIRD_PARTY_NOTICES.md`; active-response/policy/executor/swarm/MCP/React intentionally excluded.
 - Full suite at v0.10.0 (after adding AI analyst + UI tests): **242 passed** on this host (`pytest -q`, test PostgreSQL).
 
+### v0.11.0 — Warm command-center visual pass
+
+- Dashboard shell and overview reworked toward the Wazuh-Autopilot visual language: warm charcoal surfaces, orange accent, grouped sidebar with line icons, top utility/search bar, five rounded KPI cards, a 24-hour alerts/cases chart, operational strip, two lower panels, review queue and fleet readiness.
+- Settings, case, alert, server and compliance pages inherit the warm palette and rounded panel system; mobile chart overflow fixed.
+- Functional behavior unchanged; full suite still **242 passed** on this host.
+
 ---
 
 *Sources: git history of `kaiserern/alderson-fleet` through v0.9.0 (following `c1114b5`),
