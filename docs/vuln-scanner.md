@@ -165,6 +165,14 @@ full / 6.4 min filtered; 300 agents ≈ 45 min / 19 min. 30,100 rows occupy
 ~32.6 MB in the test database. The `ignore_unfixed`/`min_severity` filters cut
 both report size and upsert work without changing the scan cache.
 
+## Wazuh comparison
+
+A lab comparison against Wazuh 5.0.0 vulnerability detection (same Amazon Linux
+2023 package fixture) is in [docs/wazuh-vuln-comparison.md](wazuh-vuln-comparison.md):
+Wazuh 671 vulns vs alderson-vuln/trivy 668 (668 shared, 3 newer Wazuh-only
+advisories), scan 61 ms vs 0.4-1.2 s, Wazuh feed bootstrap 46 min and ~3.3 GiB
+indexer RSS vs a 1.6 MB per-distro feed.
+
 ## Parity tests
 
 `tools/vuln-parity/run.sh` pulls distro images with Docker, exports their
