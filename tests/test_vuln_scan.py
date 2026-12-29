@@ -180,6 +180,13 @@ def test_agent_reuses_cached_scan_and_sends_compact_report(tmp_path, monkeypatch
     assert payloads[0]["total_findings"] == 5 and payloads[0]["severity_counts"] == {"HIGH": 5}
     assert payloads[0]["partial"] is False
 
+    # changed filter: same cached scan, but a full report so the manager resolves the rest
+    _clear_outbox(agent)
+    agent.cfg.group_config["vuln"]["ignore_unfixed"] = True
+    assert agent.run_vuln()["cached"] is True and scans["n"] == 1
+    payloads = _payloads(agent)
+    assert payloads[0]["cached"] is False and payloads[0]["total_findings"] == 0
+
     monkeypatch.setattr(inventory, "scan_fingerprint", lambda **kw: "fp-2")
     third = agent.run_vuln()
     assert third["cached"] is False and scans["n"] == 2

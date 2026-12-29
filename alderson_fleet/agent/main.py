@@ -785,7 +785,10 @@ class Agent:
         }
         # Same packages and DB/feed snapshot as last scan: nothing to recompute. The manager
         # only needs the scan timestamp refreshed, so it accepts a compact body for it.
-        compact = cached and self._manager_supports_cached_reports()
+        # A changed noise filter changes the findings, so that needs a full report.
+        filter_key = f"{bool(cfg.get('ignore_unfixed'))}|{str(cfg.get('min_severity') or '').strip().upper()}"
+        compact = (cached and self.spool.get_state("vuln_filter") == filter_key
+                   and self._manager_supports_cached_reports())
         if compact:
             chunks = [[]]
         else:
@@ -797,6 +800,8 @@ class Agent:
             payload.update({"findings": chunk, "chunk": i + 1, "chunks": len(chunks), "partial": i < len(chunks) - 1,
                             "cached": compact})
             self.spool.enqueue("vulns", payload)
+        if not result.get("error"):
+            self.spool.set_state("vuln_filter", filter_key)
         self._last_vuln = time.time()
         self.spool.set_state("last_vuln_ts", self._last_vuln)
         if result.get("error"):
