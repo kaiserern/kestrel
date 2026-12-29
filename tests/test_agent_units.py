@@ -1,3 +1,4 @@
+import io
 import json
 import os
 import threading
@@ -118,15 +119,21 @@ def test_tail_journald_builds_plus_terms_and_reads_json(tmp_path, monkeypatch):
     captured = {}
 
     class Proc:
-        returncode = 0
-        stdout = '{"__CURSOR": "c1", "MESSAGE": "root : PWD=/ ; COMMAND=/usr/bin/id", "SYSLOG_IDENTIFIER": "sudo"}\n'
+        stdout = io.BytesIO(
+            b'{"__CURSOR": "c1", "MESSAGE": "root : PWD=/ ; COMMAND=/usr/bin/id", "SYSLOG_IDENTIFIER": "sudo"}\n')
 
-    def fake_run(cmd, **kwargs):
+        def kill(self):
+            pass
+
+        def wait(self):
+            return 0
+
+    def fake_popen(cmd, **kwargs):
         captured["cmd"] = cmd
         return Proc()
 
     monkeypatch.setattr(readers.shutil, "which", lambda name: "/usr/bin/journalctl")
-    monkeypatch.setattr(readers.subprocess, "run", fake_run)
+    monkeypatch.setattr(readers.subprocess, "Popen", fake_popen)
     events = readers.tail_journald(sp, ["sudo", "sshd.service"])
     cmd = captured["cmd"]
     assert cmd[0] == "/usr/bin/journalctl" and "--since=-5 minutes" in cmd

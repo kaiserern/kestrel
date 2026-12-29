@@ -330,10 +330,11 @@ class Agent:
                 for it in event_items:
                     self.spool.mark_done(it["id"])
                 sent += 1
+        vulns_blocked = False
         for item in items:
             kind = item["kind"]
             payload = item["payload"]
-            if kind == "events":
+            if kind == "events" or (kind == "vulns" and vulns_blocked):
                 continue
             try:
                 if kind == "sca":
@@ -354,6 +355,7 @@ class Agent:
                 sent += 1
             except ApiError as exc:
                 failed += 1
+                vulns_blocked |= kind == "vulns"
                 if exc.status in (401, 403):
                     self.spool.mark_failed(item["id"], f"auth: {exc}")
                     self.log(f"send auth error: {exc}")
@@ -361,6 +363,7 @@ class Agent:
                     self.spool.mark_failed(item["id"], str(exc))
             except Exception as exc:  # noqa: BLE001
                 failed += 1
+                vulns_blocked |= kind == "vulns"
                 self.spool.mark_failed(item["id"], f"{type(exc).__name__}: {exc}")
         return {"sent": sent, "failed": failed}
 
@@ -557,10 +560,12 @@ class Agent:
                 return path
         # Not installed locally: pull the binary from the manager (agent auth, sha verified).
         local = self.cfg.state_path / "bin" / "alderson-vuln"
+        # verified when it was downloaded; good enough while the manager cannot serve a newer one
+        previous = str(local) if local.is_file() and os.access(local, os.X_OK) else ""
         try:
             manifest = json.loads(self.client.fetch_bytes("/v1/vuln-scanner/manifest", timeout=15).decode("utf-8"))
         except Exception:  # noqa: BLE001
-            return ""
+            return previous
         if not manifest.get("available"):
             return ""
         want = str(manifest.get("sha256") or "")
@@ -577,10 +582,10 @@ class Agent:
                 return str(local)
             raw = self.client.fetch_bytes("/v1/vuln-scanner/alderson-vuln", timeout=60)
         except Exception:  # noqa: BLE001
-            return ""
+            return previous
         if not want or hashlib.sha256(raw).hexdigest() != want:
             self.log("vuln scanner download: sha256 mismatch")
-            return ""
+            return previous
         try:
             local.parent.mkdir(parents=True, exist_ok=True)
             tmp = local.with_suffix(".tmp")
@@ -645,21 +650,30 @@ class Agent:
                     digest.update(chunk)
             return digest.hexdigest()
 
+        state_key = f"feed_sha:{file}"
+        have = ""
         try:
-            if target.is_file() and sha_of(target) == want:
-                return str(feeds_dir), want
+            have = sha_of(target) if target.is_file() else ""
         except OSError:
             pass
+        if have == want:
+            self.spool.set_state(state_key, want)
+            return str(feeds_dir), want
         try:
             raw = self.client.fetch_bytes("/v1/vuln-feeds/" + file, timeout=120)
-        except Exception:  # noqa: BLE001
-            return "", ""
-        if hashlib.sha256(raw).hexdigest() != want:
+            if hashlib.sha256(raw).hexdigest() != want:
+                raise ValueError("sha256 mismatch")
+        except Exception as exc:  # noqa: BLE001
+            # an older feed that was verified before still beats no scan at all
+            if have and have == self.spool.get_state(state_key):
+                self.log(f"vuln feed download failed ({type(exc).__name__}); using the previous feed")
+                return str(feeds_dir), have
             return "", ""
         feeds_dir.mkdir(parents=True, exist_ok=True)
         tmp = target.with_suffix(".tmp")
         tmp.write_bytes(raw)
         os.replace(tmp, target)
+        self.spool.set_state(state_key, want)
         return str(feeds_dir), want
 
     def _run_alderson_vuln(self, scanner_bin: str, target: str, feed_dir: str) -> dict:
@@ -787,7 +801,9 @@ class Agent:
         # only needs the scan timestamp refreshed, so it accepts a compact body for it.
         # A changed noise filter changes the findings, so that needs a full report.
         filter_key = f"{bool(cfg.get('ignore_unfixed'))}|{str(cfg.get('min_severity') or '').strip().upper()}"
-        compact = (cached and self.spool.get_state("vuln_filter") == filter_key
+        # an unsent older report is replaced by this one, so this one must be complete
+        pending = self.spool.has_kind("vulns")
+        compact = (cached and not pending and self.spool.get_state("vuln_filter") == filter_key
                    and self._manager_supports_cached_reports())
         if compact:
             chunks = [[]]
@@ -795,6 +811,8 @@ class Agent:
             # Manager rejects bodies > 8 MiB after decompression; a full rootfs scan can carry
             # tens of thousands of findings, so upload them in bounded chunks.
             chunks = list(_chunk_findings(findings)) or [[]]
+        if pending and not result.get("error"):
+            self.spool.drop_kind("vulns")
         for i, chunk in enumerate(chunks):
             payload = dict(base)
             payload.update({"findings": chunk, "chunk": i + 1, "chunks": len(chunks), "partial": i < len(chunks) - 1,
@@ -803,6 +821,8 @@ class Agent:
         if not result.get("error"):
             self.spool.set_state("vuln_filter", filter_key)
         self._last_vuln = time.time()
+        if result.get("error"):  # retry in an hour, not after a full interval
+            self._last_vuln -= max(0, int(cfg.get("interval_sec") or 86400) - 3600)
         self.spool.set_state("last_vuln_ts", self._last_vuln)
         if result.get("error"):
             self.log(f"vuln scan error: {result['error'][:160]}")

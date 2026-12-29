@@ -96,9 +96,13 @@ class Spool:
         return int(self.conn().execute("SELECT count(*) FROM outbox").fetchone()[0])
 
     def due(self, limit: int = 20) -> list[dict]:
+        # vuln chunks must arrive in order: hold them back while an earlier one is backing off
+        now = time.time()
         rows = self.conn().execute(
-            "SELECT id, kind, payload, tries, last_error FROM outbox WHERE next_try <= ? ORDER BY id LIMIT ?",
-            (time.time(), limit),
+            "SELECT id, kind, payload, tries, last_error FROM outbox WHERE next_try <= ? AND NOT (kind = 'vulns' "
+            "AND id > COALESCE((SELECT min(id) FROM outbox WHERE kind = 'vulns' AND next_try > ?), id)) "
+            "ORDER BY id LIMIT ?",
+            (now, now, limit),
         ).fetchall()
         return [
             {"id": r[0], "kind": r[1], "payload": json.loads(r[2]), "tries": r[3], "last_error": r[4]}
@@ -107,6 +111,12 @@ class Spool:
 
     def mark_done(self, item_id: int) -> None:
         self.conn().execute("DELETE FROM outbox WHERE id = ?", (item_id,))
+
+    def drop_kind(self, kind: str) -> None:
+        self.conn().execute("DELETE FROM outbox WHERE kind = ?", (kind,))
+
+    def has_kind(self, kind: str) -> bool:
+        return self.conn().execute("SELECT 1 FROM outbox WHERE kind = ? LIMIT 1", (kind,)).fetchone() is not None
 
     def mark_failed(self, item_id: int, error: str, backoff_cap: int = 300) -> None:
         row = self.conn().execute("SELECT tries FROM outbox WHERE id = ?", (item_id,)).fetchone()

@@ -45,6 +45,25 @@ def test_ingest_stores_scores_and_is_idempotent(store, settings, fake_sidecar):
     assert len(store.query("SELECT id FROM alerts")) == 1
 
 
+def test_failed_alert_write_is_retried_not_lost(store, settings, fake_sidecar, monkeypatch):
+    import pytest
+
+    from alderson_fleet.manager import ingest
+
+    aid = _agent(store, settings)
+    real = ingest.create_alert
+
+    def boom(*args):
+        raise RuntimeError("database down")
+
+    monkeypatch.setattr(ingest, "create_alert", boom)
+    with pytest.raises(RuntimeError):
+        ingest_events(store, settings, fake_sidecar(tiers=["incident_page"]), aid, _events(1))
+    assert store.scalar("SELECT count(*) FROM events") == 0
+    monkeypatch.setattr(ingest, "create_alert", real)
+    assert ingest_events(store, settings, fake_sidecar(tiers=["incident_page"]), aid, _events(1))["alerts"] >= 1
+
+
 def test_sidecar_failure_keeps_events_unscored(store, settings, fake_sidecar):
     aid = _agent(store, settings)
     sidecar = fake_sidecar(fail=True)

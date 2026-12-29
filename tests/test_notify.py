@@ -25,7 +25,7 @@ def test_telegram_message_is_human_and_linked():
     assert "Server: <code>vm-office-01</code>" in text
     assert "Category: File integrity" in text
     assert "Case: #7" in text
-    assert "https://fleet.example.internal/alerts?agent=vm-office-01-abc123" in text
+    assert "https://fleet.example.internal/alerts/5" in text
     assert "parse_mode" not in text
 
 

@@ -8,12 +8,52 @@ from __future__ import annotations
 
 import html
 import json
+import logging
+import re
 import smtplib
+import urllib.error
 import urllib.parse
 import urllib.request
+from dataclasses import replace
 from email.message import EmailMessage
 
 from ..config import Settings
+from ..store import Store
+
+log = logging.getLogger(__name__)
+
+# Settings field -> meta key. A stored row wins over the environment; an empty one means "off".
+CHANNEL_KEYS = {
+    "telegram_token": "notify_telegram_token",
+    "telegram_chat": "notify_telegram_chat",
+    "teams_webhook": "notify_teams_webhook",
+    "dashboard_url": "notify_dashboard_url",
+}
+
+
+def with_channels(store: Store, settings: Settings) -> Settings:
+    """Settings with the channels saved from the dashboard applied."""
+    rows = store.query("SELECT key, value FROM meta WHERE key = ANY(%s)", (list(CHANNEL_KEYS.values()),))
+    saved = {r["key"]: r["value"] for r in rows}
+    return replace(settings, **{f: saved[k] for f, k in CHANNEL_KEYS.items() if k in saved})
+
+
+def save_channels(store: Store, settings: Settings, values: dict) -> list[str]:
+    """Validate everything, then store what changed. Returns the changed field names, never values."""
+    values = {f: str(v or "").strip() for f, v in values.items() if f in CHANNEL_KEYS}
+    if values.get("telegram_token") and not re.fullmatch(r"\d+:[A-Za-z0-9_-]{30,}", values["telegram_token"]):
+        raise ValueError("Telegram token must look like 123456789:AA... (copy it from @BotFather)")
+    if values.get("telegram_chat") and not re.fullmatch(r"-?\d+|@\w+", values["telegram_chat"]):
+        raise ValueError("Telegram chat id must be a number (groups start with -) or @channelname")
+    for name, label, pattern in (("teams_webhook", "Teams webhook", r"https://[^\s/]+/\S+"),
+                                 ("dashboard_url", "Dashboard address", r"https?://[^\s/]+\S*")):
+        if values.get(name) and not re.fullmatch(pattern, values[name]):
+            raise ValueError(f"{label} must be a full {'https' if name == 'teams_webhook' else 'http(s)'} address")
+    current = with_channels(store, settings)
+    changed = [f for f, v in values.items() if v != (getattr(current, f) or "")]
+    for f in changed:
+        store.set_meta(CHANNEL_KEYS[f], values[f])
+    return changed
 
 SEVERITY_RANK = {"LOW": 1, "MEDIUM": 2, "HIGH": 3, "CRITICAL": 4}
 
@@ -69,6 +109,8 @@ def alert_link(settings: Settings, alert: dict) -> str:
     base = (settings.dashboard_url or "").rstrip("/")
     if not base:
         return ""
+    if alert.get("id"):
+        return f"{base}/alerts/{alert['id']}"
     return f"{base}/alerts?agent={urllib.parse.quote(str(alert.get('agent_id') or ''))}"
 
 
@@ -97,6 +139,12 @@ def format_alert_telegram(alert: dict, host: str, settings: Settings) -> str:
         lines.append(f"Where: <code>{_esc(alert.get('entity_id'), 120)}</code>")
     if _case_label(alert):
         lines.append(f"Case: {_case_label(alert)}")
+    if alert.get("origin"):
+        lines.append(f"Raised by: {_esc(alert['origin'])}")
+    if alert.get("description"):
+        lines += ["", _esc(alert["description"])]
+    if alert.get("raw"):
+        lines += ["", f"<pre>{_esc(alert['raw'], 250)}</pre>"]
     link = alert_link(settings, alert)
     if link:
         lines.append("")
@@ -117,6 +165,12 @@ def format_alert_text(alert: dict, host: str, settings: Settings) -> str:
         lines.append(f"Where: {alert.get('entity_id')}")
     if _case_label(alert):
         lines.append(f"Case: {_case_label(alert)}")
+    if alert.get("origin"):
+        lines.append(f"Raised by: {alert['origin']}")
+    if alert.get("description"):
+        lines.append(f"Details: {alert['description']}")
+    if alert.get("raw"):
+        lines.append(f"Evidence: {alert['raw']}")
     link = alert_link(settings, alert)
     if link:
         lines.append(f"Open: {link}")
@@ -135,6 +189,8 @@ def build_teams_card(alert: dict, host: str, settings: Settings) -> dict:
         facts.append({"title": "Where", "value": str(alert.get("entity_id"))})
     if _case_label(alert):
         facts.append({"title": "Case", "value": _case_label(alert)})
+    if alert.get("origin"):
+        facts.append({"title": "Raised by", "value": alert["origin"]})
     body = [
         {
             "type": "TextBlock",
@@ -152,6 +208,11 @@ def build_teams_card(alert: dict, host: str, settings: Settings) -> dict:
         },
         {"type": "FactSet", "facts": facts},
     ]
+    # RichTextBlock, not TextBlock: log text must not be rendered as Markdown links
+    for text, font in ((alert.get("description"), "Default"), (alert.get("raw"), "Monospace")):
+        if text:
+            body.append({"type": "RichTextBlock",
+                         "inlines": [{"type": "TextRun", "text": str(text)[:500], "fontType": font}]})
     card: dict = {
         "type": "AdaptiveCard",
         "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
@@ -169,9 +230,23 @@ def build_teams_card(alert: dict, host: str, settings: Settings) -> dict:
     }
 
 
-def post_telegram(settings: Settings, text: str) -> bool:
+def _reason(exc: Exception) -> str:
+    """Why a request failed, without the URL: it contains the token or the webhook secret."""
+    if isinstance(exc, urllib.error.HTTPError):
+        try:
+            detail = str(json.loads(exc.read(2000)).get("description") or "")[:150]
+        except Exception:  # noqa: BLE001
+            detail = ""
+        return f"HTTP {exc.code} {detail}".strip()
+    if isinstance(exc, urllib.error.URLError):
+        return f"cannot connect: {exc.reason}"[:150]
+    return type(exc).__name__
+
+
+def send_telegram(settings: Settings, text: str) -> str:
+    """Send one message; returns "" on success, else the reason."""
     if not (settings.telegram_token and settings.telegram_chat):
-        return False
+        return "not configured"
     try:
         data = urllib.parse.urlencode(
             {
@@ -185,14 +260,21 @@ def post_telegram(settings: Settings, text: str) -> bool:
             f"https://api.telegram.org/bot{settings.telegram_token}/sendMessage", data=data, method="POST"
         )
         urllib.request.urlopen(req, timeout=8).read()
-        return True
-    except Exception:  # noqa: BLE001 - notification must never break ingest
-        return False
+        return ""
+    except Exception as exc:  # noqa: BLE001 - notification must never break ingest
+        reason = _reason(exc)
+        log.warning("telegram message not sent: %s", reason)
+        return reason
 
 
-def post_teams(settings: Settings, payload: dict) -> bool:
+def post_telegram(settings: Settings, text: str) -> bool:
+    return not send_telegram(settings, text)
+
+
+def send_teams(settings: Settings, payload: dict) -> str:
+    """Send one card; returns "" on success, else the reason."""
     if not settings.teams_webhook:
-        return False
+        return "not configured"
     try:
         req = urllib.request.Request(
             settings.teams_webhook,
@@ -201,9 +283,15 @@ def post_teams(settings: Settings, payload: dict) -> bool:
             method="POST",
         )
         urllib.request.urlopen(req, timeout=8).read()
-        return True
-    except Exception:  # noqa: BLE001
-        return False
+        return ""
+    except Exception as exc:  # noqa: BLE001
+        reason = _reason(exc)
+        log.warning("teams message not sent: %s", reason)
+        return reason
+
+
+def post_teams(settings: Settings, payload: dict) -> bool:
+    return not send_teams(settings, payload)
 
 
 def email_ready(settings: Settings) -> bool:

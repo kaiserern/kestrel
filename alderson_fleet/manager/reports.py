@@ -264,6 +264,7 @@ def report_vulns(store: Store, settings: Settings, agent_id: str, body: dict) ->
                 sev_count[sev] += 1
     total = int(body.get("total_findings") or len(findings))
     seen_keys = set()
+    orphan = False  # late or repeated chunk without an open scan: proves nothing about the other chunks
     with store.conn() as c:
         if not scan_id:
             if chunk in (0, 1):
@@ -281,6 +282,7 @@ def report_vulns(store: Store, settings: Settings, agent_id: str, body: dict) ->
                 if row:
                     scan_id = int(row["id"])
                 else:
+                    orphan = True
                     row = c.execute(
                         "INSERT INTO vuln_scans(agent_id, started_at, finished_at, scanner, scanner_ver, error) "
                         "VALUES (%s, now(), NULL, %s, %s, '') RETURNING id",
@@ -327,7 +329,7 @@ def report_vulns(store: Store, settings: Settings, agent_id: str, body: dict) ->
                         "UPDATE vulns SET last_seen_at = now() WHERE agent_id = %s AND resolved_at IS NULL",
                         (agent_id,),
                     )
-                else:
+                elif not orphan:
                     c.execute(
                         "UPDATE vulns SET resolved_at = now() WHERE agent_id = %s AND resolved_at IS NULL "
                         "AND last_seen_at < (SELECT started_at FROM vuln_scans WHERE id = %s)",

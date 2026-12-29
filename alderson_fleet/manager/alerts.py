@@ -1,10 +1,59 @@
 """Alert creation: tier gate, dedupe/cooldown, rate limit, case attach, notifications."""
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+
 from ..common import SECURITY_CATEGORIES, redact
 from ..config import Settings
 from ..store import Store, utcnow
 from . import notify
+
+# a slow Telegram/Teams/SMTP server must not hold up ingest
+_notify_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="notify")
+
+# origin -> why this kind of alert exists, for the detail page
+ORIGIN_WHY = {
+    "Alderson model": "The Alderson model, a small classifier, judged this log line suspicious. It reads text patterns "
+                      "and cannot confirm an attack. False alarms on server logs are common, so read the evidence first.",
+    "Wazuh CTI ruleset": "The log line matched a rule from the Wazuh ruleset. The same line always gives the same result.",
+    "Built-in rule": "The log line matched a rule that ships with Alderson Fleet. The same line always gives the same result.",
+    "Threat intel IoC match": "The log line contains an address, domain or hash from the known-bad list.",
+    "Correlation rule": "Several events that look harmless alone happened close together and form a known attack sequence.",
+    "File integrity check": "The agent compared a watched file with its last known state and found a difference.",
+    "Vulnerability scan": "The vulnerability scan found installed packages with known HIGH or CRITICAL flaws.",
+}
+
+NEXT_STEPS = {
+    "auth": ["Do you know the source address and the account?",
+             "Was there a successful sign-in from the same address? See the related events below.",
+             "If not expected: block the address, change the password and check for new accounts or SSH keys."],
+    "http": ["Did the server answer with 200, or with 403/404? A refused request did no harm.",
+             "Is the source one of your own scanners or monitors?",
+             "If the request succeeded, check the application log and look for new files in the web folder."],
+    "fim": ["Did someone on the team change this file, or was there a package update at that time?",
+            "If not, compare the file with a backup and check who was signed in."],
+    "vulnerability": ["Open the server page and sort the findings by severity.",
+                      "Update the packages that have a fixed version, then run the scan again."],
+    "ioc": ["Check whether the server connected out to this indicator, or only received traffic from it.",
+            "Outgoing traffic is the serious case: isolate the server and find the process."],
+    "correlation": ["Read the related events in order.",
+                    "If the final step succeeded and nobody recognises it, treat the server as compromised."],
+}
+NEXT_STEPS["integrity"] = NEXT_STEPS["fim"]
+DEFAULT_STEPS = ["Read the evidence line: is it part of normal work on this server?",
+                 "If it is expected, mark it as “Not a threat”. If not, acknowledge it and write down what you find in the case."]
+
+
+def origin(alert: dict) -> str:
+    """What raised this alert, in words."""
+    by_rule = {"wazuh": "Wazuh CTI ruleset", "ioc": "Threat intel IoC match"}.get(alert.get("rule_source") or "")
+    if by_rule:
+        return by_rule
+    if alert.get("tier") == "correlation":
+        return "Correlation rule"
+    if alert.get("tier") == "rule" or alert.get("rule_source"):
+        return "Built-in rule"
+    return {"fim": "File integrity check", "trivy": "Vulnerability scan"}.get(alert.get("source") or "", "Alderson model")
 
 
 def severity_for(tier: str, syntax_hit: bool = False) -> str:
@@ -33,6 +82,9 @@ def title_for(event: dict) -> str:
         if (event.get("category") or "") in ("fim", "integrity"):
             return f"File change: {evidence[:80]}"
         return f"{label}: {evidence[:80]}"
+    raw = redact(str(event.get("raw") or ""), maxlen=110).strip()
+    if raw:
+        return f"{label}: {raw}"
     template = (event.get("template_key") or "").strip()
     if template:
         return f"{label}: {template[:90]}"
@@ -68,8 +120,8 @@ def create_alert(store: Store, settings: Settings, alert: dict) -> int | None:
     parallel. CRITICAL alerts skip the per-minute cap (cooldown still applies). The
     per-minute cap (settings.max_alerts_per_min) is per agent and
     counted outside the lock, so it is approximate by up to the number of in-flight
-    transactions. The HTTP notification is sent after commit so a slow
-    Telegram/Teams/SMTP call never holds the lock.
+    transactions. The HTTP notification is sent after commit, from a background
+    thread, so a slow Telegram/Teams/SMTP call never holds the lock or the request.
     """
     now = utcnow()
     dedupe_key = alert.get("dedupe_key") or ""
@@ -148,8 +200,9 @@ def create_alert(store: Store, settings: Settings, alert: dict) -> int | None:
         c.commit()
     if alert_id is not None and severity in ("HIGH", "CRITICAL"):
         host_row = store.query_one("SELECT host FROM agents WHERE agent_id = %s", (alert["agent_id"],))
-        notify.notify_alert(
-            settings,
+        _notify_pool.submit(
+            notify.notify_alert,
+            notify.with_channels(store, settings),
             {
                 "id": alert_id,
                 "ts": ts,
@@ -159,6 +212,9 @@ def create_alert(store: Store, settings: Settings, alert: dict) -> int | None:
                 "entity_id": alert.get("entity_id") or "",
                 "agent_id": alert["agent_id"],
                 "case_id": case_id,
+                "origin": origin(alert),
+                "description": alert.get("description") or "",
+                "raw": redact(str(alert.get("raw") or ""), maxlen=250),
             },
             (host_row or {}).get("host") or alert["agent_id"],
         )
@@ -184,7 +240,9 @@ def alert_from_event(store: Store, settings: Settings, agent_id: str, event: dic
         "dedupe_key": dedupe_key,
         "title": title_for(event),
         "description": (
-            f"Tier {event.get('tier')}; event_score {event.get('event_score')}; entity_score {event.get('entity_score')}."
+            "The Alderson model judged this log line suspicious"
+            + (" and it matched a known attack pattern" if event.get("syntax_hit") else "")
+            + ". It is a classifier, not proof of an attack: check the evidence line."
         ),
         "syntax_evidence": event.get("syntax_evidence") or "",
         "event_score": event.get("event_score"),

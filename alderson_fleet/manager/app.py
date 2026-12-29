@@ -6,6 +6,7 @@ import io
 import asyncio
 import json
 import logging
+import urllib.parse
 import zlib
 from datetime import timedelta
 from pathlib import Path
@@ -18,11 +19,13 @@ from fastapi.templating import Jinja2Templates
 from fastapi.staticfiles import StaticFiles
 
 from ..config import Settings
-from ..store import Store, get_store, utcnow
+from ..common import redact
+from ..store import Store, get_store, ts_to_dt, utcnow
 from ..version import __version__
 from . import agents as agent_svc
+from . import alerts as alert_svc
 from . import compliance as compliance_svc
-from . import maintenance, reports, security
+from . import maintenance, notify, reports, security
 from .audit import log_action
 from .ingest import ingest_events
 from .scoring import Sidecar
@@ -89,7 +92,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
         if value is None:
             return ""
         try:
-            delta = (utcnow() - value).total_seconds()
+            delta = (utcnow() - ts_to_dt(value)).total_seconds()  # meta values are epoch strings
         except Exception:  # noqa: BLE001
             return str(value)
         if delta < 0:
@@ -122,6 +125,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
             return str(value or "")
 
     templates.env.filters["ts"] = _fmt_ts
+    templates.env.filters["origin"] = alert_svc.origin
     templates.env.filters["ago"] = _fmt_ago
     templates.env.filters["sev_word"] = _sev_word
     templates.env.filters["cat_label"] = category_label
@@ -354,7 +358,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
     @app.get("/login", response_class=HTMLResponse)
     def login_page(request: Request, next: str = "/fleet"):
         pre = security.token(16)
-        resp = templates.TemplateResponse(request, "login.html", {"error": "", "next": next, "precsrf": pre})
+        resp = templates.TemplateResponse(request, "login.html", {"error": request.query_params.get("e", ""), "next": next, "precsrf": pre})
         resp.set_cookie("alfleet_precsrf", pre, max_age=600, httponly=True, samesite="lax", secure=settings.cookie_secure)
         return resp
 
@@ -674,7 +678,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
         rows = store.query(
             f"SELECT a.id, a.ts, a.agent_id, ag.host, a.severity, a.title, a.description, a.status, a.category, "
             f"a.entity_id, a.tier, a.case_id, a.raw, a.syntax_evidence, a.template_key, a.rule_level, a.rule_source, "
-            f"a.rule_tags, a.rule_product, a.notes "
+            f"a.rule_tags, a.rule_product, a.notes, a.source "
             f"FROM alerts a LEFT JOIN agents ag ON ag.agent_id = a.agent_id {clause} "
             f"ORDER BY a.ts DESC LIMIT {per_page} OFFSET {(max(page_no, 1) - 1) * per_page}",
             tuple(params),
@@ -688,6 +692,31 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
             {"alerts": rows, "total": total, "page_no": page_no, "pages": pages, "cats": cats, "agents": agents,
              "filters": {"status": status, "severity": severity, "category": category, "agent": agent, "q": q}},
         )
+
+    @app.get("/alerts/{alert_id}", response_class=HTMLResponse)
+    def alert_page(request: Request, alert_id: int):
+        require_page_user(request)
+        alert = store.query_one(
+            "SELECT a.*, ag.host, s.suppressed FROM alerts a LEFT JOIN agents ag ON ag.agent_id = a.agent_id "
+            "LEFT JOIN alert_state s ON s.dedupe_key = a.dedupe_key AND a.dedupe_key <> '' WHERE a.id = %s",
+            (alert_id,),
+        )
+        if not alert:
+            raise HTTPException(status_code=404, detail="alert not found")
+        # same target within 10 minutes; without a target, whatever happened within one minute
+        entity = alert["entity_id"] or ""
+        span = timedelta(minutes=10 if entity else 1)
+        related = store.query(
+            "SELECT ts, source, category, raw FROM events WHERE agent_id = %s AND ts BETWEEN %s AND %s "
+            "AND (%s = '' OR entity_id = %s) ORDER BY ts DESC LIMIT 30",
+            (alert["agent_id"], alert["ts"] - span, alert["ts"] + span, entity, entity),
+        )
+        for ev in related:
+            ev["raw"] = redact(ev["raw"], maxlen=500)
+        return page(request, "alert.html", {
+            "a": alert, "related": related, "why": alert_svc.ORIGIN_WHY[alert_svc.origin(alert)],
+            "steps": alert_svc.NEXT_STEPS.get(alert["category"], alert_svc.DEFAULT_STEPS),
+        })
 
     @app.post("/alerts/{alert_id}/action")
     def alert_action(request: Request, alert_id: int, action: str = Form(...), csrf: str = Form(""),
@@ -754,7 +783,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
         alerts = store.query(
             "SELECT a.id, a.ts, a.severity, a.title, a.description, a.status, a.agent_id, a.raw, a.syntax_evidence, "
             "a.category, a.entity_id, a.template_key, a.rule_level, a.rule_source, a.rule_tags, a.rule_product, "
-            "a.case_id FROM case_alerts ca "
+            "a.case_id, a.tier, a.source FROM case_alerts ca "
             "JOIN alerts a ON a.id = ca.alert_id WHERE ca.case_id = %s ORDER BY a.ts DESC LIMIT 100",
             (case_id,),
         )
@@ -900,6 +929,8 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
             "new_token": new_token,
             "new_secret": new_secret,
             "last_digest": store.get_meta("last_digest_ts"),
+            "model_ok": store.get_meta("sidecar_last_ok_ts"),
+            "model_error": store.get_meta("sidecar_last_error"),
         }
         manager_url = settings.dashboard_url.strip() or str(request.base_url).rstrip("/")
         token_placeholder = new_token or "<TOKEN>"
@@ -918,6 +949,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
             request,
             "settings.html",
             {
+                "settings": notify.with_channels(store, settings),
                 "groups": groups,
                 "tokens": tokens,
                 "users": users,
@@ -1054,6 +1086,47 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
         except Exception as exc:  # noqa: BLE001
             return RedirectResponse(f"/settings?error={str(exc)[:120]}", status_code=303)
         return RedirectResponse("/settings?notice=schedule+saved", status_code=303)
+
+    @app.post("/settings/channels")
+    def settings_channels(request: Request, action: str = Form("save"), telegram_token: str = Form(""),
+                          telegram_chat: str = Form(""), teams_webhook: str = Form(""), dashboard_url: str = Form(""),
+                          csrf: str = Form("")):
+        user = require_page_user(request)
+        check_csrf(request, user, csrf)
+        require_role(user, "admin")
+
+        def back(kind: str, text: str) -> RedirectResponse:
+            return RedirectResponse(f"/settings?{kind}={urllib.parse.quote_plus(text)}#automation", status_code=303)
+
+        if action == "off_telegram":
+            values = {"telegram_token": "", "telegram_chat": ""}
+        elif action == "off_teams":
+            values = {"teams_webhook": ""}
+        else:
+            values = {"telegram_chat": telegram_chat, "dashboard_url": dashboard_url}
+            # secrets are never sent back to the browser, so an empty field means "keep"
+            values |= {k: v for k, v in (("telegram_token", telegram_token), ("teams_webhook", teams_webhook)) if v.strip()}
+        try:
+            changed = notify.save_channels(store, settings, values)
+        except ValueError as exc:
+            return back("error", str(exc))
+        if changed:
+            log_action(store, "channels.update", actor=user["username"], ip=client_ip(request), object="notifications",
+                       detail={"changed": changed})
+        if action != "test":
+            return back("notice", "Notification settings saved")
+        active = notify.with_channels(store, settings)
+        sample = {"ts": utcnow(), "severity": "HIGH", "category": "service", "title": "Test message, no action needed",
+                  "description": "If you can read this, Alderson Fleet can send alerts to this channel."}
+        results = {}
+        if active.telegram_configured:
+            results["Telegram"] = notify.send_telegram(active, notify.format_alert_telegram(sample, "dashboard", active))
+        if active.teams_configured:
+            results["Teams"] = notify.send_teams(active, notify.build_teams_card(sample, "dashboard", active))
+        if not results:
+            return back("error", "Nothing to test: fill in the Telegram token and chat id, or the Teams webhook")
+        text = " · ".join(f"{name}: {err or 'sent'}" for name, err in results.items())
+        return back("error" if any(results.values()) else "notice", text)
 
     @app.post("/settings/digest")
     def settings_digest(request: Request, csrf: str = Form("")):

@@ -48,7 +48,7 @@
       <div class="row-line">
         <span class="sev-chip {{ a.severity | lower }}">{{ a.severity }}</span>
         <span class="level-pill">level {{ a.rule_level or a.severity | lower }}</span>
-        <span class="grow alert-title">{{ a.title }}</span>
+        <a class="grow alert-title" href="/alerts/{{ a.id }}">{{ a.title }}</a>
         <span class="mono small muted">{{ a.ts | ts }}</span>
         <span class="alert-status {{ a.status }}">{{ a.status.replace('_', ' ') }}</span>
       </div>
@@ -63,7 +63,7 @@
       <pre class="evidence-block">{{ a.raw }}</pre>
       {% endif %}
       <div class="rule-meta">
-        {% if a.rule_source == 'wazuh' %}Wazuh CTI ruleset{% elif a.rule_source == 'ioc' %}Threat intel IoC match{% else %}Built-in rule{% endif %}
+        Raised by {{ a | origin }}
         {% if a.rule_tags %} · tags {{ a.rule_tags }}{% endif %}
       </div>
     </li>

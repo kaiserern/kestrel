@@ -1,8 +1,11 @@
 """Batch ingestion: classify, score via sidecar, store, emit alerts."""
 from __future__ import annotations
 
+import logging
 import time
 from datetime import datetime, timezone
+
+import psycopg
 
 from ..common import classify, clean_text
 from ..config import Settings
@@ -13,6 +16,7 @@ from .detection import detect_event
 from .scoring import Sidecar
 
 MAX_EVENTS_PER_BATCH = 2000
+log = logging.getLogger(__name__)
 
 
 def _normalize(raw_event: dict) -> dict | None:
@@ -127,6 +131,18 @@ def ingest_events(store: Store, settings: Settings, sidecar: Sidecar, agent_id: 
         cols["raw"].append(ev["raw"])
         cols["alert_eligible"].append(bool(dec))
 
+    # Alerts before the INSERT: once the events are stored a retry counts as duplicate, so an
+    # alert lost after that point is lost for good. A database outage here fails the request,
+    # the agent sends the batch again and the cooldown drops the alerts already created.
+    alerts_created = 0
+    for item in scored_events:
+        payload = alert_from_event(store, settings, agent_id, item)
+        for alert in ([payload] if payload else []) + detect_event(settings, agent_id, {**item, "agent_id": agent_id}):
+            try:
+                alerts_created += create_alert(store, settings, alert) is not None
+            except psycopg.DataError:  # this one alert can never be stored: do not block the batch
+                log.exception("alert not stored (agent %s, seq %s)", agent_id, item["seq"])
+
     inserted_rows = store.query(
         "INSERT INTO events(agent_id, ts, seq, source, surface, category, entity_id, tier, event_score, entity_score, "
         "syntax_hit, syntax_evidence, template_key, raw, alert_eligible) "
@@ -148,19 +164,16 @@ def ingest_events(store: Store, settings: Settings, sidecar: Sidecar, agent_id: 
     accepted = len(inserted_rows)
     dup += len(fresh) - accepted
 
-    alerts_created = 0
+    # correlation counts stored events, this batch included, so it has to run after the INSERT
     for item in scored_events:
         if item["seq"] and int(item["seq"]) not in inserted_seq:
             continue  # raced with another request
-        payload = alert_from_event(store, settings, agent_id, item)
-        if payload and create_alert(store, settings, payload) is not None:
-            alerts_created += 1
-        for corr in correlate(store, {**item, "agent_id": agent_id}):
-            if create_alert(store, settings, {**corr, "agent_id": agent_id, "ts": item["ts"], "tier": "correlation"}) is not None:
-                alerts_created += 1
-        for hit in detect_event(settings, agent_id, {**item, "agent_id": agent_id}):
-            if create_alert(store, settings, hit) is not None:
-                alerts_created += 1
+        try:
+            for corr in correlate(store, {**item, "agent_id": agent_id}):
+                alert = {**corr, "agent_id": agent_id, "ts": item["ts"], "tier": "correlation"}
+                alerts_created += create_alert(store, settings, alert) is not None
+        except Exception:  # noqa: BLE001 - one failure must not drop the rest of the batch
+            log.exception("correlation failed (agent %s, seq %s)", agent_id, item["seq"])
 
     store.execute("UPDATE agents SET last_seen_at = now() WHERE agent_id = %s", (agent_id,))
     max_seq = max([int(i["seq"]) for i in scored_events] + list(existing or [0]))

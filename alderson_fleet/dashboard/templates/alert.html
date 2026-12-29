@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% block title %}Alert #{{ a.id }} · Alderson Fleet{% endblock %}
+{% block module %}Alert #{{ a.id }}{% endblock %}
+{% block heading %}{{ a.title }}{% endblock %}
+{% block note %}<p class="note"><a class="link" href="/alerts">All alerts</a> · <a class="link" href="/hosts/{{ a.agent_id }}">{{ a.host or a.agent_id }}</a>{% if a.case_id %} · <a class="link" href="/cases/{{ a.case_id }}">case #{{ a.case_id }}</a>{% endif %}</p>{% endblock %}
+
+{% block content %}
+<div class="facts">
+  <div class="fact"><span class="fact-label">Severity</span><span class="fact-value" style="font-size:15px">{{ a.severity | sev_word }}</span></div>
+  <div class="fact"><span class="fact-label">Status</span><span class="fact-value" style="font-size:15px">{{ a.status.replace('_', ' ') }}</span>
+    {% if a.ack_by %}<span class="fact-of">by {{ a.ack_by }}</span>{% endif %}</div>
+  <div class="fact"><span class="fact-label">When</span><span class="fact-value" style="font-size:13px">{{ a.ts | ts }}</span><span class="fact-of">{{ a.ts | ago }}</span></div>
+  <div class="fact"><span class="fact-label">Target</span><span class="fact-value mono" style="font-size:13px">{{ a.entity_id or '-' }}</span><span class="fact-of">{{ a.category | cat_label }}</span></div>
+  <div class="fact"><span class="fact-label">Raised by</span><span class="fact-value" style="font-size:15px">{{ a | origin }}</span></div>
+</div>
+
+<section class="section-block" aria-label="What happened"><div class="card">
+  <div class="section-head"><h2>What happened</h2></div>
+  {% if a.description %}<p class="alert-desc">{{ a.description }}</p>{% endif %}
+  {% if a.raw %}
+  <div class="evidence-label">Evidence line{% if a.source %} · from {{ a.source }}{% endif %}</div>
+  <pre class="evidence-block">{{ a.raw }}</pre>
+  {% endif %}
+  {% if a.suppressed %}<p class="hint">In total, the same alert repeated {{ a.suppressed | num }} more time{{ '' if a.suppressed == 1 else 's' }}. Repeats within {{ (settings.cooldown_sec / 60) | int }} minutes are counted here instead of raising a new alert.</p>{% endif %}
+</div></section>
+
+<section class="section-block" aria-label="Why this fired"><div class="card">
+  <div class="section-head"><h2>Why this fired</h2></div>
+  <p class="section-lead">{{ why }}</p>
+  <div class="rule-meta">
+    {% if a.rule_level %}rule level {{ a.rule_level }}{% else %}tier {{ a.tier }}{% endif %}
+    {% if a.rule_tags %} · tags {{ a.rule_tags }}{% endif %}
+    {% if a.rule_product %} · product {{ a.rule_product }}{% endif %}
+    {% if a.event_score is not none %} · event score {{ '%.2f' | format(a.event_score) }}{% endif %}
+    {% if a.entity_score is not none %} · entity score {{ '%.2f' | format(a.entity_score) }}{% endif %}
+  </div>
+</div></section>
+
+<section class="section-block" aria-label="What to check"><div class="card">
+  <div class="section-head"><h2>What to check</h2></div>
+  <ul class="row-list small">
+    {% for s in steps %}<li class="row-item"><span class="grow">{{ s }}</span></li>{% endfor %}
+  </ul>
+  {% if a.notes %}
+  <div class="evidence-label">Notes</div>
+  <pre class="evidence-block">{{ a.notes.strip() }}</pre>
+  {% endif %}
+  {% if user.role != 'viewer' %}
+  <form method="post" action="/alerts/{{ a.id }}/action" class="inline-form wrap" style="margin-top:14px">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input class="input input-sm grow" name="note" maxlength="1000" placeholder="note (optional)" aria-label="Note">
+    {% if a.status in ['new', 'acked', 'snoozed'] %}
+      {% if a.status == 'new' %}<button class="btn btn-primary" name="action" value="ack" type="submit">Acknowledge</button>{% endif %}
+      <button class="btn btn-secondary" name="action" value="resolve" type="submit">Resolve</button>
+      <button class="btn btn-quiet" name="action" value="false_positive" type="submit">Not a threat</button>
+    {% else %}
+      <button class="btn btn-secondary" name="action" value="reopen" type="submit">Reopen</button>
+    {% endif %}
+  </form>
+  {% endif %}
+</div></section>
+
+<section class="section-block" aria-label="Related events"><div class="card">
+  <div class="section-head"><h2>Around the same time</h2><span class="section-meta">{% if a.entity_id %}same target, 10 minutes either side{% else %}same server, 1 minute either side{% endif %}</span></div>
+  <ul class="row-list small">
+    {% for e in related %}
+    <li class="row-item stack-sm">
+      <div class="row-line"><span class="mono small muted">{{ e.ts | ts }}</span><span class="mono small grow">{{ e.source }}</span><span class="small">{{ e.category | cat_label }}</span></div>
+      <pre class="evidence-block">{{ e.raw }}</pre>
+    </li>
+    {% else %}
+    <li class="row-item muted">No other log lines stored for this target in that window.</li>
+    {% endfor %}
+  </ul>
+</div></section>
+{% endblock %}

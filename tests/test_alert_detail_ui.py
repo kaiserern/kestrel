@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 
 from alderson_fleet.manager import agents as agent_svc
 from alderson_fleet.manager import alerts as alert_svc
-from alderson_fleet.manager import security
+from alderson_fleet.manager import notify, security
 from alderson_fleet.manager.app import create_app
 
 PASSWORD = "CorrectHorse12+"
@@ -54,6 +54,26 @@ def test_alert_detail_columns_and_pages(store, settings):
     for needle in ("Detects a successful SSH login as root", "Wazuh CTI ruleset", "level medium",
                    "T1021.004", "Categories in this case", "Evidence line"):
         assert needle in case_page.text, needle
+
+    detail = client.get(f"/alerts/{aid}")
+    assert detail.status_code == 200
+    for needle in ("Why this fired", "What to check", "Wazuh CTI ruleset", "Accepted password for root"):
+        assert needle in detail.text, needle
+    assert client.get("/alerts/999999").status_code == 404
+
+    # channels: saved, applied, never rendered back
+    csrf = re.search(r'name="csrf" value="([^"]+)"', page.text).group(1)
+    token = "123456789:" + "A" * 35
+    form = {"csrf": csrf, "telegram_token": token, "telegram_chat": "-100123", "teams_webhook": "https://hook.example/secret"}
+    assert "notice=" in client.post("/settings/channels", data=form).headers["location"]
+    active = notify.with_channels(store, settings)
+    assert active.telegram_token == token and active.teams_webhook == "https://hook.example/secret"
+    text = client.get("/settings").text
+    assert token not in text and "hook.example" not in text and "What the Alderson model does" in text
+    assert "error=" in client.post("/settings/channels", data={**form, "teams_webhook": "http://x"}).headers["location"]
+    client.post("/settings/channels", data={"csrf": csrf, "action": "off_teams"})
+    active = notify.with_channels(store, settings)
+    assert not active.teams_configured and active.telegram_configured
 
     cases = client.get("/cases?status=open")
     assert cases.status_code == 200 and "vm-ui-01" in cases.text

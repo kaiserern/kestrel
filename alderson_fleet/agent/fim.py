@@ -43,6 +43,21 @@ def is_excluded(path: str, exclude: list[str]) -> bool:
     return False
 
 
+def in_scope(path: str, paths: list[str], exclude: list[str]) -> bool:
+    """True when iter_files(paths, exclude) would visit path."""
+    if is_excluded(path, exclude):
+        return False
+    for base in paths:
+        if path == base:
+            return True
+        root = base.rstrip("/") + "/"
+        if path.startswith(root):
+            parts = path[len(root):].split("/")[:-1]
+            if not any(is_excluded(root + "/".join(parts[: i + 1]), exclude) for i in range(len(parts))):
+                return True
+    return False
+
+
 def hash_file(path: str, max_bytes: int = 5 * 1024 * 1024) -> str | None:
     try:
         st = os.stat(path)
@@ -113,6 +128,9 @@ def full_scan(spool: Spool, paths: list[str], exclude: list[str], max_bytes: int
     first_run = not baseline
     # baselines written before oversize files were tracked: add those files silently, once
     absorb_oversize = spool.get_state("fim_oversize") is None
+    # a config change is not a file change: files entering or leaving the scope are not reported
+    scope = json.dumps([paths, exclude])
+    old_scope = json.loads(spool.get_state("fim_scope") or scope)
     for entry in iter_files(paths, exclude, max_bytes):
         if first_run:
             # baseline pertama kali: catat semua file, jangan dilaporkan sebagai "created"
@@ -126,20 +144,26 @@ def full_scan(spool: Spool, paths: list[str], exclude: list[str], max_bytes: int
         kind = _diff(old, entry)
         if not kind:
             continue
-        if not (absorb_oversize and old is None and not entry["sha256"]):
+        silent = old is None and (absorb_oversize and not entry["sha256"] or not in_scope(path, *old_scope))
+        if not silent:
             changes.append(_change(now, path, kind, entry["sha256"], old["sha256"] if old else "", entry))
         spool.fim_upsert(entry)
     spool.set_state("fim_oversize", 1)
     if first_run:
+        spool.set_state("fim_scope", scope)
         return entries, []
     for path, old in baseline.items():
         if path in seen:
+            continue
+        if not in_scope(path, paths, exclude):
+            spool.fim_delete(path)
             continue
         changes.append(
             {"ts": now, "path": path, "change": "deleted", "sha256": "", "old_sha256": old["sha256"],
              "size": 0, "mode": old.get("mode", "")}
         )
         spool.fim_delete(path)
+    spool.set_state("fim_scope", scope)
     return entries, changes
 
 

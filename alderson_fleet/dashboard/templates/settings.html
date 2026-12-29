@@ -161,7 +161,41 @@
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <button class="btn btn-secondary" type="submit">Send digest now</button>
   </form>
-  <p class="hint">Channel credentials live in the manager environment: <span class="mono">ALDFLEET_TELEGRAM_TOKEN_FILE</span>, <span class="mono">ALDFLEET_TEAMS_WEBHOOK</span>, <span class="mono">ALDFLEET_SMTP_HOST</span> / <span class="mono">ALDFLEET_SMTP_TO</span>.</p>
+  {% if user.role == 'admin' %}
+  <form method="post" action="/settings/channels" class="config-form" style="margin-top:18px" autocomplete="off">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label class="field-label" for="tg-token">Telegram bot token</label>
+    <input class="input" id="tg-token" name="telegram_token" type="password" autocomplete="new-password" placeholder="{{ 'saved, leave empty to keep it' if settings.telegram_token else '123456789:AA... from @BotFather' }}">
+    <label class="field-label" for="tg-chat">Telegram chat id</label>
+    <input class="input" id="tg-chat" name="telegram_chat" value="{{ settings.telegram_chat }}" placeholder="-1001234567890">
+    <label class="field-label" for="teams-hook">Microsoft Teams webhook URL</label>
+    <input class="input" id="teams-hook" name="teams_webhook" type="password" autocomplete="new-password" placeholder="{{ 'saved, leave empty to keep it' if settings.teams_webhook else 'https://...' }}">
+    <label class="field-label" for="dash-url">Dashboard address, used for the link in each message</label>
+    <input class="input" id="dash-url" name="dashboard_url" type="url" value="{{ settings.dashboard_url }}" placeholder="https://10.0.0.5:8443">
+    <div class="inline-form wrap">
+      <button class="btn btn-primary" name="action" value="save" type="submit">Save channels</button>
+      <button class="btn btn-secondary" name="action" value="test" type="submit">Save and send a test</button>
+      {% if settings.telegram_token %}<button class="btn btn-quiet" name="action" value="off_telegram" type="submit">Turn off Telegram</button>{% endif %}
+      {% if settings.teams_webhook %}<button class="btn btn-quiet" name="action" value="off_teams" type="submit">Turn off Teams</button>{% endif %}
+    </div>
+  </form>
+  {% endif %}
+  <p class="hint">High and critical alerts are sent. The token and webhook are stored in the manager database, so they are also in its backups; this page never shows them again. E-mail is still set in the manager environment: <span class="mono">ALDFLEET_SMTP_HOST</span> / <span class="mono">ALDFLEET_SMTP_TO</span>.</p>
+</div></section>
+
+<section class="section-block" id="model" aria-label="Alderson model"><div class="card">
+  <div class="section-head">
+    <h2>What the Alderson model does</h2>
+    <span class="section-meta">{% if state.model_error %}not answering{% elif state.model_ok %}working · last seen {{ state.model_ok | ago }}{% else %}no events scored yet{% endif %}</span>
+  </div>
+  <p class="section-lead">It is not a chatbot. It is a small classifier that runs on this manager's CPU: it reads each new log line and decides how suspicious it looks. Fixed rules only find what someone wrote a rule for; the model is there for lines no rule covers.</p>
+  <ul class="row-list small" style="margin-top:10px">
+    <li class="row-item"><span class="grow">1. An agent sends a log line. The model puts it in a tier.</span></li>
+    <li class="row-item"><span class="grow">2. The two highest tiers, on security-related logs, become a High or Critical alert marked “Raised by Alderson model”.</span></li>
+    <li class="row-item"><span class="grow">3. It never blocks anything by itself. A person decides.</span></li>
+  </ul>
+  {% if state.model_error %}<p class="hint">Last error: <span class="mono">{{ state.model_error }}</span></p>{% endif %}
+  <p class="hint">Expect false alarms: its authors measured about one in three on server logs, and far fewer on web traffic. If the model stops, rules, known-bad indicators, correlation, file checks and vulnerability scans keep working.</p>
 </div></section>
 
 <section class="section-block" aria-label="Retention and backups"><div class="card"><div class="two-col">

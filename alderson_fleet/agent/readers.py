@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import glob
+import itertools
 import json
 import os
 import shutil
 import subprocess
+import threading
 import time
 from pathlib import Path
 
@@ -159,15 +161,19 @@ def journal_terms(units: list[str]) -> list[str]:
     return terms
 
 
-def tail_journald(spool: Spool, units: list[str], max_lines: int = 500) -> list[dict]:
-    """Poll new journal entries since the last cursor. No-op when journalctl is unavailable."""
+def tail_journald(spool: Spool, units: list[str], max_lines: int = 5000) -> list[dict]:
+    """Poll new journal entries since the last cursor. No-op when journalctl is unavailable.
+
+    Oldest first, at most max_lines per call; the cursor covers only what was read, so the
+    rest of a burst stays for the next poll. `-n` would keep the newest lines and skip the rest.
+    """
     journalctl = shutil.which("journalctl")
     if not journalctl:
         return []
     cursor = spool.get_state("journal_cursor") or ""
     # journalctl's --reverse is a flag without a value; "--reverse=false" fails with
     # "option '--reverse' doesn't allow an argument" and the reader silently returned [].
-    cmd = [journalctl, "-o", "json", "--no-pager", "-n", str(max_lines)]
+    cmd = [journalctl, "-o", "json", "--no-pager"]
     if cursor:
         cmd.append(f"--after-cursor={cursor}")
     else:
@@ -179,14 +185,21 @@ def tail_journald(spool: Spool, units: list[str], max_lines: int = 500) -> list[
     for term in terms[1:]:
         cmd += ["+", term]
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=20)
-    except Exception:
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    except OSError:
         return []
-    if proc.returncode != 0:
-        return []
+    timer = threading.Timer(20, proc.kill)
+    timer.start()
+    try:
+        lines = list(itertools.islice(proc.stdout, max_lines))
+    finally:
+        timer.cancel()
+        proc.kill()
+        proc.stdout.close()
+        proc.wait()
     events = []
     last_cursor = cursor
-    for line in proc.stdout.splitlines():
+    for line in lines:
         try:
             obj = json.loads(line)
         except Exception:

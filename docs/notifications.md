@@ -23,9 +23,15 @@ Case: #7
 Review in Alderson Fleet
 ```
 
-Teams receives the same facts as an Adaptive Card (title, short line, fact set, one button to the filtered alert list). E-mail carries the same title as the subject and the same lines in the body; the digest text is the body of the digest e-mail.
+Teams receives the same facts as an Adaptive Card (title, short line, fact set, description, evidence line, one button to the alert). E-mail carries the same title as the subject and the same lines in the body; the digest text is the body of the digest e-mail.
 
 The message is written for a person: what happened, on which server, when, and a link. No raw JSON, no rule ids.
+
+## From the dashboard (easiest)
+
+**Settings → Automation and alerts** (admin only): paste the Telegram bot token and chat id, the Teams webhook URL, or both, then **Save and send a test**. No restart needed. Set the dashboard address too, so each message links to the alert.
+
+Values saved here win over the environment variables below. They are stored in the `meta` table, so database backups contain them. An empty token or webhook field keeps the saved one; use **Turn off** to remove it.
 
 ## Telegram
 

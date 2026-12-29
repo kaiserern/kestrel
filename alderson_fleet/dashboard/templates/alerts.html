@@ -2,7 +2,7 @@
 {% block title %}Alerts · Alderson Fleet{% endblock %}
 {% block module %}Alerts{% endblock %}
 {% block heading %}Alerts{% endblock %}
-{% block note %}<p class="note">{{ total }} alert{{ '' if total == 1 else 's' }} match this view, newest first. Each card shows what fired, why it matters and the evidence line. Acknowledge it, resolve it, or mark it as noise.</p>{% endblock %}
+{% block note %}<p class="note">{{ total }} alert{{ '' if total == 1 else 's' }} match this view, newest first. Open one to see why it fired, what to check and what else happened around it. “Raised by Alderson model” means a classifier judged the line, not a fixed rule: <a class="link" href="/settings#model">how it works</a>.</p>{% endblock %}
 
 {% block content %}
 <form method="get" action="/alerts" class="filter-row">
@@ -43,7 +43,7 @@
         <div class="alert-meta">{{ a.ts | ago }}</div>
       </div>
       <div class="alert-main">
-        <div class="alert-title">{{ a.title }}</div>
+        <div class="alert-title"><a href="/alerts/{{ a.id }}">{{ a.title }}</a></div>
         <div class="alert-meta">
           <a href="/hosts/{{ a.agent_id }}">{{ a.host or a.agent_id }}</a>
           · {{ a.category | cat_label }}
@@ -58,13 +58,14 @@
         <pre class="evidence-block">{{ a.raw }}</pre>
         {% endif %}
         <div class="rule-meta">
-          {% if a.rule_source == 'wazuh' %}Wazuh CTI ruleset{% elif a.rule_source == 'ioc' %}Threat intel IoC match{% else %}Built-in rule{% endif %}
+          Raised by {{ a | origin }}
           {% if a.rule_product %} · product {{ a.rule_product }}{% endif %}
           {% if a.rule_tags %} · tags {{ a.rule_tags }}{% endif %}
         </div>
       </div>
       <div class="alert-side">
         <span class="alert-status {{ a.status }}">{{ a.status.replace('_', ' ') }}</span>
+        <a class="btn btn-xs btn-secondary" href="/alerts/{{ a.id }}">Details</a>
         {% if user.role != 'viewer' %}
         <form method="post" action="/alerts/{{ a.id }}/action" class="alert-actions">
           <input type="hidden" name="csrf" value="{{ csrf }}">

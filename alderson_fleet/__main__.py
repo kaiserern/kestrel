@@ -123,7 +123,7 @@ def cmd_manager(args) -> int:
     if args.subcommand == "test-notify":
         from .manager import notify
 
-        settings.teams_webhook = settings.teams_webhook or ""
+        settings = notify.with_channels(store, settings)
         sample = {
             "id": 0,
             "ts": __import__("datetime").datetime.now(__import__("datetime").timezone.utc),

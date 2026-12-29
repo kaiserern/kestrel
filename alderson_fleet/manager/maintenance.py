@@ -224,8 +224,8 @@ def daily_digest(store: Store, settings: Settings) -> str:
 
 def send_digest(store: Store, settings: Settings) -> dict:
     """Send the digest to every configured chat channel."""
-    from .notify import notify_digest
+    from .notify import notify_digest, with_channels
 
     text = daily_digest(store, settings)
-    sent = notify_digest(settings, text)
+    sent = notify_digest(with_channels(store, settings), text)
     return {"text": text, "sent": sent}
