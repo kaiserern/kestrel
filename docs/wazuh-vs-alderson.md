@@ -346,6 +346,10 @@ day-count requirement must be added explicitly.
 8. The Wazuh CTI ruleset is GPLv2 content — review before redistributing.
 9. Trivy remains a fallback and the feed input; the agent still invokes it if
    the Rust scanner binary/feed is unavailable.
+10. The optional AI analyst is advisory text only: it has no tools, runs no
+    commands and changes nothing. It is off by default; the 13-role catalog
+    runs 4 core AI passes (4 extended only when the case has matching data).
+    Playbooks are checklists, not response automation. See `docs/ai-analyst.md`.
 
 ---
 

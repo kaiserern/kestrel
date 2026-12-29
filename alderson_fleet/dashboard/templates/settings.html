@@ -316,6 +316,43 @@
   <p class="hint">Expect false alarms: its authors measured about one in three on server logs, and far fewer on web traffic. If the model stops, rules, known-bad indicators, correlation, file checks and vulnerability scans keep working.</p>
 </div></section>
 
+<section class="section-block" id="ai-analyst" aria-label="AI analyst"><div class="card">
+  <div class="section-head">
+    <h2>AI analyst <span class="level-pill">optional · read-only</span></h2>
+    <span class="section-meta">{% if ai.enabled %}on{% else %}off{% endif %} · {{ ai.profile }} profile · endpoint {{ 'configured' if ai.configured else 'not configured' }}</span>
+  </div>
+  <p class="section-lead">AI analyst reads a case's existing alerts and writes a summary, evidence explanation, questions to check and a draft report. It is off by default, uses only the configured model endpoint, and never runs commands or changes a server.</p>
+  <div class="ai-panel">
+    <div>
+      {% if user.role == 'admin' %}
+      <form method="post" action="/settings/ai" class="ai-settings-form">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label class="ai-check"><input type="checkbox" name="ai_enabled" value="1" {% if ai.enabled %}checked{% endif %}> Enable AI analyst</label>
+        <div class="ai-field"><label for="ai-profile">Profile</label>
+          <select class="input input-sm" id="ai-profile" name="ai_profile">
+            <option value="core" {% if ai.profile == 'core' %}selected{% endif %}>core — Triage, Evidence, Investigation, Report (4 AI passes)</option>
+            <option value="extended" {% if ai.profile == 'extended' %}selected{% endif %}>extended — plus Vulnerability, Compliance, Platform, Threat intel when data exists</option>
+          </select>
+        </div>
+        <button class="btn btn-primary" type="submit">Save AI settings</button>
+      </form>
+      {% else %}
+      <p class="note">Only an administrator can change AI analyst settings.</p>
+      {% endif %}
+      <p class="hint">Model: <span class="mono">{{ ai.model or 'not configured' }}</span> · API key stays in the manager environment and is never shown here.</p>
+      <p class="hint">Privacy: alert evidence is redacted before it leaves this manager, but it can still contain IP addresses, hostnames, paths and usernames. Prefer a local model endpoint.</p>
+    </div>
+    <div>
+      <div class="card-head"><h2 class="card-title">Role catalog</h2><span class="card-meta">13 roles · only AI roles call a model</span></div>
+      <ul class="row-list ai-roles">
+        {% for r in ai.roles %}
+        <li class="row-item ai-role"><span class="grow"><strong>{{ r.label }}</strong><span class="muted small"> · {{ r.description }}</span></span><span class="level-pill">{{ r.status }}</span></li>
+        {% endfor %}
+      </ul>
+    </div>
+  </div>
+</div></section>
+
 <section class="section-block" aria-label="Retention and backups"><div class="card"><div class="two-col">
   <div>
     <div class="section-head"><h2>How long we keep data</h2><span class="section-meta">last run {{ state.retention | ago or 'never' }}</span></div>

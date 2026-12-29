@@ -116,6 +116,10 @@ curl -s http://127.0.0.1:8100/readyz | jq '{status, db, sidecar}'
 | `ALDFLEET_RETENTION_SCHEDULE` / `ALDFLEET_RETENTION_TIME` | 1 / `03:00` | daily retention default (editable in Settings) |
 | `ALDFLEET_SCHEDULER` | 1 | set 0 to disable the in-process scheduler |
 | `ALDFLEET_WAZUH_API_PORT` | 0 (off) | also serve the Wazuh-compatible API on this port, usually 55000 (§2.4) |
+| `ALDFLEET_AI_BASE_URL` | – | optional OpenAI-compatible base URL for the read-only AI analyst (e.g. `http://127.0.0.1:20128/v1`) |
+| `ALDFLEET_AI_MODEL` | – | optional model id; AI stays off in Settings until both base URL and model are set |
+| `ALDFLEET_AI_API_KEY` | – | optional model API key; environment only, never rendered in the dashboard |
+| `ALDFLEET_AI_TIMEOUT_SEC` | 20 | per-role model timeout |
 | `ALDFLEET_NODE_ID` / `ALDFLEET_NODE_URL` | generated / – | cluster identity and the URL peers show for this manager (§2.3) |
 | `ALDFLEET_FRAMEWORKS` | `pci_dss,iso_27001` | default framework tab |
 

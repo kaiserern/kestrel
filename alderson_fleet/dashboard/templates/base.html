@@ -4,72 +4,67 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}Alderson Fleet{% endblock %}</title>
+  <link rel="icon" href="data:,">
   <link rel="stylesheet" href="/static/console.css">
 </head>
 <body class="app">
-  <header class="topbar">
-    <a class="topbar-brand" href="/fleet" aria-label="Alderson Fleet home">
-      <span class="brand-mark" aria-hidden="true"></span>
+  <aside class="rail">
+    <a class="brand" href="/fleet" aria-label="Alderson Fleet home">
+      <span class="brand-mark" aria-hidden="true"><i></i></span>
       <span class="brand-text">
-        <span class="brand-name">Alderson Fleet</span>
-        <span class="brand-sub">{{ settings.site }} · {{ settings.tenant }}</span>
+        <span class="brand-name">Alderson</span>
+        <span class="brand-sub">Fleet · security desk</span>
       </span>
     </a>
-    <div class="topbar-crumb" aria-label="Breadcrumb">
-      <span class="crumb-root">Home</span>
-      <span class="crumb-sep" aria-hidden="true">/</span>
-      <span class="crumb-current">{% block module %}Overview{% endblock %}</span>
+    <div class="site-switch" aria-label="Current site">
+      <span class="lbl">Viewing</span>
+      <div class="site-btn"><span>{{ settings.site }}</span><span>{{ settings.tenant }}</span></div>
     </div>
-    <div class="topbar-right">
-      <span class="who"><span class="dot ok" aria-hidden="true"></span><strong>{{ user.username }}</strong> · {{ user.role | role_label }}</span>
-      <form method="post" action="/logout">
-        <input type="hidden" name="csrf" value="{{ csrf }}">
-        <button class="btn btn-quiet btn-xs" type="submit">Sign out</button>
-      </form>
-    </div>
-  </header>
-
-  <div class="shell">
-    <aside class="side">
-      <nav class="nav" aria-label="Main">
-        <div class="nav-group">
-          <span class="nav-label">Monitor</span>
-          <a href="/fleet" class="nav-item {% if path.startswith('/fleet') or path.startswith('/hosts') %}is-active{% endif %}">Overview</a>
-          <a href="/agents" class="nav-item {% if path.startswith('/agents') %}is-active{% endif %}">Agents</a>
-          <a href="/alerts" class="nav-item {% if path.startswith('/alerts') %}is-active{% endif %}"{% if nav_open_high %} title="{{ nav_open_high }} open critical or high alerts waiting for a decision"{% endif %}>Alerts{% if nav_open_high %}<span class="nav-count" aria-label="{{ nav_open_high }} open critical or high alerts">{{ nav_open_high }}</span>{% endif %}</a>
-          <a href="/cases" class="nav-item {% if path.startswith('/cases') %}is-active{% endif %}">Cases</a>
-        </div>
-        <div class="nav-group">
-          <span class="nav-label">Assurance</span>
-          <a href="/compliance" class="nav-item {% if path.startswith('/compliance') %}is-active{% endif %}">Compliance</a>
-          <a href="/audit" class="nav-item {% if path.startswith('/audit') %}is-active{% endif %}">Audit log</a>
-        </div>
-        <div class="nav-group">
-          <span class="nav-label">Admin</span>
-          <a href="/settings" class="nav-item {% if path.startswith('/settings') %}is-active{% endif %}">Settings</a>
-        </div>
-      </nav>
-      <div class="side-foot">
-        <span>Data stays on your network</span>
-        <span>Site {{ settings.site }} · tenant {{ settings.tenant }}</span>
+    <nav class="nav" aria-label="Main">
+      <div class="nav-group">
+        <span class="nav-label">Monitor</span>
+        <a href="/fleet" class="nav-item {% if path.startswith('/fleet') or path.startswith('/hosts') %}active{% endif %}">Overview</a>
+        <a href="/agents" class="nav-item {% if path.startswith('/agents') %}active{% endif %}">Servers</a>
+        <a href="/alerts" class="nav-item {% if path.startswith('/alerts') %}active{% endif %}"{% if nav_open_high %} title="{{ nav_open_high }} open critical or high alerts waiting for a decision"{% endif %}>Alerts{% if nav_open_high %}<span class="count hot" aria-label="{{ nav_open_high }} open critical or high alerts">{{ nav_open_high }}</span>{% endif %}</a>
+        <a href="/cases" class="nav-item {% if path.startswith('/cases') %}active{% endif %}">Cases</a>
       </div>
-    </aside>
+      <div class="nav-group">
+        <span class="nav-label">Assurance</span>
+        <a href="/compliance" class="nav-item {% if path.startswith('/compliance') %}active{% endif %}">Compliance</a>
+        <a href="/audit" class="nav-item {% if path.startswith('/audit') %}active{% endif %}">Audit log</a>
+      </div>
+      <div class="nav-group">
+        <span class="nav-label">Admin</span>
+        <a href="/settings" class="nav-item {% if path.startswith('/settings') %}active{% endif %}">Settings</a>
+      </div>
+    </nav>
+    <div class="rail-foot">
+      <div class="fleet-mini"><span class="dot ok"></span> Data stays on your network</div>
+      <div class="user-line">
+        <span><strong>{{ user.username }}</strong> · {{ user.role | role_label }}</span>
+        <form method="post" action="/logout" class="logout-form">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <button class="link-btn" type="submit">Sign out</button>
+        </form>
+      </div>
+    </div>
+  </aside>
 
-    <main class="main">
-      <header class="pagehead">
-        <div class="pagehead-title">
-          <h1 class="page-title">{% block heading %}Overview{% endblock %}</h1>
-          {% block note %}{% endblock %}
-        </div>
-        <div class="page-tools">{% block tools %}{% endblock %}</div>
-      </header>
+  <main class="main">
+    <header class="pagehead">
+      <div class="pagehead-title">
+        <div class="crumb"><a href="/fleet">Home</a> / {% block module %}Overview{% endblock %}</div>
+        <h1 class="page-title">{% block heading %}Overview{% endblock %}</h1>
+        {% block note %}{% endblock %}
+      </div>
+      <div class="page-tools">{% block tools %}{% endblock %}</div>
+    </header>
 
-      {% if notice %}<div class="flash ok" role="status">{{ notice }}</div>{% endif %}
-      {% if error %}<div class="flash err" role="alert">{{ error }}</div>{% endif %}
+    {% if notice %}<div class="flash ok" role="status">{{ notice }}</div>{% endif %}
+    {% if error %}<div class="flash err" role="alert">{{ error }}</div>{% endif %}
 
-      {% block content %}{% endblock %}
-      <footer class="foot">Alderson Fleet {{ version }} · runs on your own network · <a href="/api/summary">Summary API</a><span aria-hidden="true"> · </span><a href="/api/agents">Agents API</a></footer>
-    </main>
-  </div>
+    {% block content %}{% endblock %}
+    <footer class="foot">Alderson Fleet {{ version }} · runs on your own network · <a href="/api/summary">Summary API</a><span aria-hidden="true"> · </span><a href="/api/agents">Agents API</a></footer>
+  </main>
 </body>
 </html>

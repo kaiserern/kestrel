@@ -15,6 +15,7 @@ from typing import Annotated
 from starlette.concurrency import run_in_threadpool
 from fastapi import Depends, FastAPI, Form, Header, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
+from fastapi.encoders import jsonable_encoder
 from fastapi.templating import Jinja2Templates
 from fastapi.staticfiles import StaticFiles
 
@@ -23,6 +24,7 @@ from ..common import redact
 from ..store import Store, get_store, ts_to_dt, utcnow
 from ..version import __version__
 from . import agents as agent_svc
+from . import ai_analyst
 from . import alerts as alert_svc
 from . import compliance as compliance_svc
 from . import maintenance, notify, reports, security
@@ -30,6 +32,7 @@ from .audit import log_action
 from .ingest import ingest_events
 from .scoring import Sidecar
 from .security import ROLES
+from .ai_roles import public_catalog as ai_role_catalog
 
 TEMPLATES_DIR = Path(__file__).resolve().parent.parent / "dashboard" / "templates"
 STATIC_DIR = Path(__file__).resolve().parent.parent / "dashboard" / "static"
@@ -472,8 +475,29 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
             "SELECT category, count(*) AS n FROM alerts WHERE ts > now() - interval '24 hours' "
             "GROUP BY category ORDER BY n DESC LIMIT 8"
         )
+        sources = store.query(
+            "SELECT entity_id, count(*) AS n FROM alerts "
+            "WHERE ts > now() - interval '24 hours' AND entity_id <> '' "
+            "AND category IN ('auth', 'http', 'ids', 'ioc') "
+            "GROUP BY entity_id ORDER BY n DESC, entity_id LIMIT 5"
+        )
+        targets = store.query(
+            "SELECT a.agent_id, coalesce(ag.host, a.agent_id) AS host, count(*) AS n FROM alerts a "
+            "LEFT JOIN agents ag ON ag.agent_id = a.agent_id "
+            "WHERE a.ts > now() - interval '24 hours' "
+            "GROUP BY a.agent_id, ag.host ORDER BY n DESC, a.agent_id LIMIT 5"
+        )
         sev24 = {r["severity"]: int(r["n"]) for r in store.query(
             "SELECT severity, count(*) AS n FROM alerts WHERE ts > now() - interval '24 hours' GROUP BY severity")}
+        sev_new = {r["severity"]: int(r["n"]) for r in store.query(
+            "SELECT severity, count(*) AS n FROM alerts WHERE status = 'new' GROUP BY severity")}
+        queue_alerts = store.query(
+            "SELECT a.id, a.ts, a.severity, a.category, a.entity_id, a.title, a.description, a.raw, "
+            "a.rule_source, a.rule_level, a.rule_tags, a.case_id, a.status, ag.host "
+            "FROM alerts a LEFT JOIN agents ag ON ag.agent_id = a.agent_id "
+            "WHERE a.status = 'new' ORDER BY CASE a.severity WHEN 'CRITICAL' THEN 0 WHEN 'HIGH' THEN 1 "
+            "WHEN 'MEDIUM' THEN 2 ELSE 3 END, a.ts DESC LIMIT 5"
+        )
         cur_hour = store.scalar("SELECT date_trunc('hour', now())")
         raw_hours = {r["h"]: int(r["n"]) for r in store.query(
             "SELECT date_trunc('hour', ts) AS h, count(*) AS n FROM alerts "
@@ -560,6 +584,17 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
                 f" {_num_word(proof[0]['summary']['fail'])} audit requirement"
                 f"{_plural(proof[0]['summary']['fail'])} still need work."
             )
+        site_board = []
+        for site_name in sorted({r.get("site") or "Unassigned" for r in rows}):
+            members = [r for r in rows if (r.get("site") or "Unassigned") == site_name]
+            site_board.append({
+                "name": site_name,
+                "servers": len(members),
+                "silent": sum(1 for r in members if r["derived_status"] == "offline"),
+                "waiting": sum(r["alerts_new"] for r in members),
+                "dots": ["off" if r["derived_status"] == "offline" else "warn" for r in members],
+            })
+        site_board.sort(key=lambda x: (-x["waiting"], x["name"]))
         return page(
             request,
             "fleet.html",
@@ -567,7 +602,12 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
                 "agents": rows,
                 "summary": summary,
                 "cats": cats,
+                "sources": sources,
+                "targets": targets,
                 "sev24": sev24,
+                "sev_new": sev_new,
+                "queue_alerts": queue_alerts,
+                "site_board": site_board,
                 "hourly": hourly,
                 "hourly_max": hourly_max,
                 "events_24h": events_24h,
@@ -801,7 +841,41 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
             "latest": alerts[0]["ts"] if alerts else case["updated_at"],
             "entities": sorted({str(a.get("entity_id") or "") for a in alerts if a.get("entity_id")})[:12],
         }
-        return page(request, "case.html", {"case": case, "notes": notes, "alerts": alerts, "summary": summary})
+        ai = ai_analyst.status(store, settings)
+        ai["latest"], ai_steps = (ai_analyst.latest_run(store, case_id) if ai["enabled"] else (None, []))
+        ai["previous"] = ai_analyst.previous_runs(store, case_id) if ai["enabled"] else []
+        ai["roles"] = ai_role_catalog()
+        ai["labels"] = {r["id"]: r["label"] for r in ai["roles"]}
+        ai["can_run"] = user["role"] in ("analyst", "admin")
+        return page(request, "case.html", {
+            "case": case, "notes": notes, "alerts": alerts, "summary": summary,
+            "ai": ai, "ai_steps": ai_steps,
+        })
+
+    @app.post("/cases/{case_id}/ai-run")
+    def case_ai_run(request: Request, case_id: int, csrf: str = Form("")):
+        user = require_page_user(request)
+        check_csrf(request, user, csrf)
+        require_role(user, "analyst")
+        try:
+            ai_analyst.start_run(store, settings, case_id, actor=user["username"], ip=client_ip(request))
+        except ai_analyst.AIDisabled as exc:
+            return RedirectResponse(
+                f"/cases/{case_id}?error={urllib.parse.quote_plus(str(exc))}", status_code=303
+            )
+        except ValueError:
+            raise HTTPException(status_code=404, detail="case not found")
+        return RedirectResponse(f"/cases/{case_id}?notice=AI+analyst+started#ai-analyst", status_code=303)
+
+    @app.get("/cases/{case_id}/ai-run/latest.json")
+    def case_ai_latest(request: Request, case_id: int):
+        require_page_user(request)
+        st = ai_analyst.status(store, settings)
+        run, steps = ai_analyst.latest_run(store, case_id)
+        return JSONResponse(jsonable_encoder({
+            "enabled": st["enabled"], "configured": st["configured"], "profile": st["profile"],
+            "run": run, "steps": steps,
+        }))
 
     @app.post("/cases/{case_id}/note")
     def case_note(request: Request, case_id: int, note: str = Form(""), csrf: str = Form("")):
@@ -998,6 +1072,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
                 "cluster_leader": cluster_svc.scheduler_leader(store),
                 "node_id": getattr(app.state, "node_id", "") or cluster_svc.node_identity(settings),
                 "wazuh_api_port": settings.wazuh_api_port,
+                "ai": {**ai_analyst.status(store, settings), "roles": ai_role_catalog()},
             },
         )
         resp.headers["Cache-Control"] = "no-store"
@@ -1073,6 +1148,24 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
         require_role(user, "admin")
         secret = agent_svc.rotate_secret(store, agent_id, actor=user["username"], ip=client_ip(request))
         return _settings_view(request, new_secret=secret)
+
+    @app.post("/settings/ai")
+    def settings_ai(request: Request, ai_enabled: str = Form("0"), ai_profile: str = Form("core"),
+                    csrf: str = Form("")):
+        user = require_page_user(request)
+        check_csrf(request, user, csrf)
+        require_role(user, "admin")
+        profile = ai_profile if ai_profile in ("core", "extended") else "core"
+        enabled = ai_enabled in ("1", "on", "true", "yes")
+        if enabled and not ai_analyst.configured(settings):
+            return RedirectResponse(
+                "/settings?error=AI+model+endpoint+is+not+configured+in+manager.env#ai-analyst", status_code=303
+            )
+        store.set_meta("ai_enabled", "1" if enabled else "0")
+        store.set_meta("ai_profile", profile)
+        log_action(store, "ai.settings.update", actor=user["username"], ip=client_ip(request),
+                   object="ai-analyst", detail={"enabled": enabled, "profile": profile})
+        return RedirectResponse("/settings?notice=AI+analyst+settings+saved#ai-analyst", status_code=303)
 
     @app.post("/settings/maintenance")
     def settings_maintenance(request: Request, action: str = Form(...), csrf: str = Form("")):

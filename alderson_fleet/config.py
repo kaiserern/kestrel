@@ -77,6 +77,10 @@ class Settings:
     node_stale_sec: int = 45
     wazuh_api_port: int = 0
     wazuh_jwt_secret: str = ""
+    ai_base_url: str = ""
+    ai_model: str = ""
+    ai_api_key: str = ""
+    ai_timeout_sec: int = 20
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -111,6 +115,10 @@ class Settings:
         cfg.node_stale_sec = int(_env("ALDFLEET_NODE_STALE_SEC", cfg.node_stale_sec))
         cfg.wazuh_api_port = int(_env("ALDFLEET_WAZUH_API_PORT", cfg.wazuh_api_port))
         cfg.wazuh_jwt_secret = _env("ALDFLEET_WAZUH_JWT_SECRET", "")
+        cfg.ai_base_url = (_env("ALDFLEET_AI_BASE_URL", "") or "").rstrip("/")
+        cfg.ai_model = _env("ALDFLEET_AI_MODEL", "") or ""
+        cfg.ai_api_key = _env("ALDFLEET_AI_API_KEY", "") or ""
+        cfg.ai_timeout_sec = int(_env("ALDFLEET_AI_TIMEOUT_SEC", cfg.ai_timeout_sec))
         cfg.site = _env("ALDFLEET_SITE", cfg.site)
         cfg.tenant = _env("ALDFLEET_TENANT", cfg.tenant)
         cfg.agent_stale_sec = int(_env("ALDFLEET_AGENT_STALE_SEC", cfg.agent_stale_sec))
@@ -149,6 +157,10 @@ class Settings:
     @property
     def email_configured(self) -> bool:
         return bool(self.smtp_host and self.smtp_to)
+
+    @property
+    def ai_configured(self) -> bool:
+        return bool(self.ai_base_url and self.ai_model)
 
     def public_dict(self) -> dict:
         return {

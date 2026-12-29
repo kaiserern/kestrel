@@ -12,7 +12,7 @@ TABLES = [
     "agents", "events", "alerts", "cases", "case_alerts", "case_notes", "sca_scans", "sca_results", "sca_policies",
     "fim_baseline", "fim_changes", "inventory", "vuln_scans", "vulns", "agent_tasks", "response_actions",
     "audit_log", "sessions", "enroll_tokens", "alert_state", "groups", "settings", "meta", "users",
-    "manager_nodes", "cluster_lease",
+    "manager_nodes", "cluster_lease", "ai_runs", "ai_steps",
 ]
 
 

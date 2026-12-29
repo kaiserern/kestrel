@@ -72,6 +72,106 @@
   {% endif %}
 </div></section>
 
+{% if ai and ai.enabled %}
+<section class="section-block" id="ai-analyst" aria-label="AI analyst"><div class="card">
+  <div class="section-head">
+    <h2>AI analyst <span class="level-pill">optional</span></h2>
+    <span class="section-meta">{{ ai.profile }} profile{% if ai.latest %} · {{ ai.latest.model or ai.model }}{% endif %}</span>
+  </div>
+  <p class="note">AI analyst reads this case's existing alerts and writes a summary, evidence explanation, questions to check and a draft report. It never runs commands or changes a server. Everything here is AI-generated guidance — verify the evidence.</p>
+  {% if not ai.configured %}
+    <div class="empty">AI analyst is on, but the model endpoint is not configured in the manager environment.</div>
+  {% else %}
+    {% if ai.latest and ai.latest.status in ('queued', 'running') %}
+      <div class="ai-running" data-ai-run="{{ ai.latest.id }}" data-ai-case="{{ case.id }}">
+        <span class="level-pill">{{ ai.latest.status }}</span>
+        <span class="note">AI analyst is reading the case evidence. This page updates when it finishes.</span>
+      </div>
+    {% elif ai.can_run %}
+      <form method="post" action="/cases/{{ case.id }}/ai-run" class="inline-form">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="btn ai-run-btn" type="submit">{{ 'Run AI analyst again' if ai.latest else 'Run AI analyst' }}</button>
+      </form>
+    {% endif %}
+    {% if ai.latest %}
+      <div class="ai-result" style="margin-top:14px">
+        <div class="card-head">
+          <h3 class="card-title">Run #{{ ai.latest.id }}</h3>
+          <span class="card-meta">{{ ai.latest.status }} · {{ ai.latest.profile }} · {{ ai.latest.ts | ts }}{% if ai.latest.latency_ms %} · {{ ai.latest.latency_ms }} ms{% endif %}</span>
+        </div>
+        {% if ai.latest.summary %}<p class="card-lead">{{ ai.latest.summary }}</p>{% endif %}
+        {% if ai.latest.error %}<div class="flash err" role="alert">{{ ai.latest.error }}</div>{% endif %}
+        {% if ai.latest.entities or ai.latest.techniques %}
+        <div class="alert-meta">
+          {% if ai.latest.entities %}targets {% for e in ai.latest.entities %}<span class="mono small">{{ e }}</span>{% if not loop.last %}, {% endif %}{% endfor %}{% endif %}
+          {% if ai.latest.techniques %} · techniques {% for t in ai.latest.techniques %}<span class="level-pill mono">{{ t }}</span>{% if not loop.last %} {% endif %}{% endfor %}{% endif %}
+          · alerts {{ ai.latest.alert_count }}
+        </div>
+        {% endif %}
+        {% for step in ai_steps %}
+        <div class="ai-step" data-role="{{ step.role }}" style="margin-top:14px;border-top:1px solid var(--line);padding-top:10px">
+          <div class="card-head">
+            <h4 class="card-title">{{ ai.labels.get(step.role, step.role) }} <span class="level-pill">{{ step.role }}</span></h4>
+            <span class="card-meta">{{ step.status }}{% if step.latency_ms %} · {{ step.latency_ms }} ms{% endif %}</span>
+          </div>
+          {% if step.status == 'error' %}
+            <div class="note">This role did not finish: {{ step.error }}</div>
+          {% elif step.status == 'skipped' %}
+            <div class="note">{{ step.error or 'Not relevant to this case.' }}</div>
+          {% else %}
+            {% if step.summary %}<p class="small">{{ step.summary }}</p>{% endif %}
+            {% if step.findings %}
+              <div class="evidence-label">What the evidence shows</div>
+              <ul class="row-list">
+                {% for f in step.findings %}
+                <li class="row-item stack-sm">
+                  <div class="small">{{ f.text }}</div>
+                  {% if f.alert_ids %}<div class="alert-meta">alerts: {% for aid in f.alert_ids %}<a class="link mono" href="/alerts/{{ aid }}">#{{ aid }}</a>{% if not loop.last %}, {% endif %}{% endfor %}</div>{% endif %}
+                </li>
+                {% endfor %}
+              </ul>
+            {% endif %}
+            {% if step.checks %}
+              <div class="evidence-label">Next checks</div>
+              <ul class="row-list">
+                {% for c in step.checks %}<li class="row-item small">{{ c }}</li>{% endfor %}
+              </ul>
+            {% endif %}
+            {% if step.content %}
+              <details style="margin-top:8px"><summary class="small">Draft report <span class="muted">(not saved as a note)</span></summary><pre class="evidence-block" style="white-space:pre-wrap">{{ step.content }}</pre></details>
+            {% endif %}
+          {% endif %}
+        </div>
+        {% endfor %}
+        {% if ai.previous and ai.previous|length > 1 %}
+        <details style="margin-top:12px"><summary class="small">Previous runs</summary>
+          <ul class="row-list">
+          {% for r in ai.previous %}
+            <li class="row-item"><span class="row-line"><span class="mono small">#{{ r.id }}</span><span class="muted small">{{ r.ts | ts }} · {{ r.profile }} · {{ r.status }}</span></span></li>
+          {% endfor %}
+          </ul>
+        </details>
+        {% endif %}
+      </div>
+    {% else %}
+      <p class="note">No AI analyst run yet for this case.</p>
+    {% endif %}
+  {% endif %}
+  {% if ai.latest and ai.latest.status in ('queued', 'running') %}
+  <script>
+  (function(){
+    const el=document.querySelector('[data-ai-run]'); if(!el) return;
+    const caseId=el.dataset.aiCase;
+    const timer=setInterval(async()=>{ try{
+      const r=await fetch('/cases/'+caseId+'/ai-run/latest.json',{credentials:'same-origin'});
+      if(!r.ok) return; const j=await r.json();
+      if(j.run && j.run.status && !['queued','running'].includes(j.run.status)){ clearInterval(timer); location.reload(); }
+    }catch(e){} },3000);
+  })();
+  </script>
+  {% endif %}
+</div></section>
+{% endif %}
 <section class="section-block" aria-label="Notes"><div class="card">
   <div class="section-head"><h2>Notes</h2><span class="section-meta">{{ notes | length }}</span></div>
   <p class="note">Write down what you checked and what you did next, so the next person does not repeat the same work.</p>

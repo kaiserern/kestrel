@@ -1,154 +1,138 @@
 {% extends "base.html" %}
 {% block title %}Overview · Alderson Fleet{% endblock %}
 {% block module %}Overview{% endblock %}
-{% block heading %}Overview{% endblock %}
-{% block note %}<p class="note">A plain-language view of server health, security events, configuration checks and known vulnerable software.</p>{% endblock %}
-{% block tools %}<a class="btn btn-primary" href="/settings#connect">Deploy a server</a>{% endblock %}
+{% block heading %}What needs a decision?{% endblock %}
+{% block note %}<p class="page-sub">Fleet health, open alerts and audit readiness in one place. The queue is ordered by urgency; open a row to read the evidence behind it.</p>{% endblock %}
+{% block tools %}<a class="btn" href="/settings#connect">Deploy a server</a>{% endblock %}
 
 {% block content %}
-<section class="kpi-grid" aria-label="Fleet summary">
-  <article class="kpi">
-    <div class="kpi-label">Servers reporting <a class="kpi-link" href="/agents">View agents</a></div>
-    <div class="kpi-value">{{ summary.online }} <small>of {{ summary.total }}</small></div>
-    <div class="meter {% if summary.offline %}warn{% endif %}"><span style="width: {{ (100 * summary.online / summary.total) if summary.total else 0 }}%"></span></div>
-    <div class="legend"><span>{{ summary.offline }} silent</span><span>{{ summary.total - summary.online - summary.offline }} removed</span></div>
-  </article>
-  <article class="kpi">
-    <div class="kpi-label">Alerts · last 24 hours <a class="kpi-link" href="/alerts">Review alerts</a></div>
-    <div class="kpi-value">{{ summary.alerts_24h | num }}</div>
-    <div class="kpi-sub"><span class="text-bad">{{ sev24.get('CRITICAL', 0) }} critical</span> · <span class="text-warn">{{ sev24.get('HIGH', 0) }} high</span> · {{ sev24.get('MEDIUM', 0) }} medium · {{ sev24.get('LOW', 0) }} low</div>
-    <div class="kpi-sub">{{ summary.alerts_new | num }} still waiting for a decision</div>
-  </article>
-  <article class="kpi">
-    <div class="kpi-label">Events processed · last 24 hours</div>
-    <div class="kpi-value">{{ events_24h | num }}</div>
-    <div class="kpi-sub">{{ (events_24h / 86400) | round(1) }} per second on average</div>
-    <div class="kpi-sub"><a href="/agents">Open a server to see its events →</a></div>
-  </article>
-  <article class="kpi">
-    <div class="kpi-label">Configuration checks <a class="kpi-link" href="/compliance">Open compliance</a></div>
-    {% if sca.agents %}
-      <div class="kpi-value">{{ sca.score or 0 }}<small>% average</small></div>
-      <div class="meter {% if (sca.score or 0) < 70 %}warn{% else %}accent{% endif %}"><span style="width: {{ sca.score or 0 }}%"></span></div>
-      <div class="legend"><span><b>{{ sca.passed | num }}</b> pass</span><span><b>{{ sca.failed | num }}</b> fail</span><span><b>{{ sca.agents }}</b> checked</span></div>
+<div class="brief">
+  <div class="brief-lede">
+    <span class="eyebrow">Waiting for a decision</span>
+    <span class="brief-num">{{ summary.alerts_new | num }}</span>
+    <div class="bn"><span class="{% if sev_new.get('CRITICAL', 0) %}text-bad{% else %}faint{% endif %}">{{ sev_new.get('CRITICAL', 0) }} critical</span> · <span class="text-warn">{{ sev_new.get('HIGH', 0) }} high</span> · {{ sev_new.get('MEDIUM', 0) }} medium · {{ sev_new.get('LOW', 0) }} low</div>
+  </div>
+  <div class="brief-fact"><span class="k">Servers reporting</span>
+    <b>{{ summary.online }} of {{ summary.total }}</b>
+    <em>{{ summary.offline }} silent{% if summary.total - summary.online - summary.offline %} · {{ summary.total - summary.online - summary.offline }} removed{% endif %}</em></div>
+  <div class="brief-fact"><span class="k">Last 24 hours</span>
+    <b>{{ summary.alerts_24h | num }} alerts</b>
+    <em>{{ events_24h | num }} events scored · {{ (events_24h / 86400) | round(1) }} / sec average</em></div>
+  <div class="brief-fact"><span class="k">Audit readiness</span>
+    {% if proof %}
+      {% set fs = proof[0].summary %}
+      {% set ftotal = fs.pass + fs.fail + fs.not_verified + fs.not_applicable %}
+      <b>{{ proof[0].title }} {{ fs.pass }} / {{ ftotal }} pass</b>
+      <em>{{ fs.fail }} fail · {{ fs.not_verified }} waiting for fresh data</em>
     {% else %}
-      <div class="kpi-value">—</div><div class="kpi-sub">No configuration scan yet.</div>
+      <b>No framework yet</b><em>Open compliance to choose a framework</em>
     {% endif %}
-  </article>
-</section>
+  </div>
+</div>
 
-<section class="grid-2" aria-label="Findings and alerts">
-  <article class="card">
-    <div class="card-head"><h2 class="card-title">Findings · last 24 hours</h2><span class="card-meta">alerts by severity</span></div>
-    <div class="sev-strip sev-strip-wide">
-      {% for key, label in [('CRITICAL','Critical'),('HIGH','High'),('MEDIUM','Medium'),('LOW','Low')] %}
-      <div class="sev-tile {{ label|lower }}"><span class="n">{{ sev24.get(key, 0) | num }}</span><span class="l">{{ label }}</span></div>
-      {% endfor %}
-    </div>
-    <div class="card-lead" style="margin:12px 0 0">{{ summary.alerts_24h | num }} alerts in total · {{ summary.alerts_new | num }} have no decision yet.</div>
-  </article>
-  <article class="card">
-    <div class="card-head"><h2 class="card-title">Alerts over the last 24 hours</h2><span class="card-meta">per hour · peak {{ hourly_max }}</span></div>
-    <div class="chart" role="img" aria-label="Alert count by hour in the last 24 hours">
-      {% for b in hourly %}<div class="chart-col {% if not b.n %}is-zero{% endif %}" title="{{ b.label }}:00 — {{ b.n }} alerts"><i style="height: {{ (100 * b.n / hourly_max) if b.n else 1 }}%"></i></div>{% endfor %}
-    </div>
-    <div class="chart-axis"><span>24 hours ago</span><span>now</span></div>
-  </article>
-</section>
+<section aria-label="Review queue" style="margin-top:16px">
+  <div class="sec-head"><span class="eyebrow">Review queue</span><span class="sec-meta">{{ queue_alerts|length }} of {{ summary.alerts_new | num }} open decision{{ '' if summary.alerts_new == 1 else 's' }} · highest priority first</span></div>
+  {% if queue_alerts %}
+  <ul class="queue-list">
+    {% for a in queue_alerts %}
+    {% set sev = a.severity|lower %}
+    <li class="q-row queue-wide {% if loop.first %}is-lead{% endif %}" style="--sev: var(--{{ sev if sev in ('critical','high','medium','low') else 'faint' }})">
+      <div class="q-id">{{ '%02d'|format(loop.index) }}</div>
+      <div class="q-main">
+        <div class="q-title">{% if a.case_id %}<a href="/alerts/{{ a.id }}">{{ a.title }}</a>{% else %}{{ a.title }}{% endif %}</div>
+        <div class="q-meta"><a href="/hosts/{{ a.agent_id }}">{{ a.host or a.agent_id }}</a> · {{ a.category | cat_label }}{% if a.entity_id %} · target <span class="mono">{{ a.entity_id }}</span>{% endif %}{% if a.case_id %} · case #{{ a.case_id }}{% endif %}</div>
+        {% if loop.first %}
+          {% if a.description %}<p class="lead-desc">{{ a.description }}</p>{% endif %}
+          {% if a.raw %}<div class="evidence" style="--sev: var(--{{ sev }})">{{ a.raw[:320] }}{% if a.raw|length > 320 %}…{% endif %}</div>{% endif %}
+          <div class="lead-foot">
+            <span class="lead-tags">Raised by {{ a | origin }} · {{ a.rule_level or 'level unknown' }}{% if a.rule_tags %} · {{ a.rule_tags }}{% endif %}</span>
+            <span class="lead-actions">
+              {% if user.role in ('analyst', 'admin') %}
+              <form method="post" action="/alerts/{{ a.id }}/action" class="inline-form">
+                <input type="hidden" name="csrf" value="{{ csrf }}">
+                <button class="btn btn-secondary btn-xs" name="action" value="ack" type="submit">Acknowledge</button>
+              </form>
+              {% endif %}
+              <a class="btn btn-primary btn-xs" href="/alerts/{{ a.id }}">Open alert</a>
+            </span>
+          </div>
+        {% endif %}
+      </div>
+      <div class="q-side"><span class="q-time">{{ a.ts | ago }}</span><span class="sev-tag {{ sev }}">{{ a.severity }}</span></div>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <div class="empty">No alerts are waiting for a decision.</div>
+  {% endif %}
 
-<section class="grid-2" aria-label="Attention and categories">
-  <article class="card">
-    <div class="card-head"><h2 class="card-title">Needs attention</h2><span class="card-meta">{{ needs | length }} open item{{ '' if needs|length == 1 else 's' }}</span></div>
-    {% if needs %}
-    <ul class="needs">
-      {% for n in needs %}
-      <li class="need">
-        <div class="need-body">
-          <div class="need-text">{{ n.text }}</div>
-          <div class="need-meta">{{ n.meta }}</div>
-        </div>
-        <a class="need-action" href="{{ n.href }}">{{ n.action }} →</a>
-      </li>
+<div class="fleet-band">
+  <div class="band-col">
+    <div class="band-head"><span class="eyebrow">Sites</span><span class="sec-meta">servers · waiting</span></div>
+    {% if site_board %}
+      {% for s in site_board %}
+      <div class="site-row">
+        <div><div class="site-name">{{ s.name }}</div><div class="site-sub">{{ s.servers }} server{{ '' if s.servers == 1 else 's' }}{% if s.silent %} · {{ s.silent }} silent{% endif %}</div></div>
+        <div class="site-right"><div class="nums">{{ s.waiting }} waiting</div><div class="site-dots">{% for d in s.dots %}<i class="{{ d }}"></i>{% endfor %}</div></div>
+      </div>
       {% endfor %}
-    </ul>
-    {% else %}<div class="empty">Nothing needs attention right now. Every server is reporting.</div>{% endif %}
-  </article>
+    {% else %}<div class="empty">No servers enrolled yet.</div>{% endif %}
+    {% if summary.alerts_new %}
+    <div class="need-strip">
+      {% if summary.offline %}<span class="need-inline"><span class="need-mark">[–]</span> {{ summary.offline }} server{{ '' if summary.offline == 1 else 's' }} silent</span>{% endif %}
+      <a class="text-link" href="/agents">All servers</a>
+    </div>
+    {% endif %}
+  </div>
+  <div class="band-col">
+    <div class="band-head"><span class="eyebrow">Last 24 hours</span><span class="sec-meta">{{ summary.alerts_24h | num }} alerts · peak {{ hourly_max }}</span></div>
+    <div class="pulse" role="img" aria-label="Alert count by hour in the last 24 hours">
+      {% for b in hourly %}<i class="{% if b.n %}has{% endif %}" style="height: {{ ((100 * b.n / hourly_max) | round(0)) if b.n else 4 }}%" title="{{ b.label }}:00 — {{ b.n }} alerts"></i>{% endfor %}
+    </div>
+    <div class="pulse-cap"><span>{{ hourly[0].label }}:00</span><span>now</span></div>
+    <div class="assure-sub">{{ sev24.get('CRITICAL', 0) }} critical in 24h · high and medium are in the queue above · <a class="text-link" href="/alerts">review all alerts</a></div>
+  </div>
+  <div class="band-col">
+    <div class="band-head"><span class="eyebrow">Assurance</span><span class="sec-meta"><a class="text-link" href="/compliance">Open compliance</a></span></div>
+    {% if sca.agents %}
+    <div class="assure-row"><div class="assure-top"><span class="name">Configuration checks</span><span class="num">{{ sca.score or 0 }}% · {{ sca.failed | num }} fail</span></div>
+      <div class="track"><i class="{% if (sca.score or 0) < 70 %}warn{% endif %}" style="width: {{ sca.score or 0 }}%"></i></div>
+      <div class="assure-sub">{{ sca.passed | num }} pass · {{ sca.failed | num }} fail · {{ sca.na | num }} not applicable · {{ sca.agents }} server{{ '' if sca.agents == 1 else 's' }}</div></div>
+    {% endif %}
+    {% if proof %}
+      {% set fs = proof[0].summary %}
+      {% set ftotal = fs.pass + fs.fail + fs.not_verified + fs.not_applicable %}
+      <div class="assure-row"><div class="assure-top"><span class="name">{{ proof[0].title }}</span><span class="num">{{ fs.pass }} / {{ ftotal }} pass</span></div>
+        <div class="track"><i class="warn" style="width: {{ ((100 * fs.pass / ftotal) | round(0)) if ftotal else 0 }}%"></i></div>
+        <div class="assure-sub">{{ fs.fail }} fail · {{ fs.not_verified }} waiting for fresh data</div></div>
+    {% endif %}
+    <div class="assure-row"><div class="assure-top"><span class="name">Open vulnerabilities</span><span class="num">{{ vulns.open or 0 }} · {{ vulns.critical_high or 0 }} urgent</span></div>
+      <div class="track"><i class="bad" style="width: {{ 100 if vulns.open else 0 }}%"></i></div>
+      <div class="assure-sub">{% if fim.changed_24h %}{{ fim.changed_24h }} file change{{ '' if fim.changed_24h == 1 else 's' }} in 24h · {% endif %}{{ fim.watched | num }} watched files</div></div>
+  </div>
+</div>
+
+<section class="grid-2" aria-label="Alert sources and targeted servers" style="margin-top:18px">
   <article class="card">
-    <div class="card-head"><h2 class="card-title">Alert categories</h2><span class="card-meta">last 24 hours</span></div>
-    {% if cats %}
+    <div class="card-head"><h2 class="card-title">Top alert sources</h2><span class="card-meta">last 24 hours · sign-in, web, network and known-bad indicators</span></div>
+    {% if sources %}
     <div class="hbars">
-      {% for r in cats %}
-      <div class="hbar"><span class="hbar-label">{{ r.category | cat_label }}</span><span class="hbar-track"><span style="width: {{ 100 * r.n / cats[0].n }}%"></span></span><span class="hbar-num">{{ r.n }}</span></div>
+      {% for r in sources %}
+      <div class="hbar"><span class="hbar-label mono">{{ r.entity_id }}</span><span class="hbar-track"><span style="width: {{ 100 * r.n / sources[0].n }}%"></span></span><span class="hbar-num">{{ r.n }}</span></div>
+      {% endfor %}
+    </div>
+    {% else %}<div class="empty">No source addresses in the last 24 hours.</div>{% endif %}
+  </article>
+  <article class="card">
+    <div class="card-head"><h2 class="card-title">Servers with the most alerts</h2><span class="card-meta">last 24 hours</span></div>
+    {% if targets %}
+    <div class="hbars">
+      {% for r in targets %}
+      <div class="hbar"><span class="hbar-label"><a class="card-link" href="/hosts/{{ r.agent_id }}">{{ r.host }}</a></span><span class="hbar-track"><span style="width: {{ 100 * r.n / targets[0].n }}%"></span></span><span class="hbar-num">{{ r.n }}</span></div>
       {% endfor %}
     </div>
     {% else %}<div class="empty">No alerts in the last 24 hours.</div>{% endif %}
   </article>
 </section>
 
-<section class="section-block" aria-label="Endpoint security">
-  <div class="section-label"><h2>Endpoint security</h2><span class="section-sub">Checks and findings collected from each Linux server</span></div>
-  <div class="grid-3">
-    <article class="card">
-      <div class="card-head"><h3 class="card-title">Configuration assessment</h3><span class="card-meta">latest scan</span></div>
-      {% if sca.agents %}
-      <div class="trio">
-        <div class="trio-item"><span class="trio-num text-good">{{ sca.passed | num }}</span><span class="trio-label">passed</span></div>
-        <div class="trio-item"><span class="trio-num text-bad">{{ sca.failed | num }}</span><span class="trio-label">failed</span></div>
-        <div class="trio-item"><span class="trio-num">{{ sca.na | num }}</span><span class="trio-label">not applicable</span></div>
-      </div>
-      <div class="card-lead">Average score {{ sca.score or 0 }}% across {{ sca.agents }} server{{ '' if sca.agents == 1 else 's' }}.</div>
-      <div class="meter {% if (sca.score or 0) < 70 %}warn{% else %}accent{% endif %}"><span style="width: {{ sca.score or 0 }}%"></span></div>
-      {% if sca_top %}<div class="hbars" style="margin-top:12px">
-        {% for x in sca_top %}<div class="hbar tone-bad"><span class="hbar-label">{{ x.title }}</span><span class="hbar-track"><span style="width: {{ 100 * x.n / sca_top[0].n }}%"></span></span><span class="hbar-num">{{ x.n }}</span></div>{% endfor %}
-      </div>{% else %}<p class="card-lead" style="margin-top:10px">No failed checks in the latest scans.</p>{% endif %}
-      {% else %}<div class="empty">No configuration scans have completed.</div>{% endif %}
-      <p class="card-lead" style="margin:12px 0 0"><a class="card-link" href="/compliance">Review compliance evidence →</a></p>
-    </article>
-
-    <article class="card">
-      <div class="card-head"><h3 class="card-title">File integrity monitoring</h3><span class="card-meta">last 24 hours</span></div>
-      <div class="bigfig">{{ fim.watched | num }}</div><div class="bigfig-cap">files in the monitoring baseline</div>
-      <div class="trio" style="margin-top:14px">
-        <div class="trio-item"><span class="trio-num {% if fim.changed_24h %}text-warn{% else %}text-good{% endif %}">{{ fim.changed_24h | num }}</span><span class="trio-label">changes</span></div>
-        <div class="trio-item"><span class="trio-num">{{ summary.online }}</span><span class="trio-label">online servers</span></div>
-        <div class="trio-item"><span class="trio-num">{{ summary.total }}</span><span class="trio-label">total servers</span></div>
-      </div>
-      {% if fim_top %}<div class="hbars">
-        {% for x in fim_top %}<div class="hbar tone-warn"><span class="hbar-label mono small">{{ x.path }}</span><span class="hbar-track"><span style="width: {{ 100 * x.n / fim_top[0].n }}%"></span></span><span class="hbar-num">{{ x.n }}</span></div>{% endfor %}
-      </div>{% else %}<p class="card-lead">No file changes were recorded in the last 24 hours.</p>{% endif %}
-      <p class="card-lead" style="margin:12px 0 0"><a class="card-link" href="/agents">Open a server to review file changes →</a></p>
-    </article>
-
-    <article class="card">
-      <div class="card-head"><h3 class="card-title">Vulnerability detection</h3><span class="card-meta">open findings</span></div>
-      <div class="bigfig">{{ (vulns.open or 0) | num }}</div><div class="bigfig-cap">known vulnerable package findings</div>
-      <div class="trio" style="margin-top:14px">
-        <div class="trio-item"><span class="trio-num text-bad">{{ (vulns.critical_high or 0) | num }}</span><span class="trio-label">critical + high</span></div>
-        <div class="trio-item"><span class="trio-num">{{ summary.total }}</span><span class="trio-label">servers</span></div>
-        <div class="trio-item"><span class="trio-num">{{ summary.online }}</span><span class="trio-label">reporting</span></div>
-      </div>
-      {% if vuln_top %}<div class="hbars">
-        {% for x in vuln_top %}<div class="hbar tone-bad"><span class="hbar-label mono small">{{ x.package }}</span><span class="hbar-track"><span style="width: {{ 100 * x.n / vuln_top[0].n }}%"></span></span><span class="hbar-num">{{ x.n }}</span></div>{% endfor %}
-      </div>{% else %}<p class="card-lead">No open vulnerable package findings.</p>{% endif %}
-      <p class="card-lead" style="margin:12px 0 0"><a class="card-link" href="/agents">Open a server to review findings →</a></p>
-    </article>
-  </div>
-</section>
-
-
-<section class="section-block" aria-label="Compliance by framework">
-  <div class="section-label"><h2>Compliance</h2><a class="card-link" href="/compliance">All requirements and evidence →</a></div>
-  <div class="grid-3">
-    {% for p in proof %}
-    <a class="card compliance-card" href="/compliance?framework={{ p.id }}">
-      <div class="card-head"><h3 class="card-title">{{ p.title }}</h3><span class="card-link">Open →</span></div>
-      <div class="trio">
-        <div class="trio-item"><span class="trio-num text-good">{{ p.summary.pass }}</span><span class="trio-label">pass</span></div>
-        <div class="trio-item"><span class="trio-num text-bad">{{ p.summary.fail }}</span><span class="trio-label">fail</span></div>
-        <div class="trio-item"><span class="trio-num text-warn">{{ p.summary.not_verified }}</span><span class="trio-label">waiting for data</span></div>
-      </div>
-    </a>
-    {% endfor %}
-  </div>
-</section>
 {% endblock %}
