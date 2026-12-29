@@ -165,5 +165,6 @@ def test_every_rule_has_a_fixture():
         "firewall_flush", "audit_tamper", "log_tamper", "kernel_module_loaded", "cron_download",
         "http_sensitive_path", "docker_privileged", "audit_sensitive_exec",
     }
-    missing = {r["id"] for r in content["rules"]} - tested - legacy
+    # Imported Wazuh CTI rules are covered by tests/test_wazuh_ruleset.py.
+    missing = {r["id"] for r in content["rules"] if not r["id"].startswith("wz_")} - tested - legacy
     assert not missing, f"rules without fixtures: {sorted(missing)}"

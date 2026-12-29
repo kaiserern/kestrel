@@ -16,7 +16,7 @@ services:
     build:
       context: ../..
       dockerfile: deploy/docker/Dockerfile.agent
-    image: alderson-fleet-agent:${ALDFLEET_VERSION:-0.7.1}
+    image: alderson-fleet-agent:${ALDFLEET_VERSION:-0.8.0}
     restart: unless-stopped
     privileged: true
     pid: host

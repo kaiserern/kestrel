@@ -10,6 +10,7 @@ alert even when the model is down. Loading is cached by file mtime.
 """
 from __future__ import annotations
 
+import fnmatch
 import logging
 import os
 import re
@@ -39,6 +40,231 @@ class _Safe(dict):
         return ""
 
 
+# --------------------------------------------------------------- Wazuh CTI rules
+# Imported Wazuh 5 rules carry a `match_wazuh` block: a boolean condition over
+# named selections. Selections map ECS-ish fields (+ optional modifiers
+# |contains, |re, |startswith, |endswith and |all) to values.
+
+_COND_TOKEN_RE = re.compile(r"\s*(\(|\)|[A-Za-z0-9_.*-]+)")
+
+
+class _CondParser:
+    def __init__(self, tokens: list[str]):
+        self.tokens = tokens
+        self.i = 0
+
+    def peek(self) -> str:
+        return self.tokens[self.i] if self.i < len(self.tokens) else ""
+
+    def take(self) -> str:
+        tok = self.peek()
+        self.i += 1
+        return tok
+
+    def parse_or(self):
+        node = self.parse_and()
+        while self.peek() == "or":
+            self.take()
+            node = ("or", node, self.parse_and())
+        return node
+
+    def parse_and(self):
+        node = self.parse_not()
+        while self.peek() == "and":
+            self.take()
+            node = ("and", node, self.parse_not())
+        return node
+
+    def parse_not(self):
+        if self.peek() == "not":
+            self.take()
+            return ("not", self.parse_not())
+        return self.parse_atom()
+
+    def parse_atom(self):
+        tok = self.take()
+        if tok == "(":
+            node = self.parse_or()
+            if self.peek() == ")":
+                self.take()
+            return node
+        if not tok:
+            raise ValueError("empty condition")
+        # Sigma-style quantifiers: "1 of selection_*", "all of selection_*"
+        if tok == "of" or (self.peek() == "of" and (tok == "all" or tok.isdigit())):
+            if tok == "of":
+                raise ValueError("unexpected of")
+            self.take()
+            pattern = self.take()
+            if not pattern:
+                raise ValueError("missing quantifier pattern")
+            return ("of", "all" if tok == "all" else "count:" + tok, pattern)
+        return ("id", tok)
+
+
+def _parse_wazuh_condition(condition: str):
+    tokens = [m.group(1) for m in _COND_TOKEN_RE.finditer(condition or "")]
+    if not tokens:
+        return None
+    parser = _CondParser(tokens)
+    node = parser.parse_or()
+    if parser.i != len(tokens):
+        raise ValueError("trailing tokens in condition")
+    return node
+
+
+def _compile_wazuh_selection(selection: dict) -> list[dict]:
+    out = []
+    for key, expected in (selection or {}).items():
+        parts = str(key).split("|")
+        field = parts[0].strip()
+        mods = [p.strip().lower() for p in parts[1:] if p.strip()]
+        values = expected if isinstance(expected, list) else [expected]
+        values = [str(v).lower() for v in values]
+        out.append({"field": field, "mods": set(mods), "values": values})
+    return out
+
+
+def _wazuh_required_fields(node, selections: dict) -> set[str]:
+    """Fields that must be present for this condition to have any chance to match."""
+    kind = node[0]
+    if kind == "id":
+        return {c["field"] for c in selections.get(node[1], [])}
+    if kind == "not":
+        return set()
+    if kind == "and":
+        return _wazuh_required_fields(node[1], selections) | _wazuh_required_fields(node[2], selections)
+    if kind == "or":
+        return _wazuh_required_fields(node[1], selections) & _wazuh_required_fields(node[2], selections)
+    if kind == "of":
+        _, mode, pattern = node
+        names = [name for name in selections if fnmatch.fnmatchcase(name, pattern)]
+        if not names:
+            return set()
+        if mode == "all":
+            req = set()
+            for name in names:
+                req |= {c["field"] for c in selections[name]}
+            return req
+        return set()
+    return set()
+
+
+def _compile_wazuh(block: dict) -> dict | None:
+    condition = str(block.get("condition") or "")
+    selections = block.get("selections") or {}
+    ast = _parse_wazuh_condition(condition)
+    if ast is None:
+        return None
+    compiled = {str(name): _compile_wazuh_selection(sel) for name, sel in selections.items()}
+    required = _wazuh_required_fields(ast, compiled)
+    return {"ast": ast, "selections": compiled, "required": sorted(required)}
+
+
+def _wazuh_field_matches(field: str, constraint: dict, ctx: dict) -> bool:
+    if field not in ctx:
+        return False
+    actual = str(ctx.get(field) or "")
+    low = actual.lower()
+    mods = constraint["mods"]
+    values = constraint["values"]
+    need_all = "all" in mods
+    if not values:
+        return False
+
+    def one_ok(expected: str) -> bool:
+        if "re" in mods:
+            try:
+                return bool(re.search(expected, actual, re.IGNORECASE))
+            except re.error:
+                return False
+        if "contains" in mods:
+            return expected in low if expected else True
+        if "startswith" in mods:
+            return low.startswith(expected)
+        if "endswith" in mods:
+            return low.endswith(expected)
+        if expected == "*":
+            return bool(actual)
+        if "*" in expected or "?" in expected:
+            return fnmatch.fnmatchcase(low, expected)
+        return low == expected
+
+    if need_all:
+        return all(one_ok(v) for v in values)
+    return any(one_ok(v) for v in values)
+
+
+def _wazuh_eval(node, selections: dict, ctx: dict) -> bool:
+    kind = node[0]
+    if kind == "id":
+        sel = selections.get(node[1])
+        if sel is None:
+            return False
+        return all(_wazuh_field_matches(c["field"], c, ctx) for c in sel)
+    if kind == "of":
+        _, mode, pattern = node
+        names = [name for name in selections if fnmatch.fnmatchcase(name, pattern)]
+        if not names:
+            return False
+        hits = sum(1 for name in names
+                   if all(_wazuh_field_matches(c["field"], c, ctx) for c in selections[name]))
+        if mode == "all":
+            return hits == len(names)
+        need = int(mode.split(":", 1)[1])
+        return hits >= need
+    if kind == "not":
+        return not _wazuh_eval(node[1], selections, ctx)
+    if kind == "and":
+        return _wazuh_eval(node[1], selections, ctx) and _wazuh_eval(node[2], selections, ctx)
+    if kind == "or":
+        return _wazuh_eval(node[1], selections, ctx) or _wazuh_eval(node[2], selections, ctx)
+    return False
+
+
+_PRODUCT_PROGRAMS = {
+    "auditd": {"audit"},
+    "docker": {"docker", "dockerd"},
+    "apache-http": {"apache", "http", "nginx"},
+    "haproxy": {"haproxy"},
+    "linux": {"syslog", "sshd", "ssh", "sudo", "su", "kernel", "systemd", "systemd-logind", "cron",
+              "dockerd", "docker", "audit", "atd", "groupadd", "gpasswd", "chpasswd", "useradd", "dpkg", "dnf"},
+}
+
+
+def _wazuh_product_ok(product: str, program: str) -> bool:
+    if not product:
+        return True
+    if product in _PRODUCT_PROGRAMS:
+        return program in _PRODUCT_PROGRAMS[product]
+    # normalized-* / wazuh-* rules rely on their own field selections; evaluate
+    # them but fields absent from our events naturally never match.
+    return product.startswith(("normalized-", "wazuh-"))
+
+
+def _derive_outcome(text: str) -> str:
+    low = (text or "").lower()
+    fail = ("fail", "failure", "denied", "invalid", "reject", "refused", "not allowed", "incorrect", "error", "segfault")
+    ok = ("accepted", "success", "successful", "opened", "succeeded", "allowed", "started")
+    if any(w in low for w in fail):
+        return "failure"
+    if any(w in low for w in ok):
+        return "success"
+    return ""
+
+
+def _integration_for(program: str) -> str:
+    if program in ("docker", "dockerd"):
+        return "docker"
+    if program in ("apache", "http", "nginx"):
+        return "apache-http"
+    if program == "haproxy":
+        return "haproxy"
+    if program == "audit":
+        return "auditd"
+    return "syslog"
+
+
 def _program_and_message(raw: str, source: str) -> tuple[str, str]:
     match = _PREFIX_RE.match(raw or "")
     if match and not raw.startswith("type="):
@@ -50,7 +276,7 @@ def _program_and_message(raw: str, source: str) -> tuple[str, str]:
         return "http", raw
     src = (source or "").lower()
     # "ssh" covers Ubuntu's journald source (journald:ssh.service); sshd decoders accept both
-    for name in ("sshd", "ssh", "sudo", "cron", "docker", "kernel", "audit", "systemd", "nginx", "apache", "http"):
+    for name in ("sshd", "ssh", "sudo", "cron", "docker", "kernel", "audit", "systemd", "nginx", "apache", "http", "haproxy"):
         if name in src:
             return name, raw
     # journald:<identifier> — the identifier itself is the program (dpkg, dnf, gpasswd, atd, su, ...)
@@ -80,24 +306,44 @@ def _compile(files: list[Path]) -> dict:
                 }
             )
         for rule in data.get("rules") or []:
-            match = rule.get("match") or {}
-            compiled = {
-                "equals": {k: str(v).lower() for k, v in (match.get("equals") or {}).items()},
-                "in": {k: [str(x).lower() for x in (v or [])] for k, v in (match.get("in") or {}).items()},
-                "not_in": {k: [str(x).lower() for x in (v or [])] for k, v in (match.get("not_in") or {}).items()},
-                "regex": {k: re.compile(v, re.IGNORECASE) for k, v in (match.get("regex") or {}).items()},
-            }
+            wazuh_block = rule.get("match_wazuh")
+            wazuh = None
+            if isinstance(wazuh_block, dict):
+                try:
+                    wazuh = _compile_wazuh(wazuh_block)
+                except Exception:  # noqa: BLE001 - a bad condition skips the rule
+                    wazuh = None
+                if wazuh is None:
+                    continue
+                compiled = None
+            else:
+                match = rule.get("match") or {}
+                compiled = {
+                    "equals": {k: str(v).lower() for k, v in (match.get("equals") or {}).items()},
+                    "in": {k: [str(x).lower() for x in (v or [])] for k, v in (match.get("in") or {}).items()},
+                    "not_in": {k: [str(x).lower() for x in (v or [])] for k, v in (match.get("not_in") or {}).items()},
+                    "regex": {k: re.compile(v, re.IGNORECASE) for k, v in (match.get("regex") or {}).items()},
+                }
+            severity = str(rule.get("severity") or "MEDIUM").upper()
+            source = str(rule.get("source") or "builtin")
             rules.append(
                 {
                     "id": rule["id"],
                     "title": rule.get("title") or rule["id"],
                     "description": rule.get("description") or "",
-                    "severity": str(rule.get("severity") or "MEDIUM").upper(),
+                    "severity": severity,
                     "category": rule.get("category") or "audit",
                     "decoder": rule.get("decoder") or "*",
                     "entity_field": rule.get("entity_field") or "",
-                    "tags": list(rule.get("tags") or []),
+                    "tags": [str(t) for t in (rule.get("tags") or [])],
+                    "level": str(rule.get("level") or severity.lower()),
+                    "source": source,
+                    "product": str(rule.get("product") or ""),
+                    "enabled": bool(rule.get("enabled", True)),
                     "match": compiled,
+                    "wazuh": wazuh,
+                    "wazuh_id": str(rule.get("wazuh_id") or ""),
+                    "references": list(rule.get("references") or []),
                 }
             )
     return {"decoders": decoders, "rules": rules}
@@ -131,7 +377,7 @@ def _ioc_paths(settings: Settings | None) -> list[Path]:
 
 def load_content(settings: Settings | None = None) -> dict:
     """Return compiled decoders/rules/iocs; reload when a file changes."""
-    paths = [DETECTION_DIR / "decoders.yaml", DETECTION_DIR / "rules.yaml"]
+    paths = [DETECTION_DIR / "decoders.yaml", DETECTION_DIR / "rules.yaml", DETECTION_DIR / "wazuh_rules.yaml"]
     ioc_paths = _ioc_paths(settings)
     stamp = []
     for p in paths + ioc_paths:
@@ -153,9 +399,13 @@ def load_content(settings: Settings | None = None) -> dict:
 
 def content_stats(settings: Settings | None = None) -> dict:
     content = load_content(settings)
+    wazuh_all = [r for r in content["rules"] if r.get("source") == "wazuh"]
     return {
         "decoders": len(content["decoders"]),
         "rules": len(content["rules"]),
+        "rules_builtin": len(content["rules"]) - len(wazuh_all),
+        "rules_wazuh": len(wazuh_all),
+        "rules_wazuh_enabled": sum(1 for r in wazuh_all if r.get("enabled")),
         "ioc_ips": len(content["iocs"]["ips"]),
         "ioc_domains": len(content["iocs"]["domains"]),
         "ioc_hashes": len(content["iocs"]["hashes"]),
@@ -208,6 +458,13 @@ def _ioc_hits(content: dict, raw: str, fields: dict) -> list[dict]:
     return hits
 
 
+def _fmt_template(text: str, ctx: dict) -> str:
+    """Fill {field} / {a.b} placeholders without Python's attribute lookup."""
+    def repl(m):
+        return str(ctx.get(m.group(1), "") or "")
+    return re.sub(r"\{([A-Za-z0-9_.-]+)\}", repl, text or "")
+
+
 def detect_event(settings: Settings, agent_id: str, event: dict) -> list[dict]:
     """Run decoders, rules and IoC matching for one event.
 
@@ -220,27 +477,67 @@ def detect_event(settings: Settings, agent_id: str, event: dict) -> list[dict]:
         source = str(event.get("source") or "")
         program, message = _program_and_message(raw, source)
         decoder_name, fields = _decode(content, program, message)
-        ctx = _Safe(
-            {
-                **fields,
-                "raw": raw,
-                "message": message,
-                "program": program,
-                "category": str(event.get("category") or ""),
-                "source": source,
-                "host": str(event.get("host") or agent_id),
-            }
-        )
+        host = str(event.get("host") or agent_id)
+        base_ctx = {
+            **fields,
+            "raw": raw,
+            "message": message,
+            "program": program,
+            "category": str(event.get("category") or ""),
+            "source": source,
+            "host": host,
+        }
+        # ECS-style aliases consumed by the imported Wazuh rules (and their
+        # {field.path} title templates).
+        wazuh_ctx = {
+            "message": message or raw,
+            "process.name": (fields.get("comm") if program == "audit" and fields.get("comm") else program),
+            "process.command_line": fields.get("command") or fields.get("args") or fields.get("msg") or "",
+            "process.executable": fields.get("exe") or "",
+            "process.args": fields.get("args") or fields.get("command") or "",
+            "process.pid": fields.get("pid") or "",
+            "user.name": fields.get("user") or fields.get("actor") or "",
+            "user.target.name": fields.get("runas") or fields.get("user") or "",
+            "source.ip": fields.get("src_ip") or "",
+            "destination.port": fields.get("port") or "",
+            "file.path": fields.get("path") or "",
+            "url.original": fields.get("path") or "",
+            "http.request.method": fields.get("method") or "",
+            "event.action": fields.get("action") or fields.get("verb") or "",
+            "event.kind": "event",
+            "event.outcome": _derive_outcome(f"{raw} {message}"),
+            "wazuh.integration.name": _integration_for(program),
+            "host.name": host,
+            "log.level": fields.get("level") or "",
+        }
+        ctx = _Safe({**base_ctx, **wazuh_ctx})
         out: list[dict] = []
         for rule in content["rules"]:
-            if rule["decoder"] != "*" and rule["decoder"] != decoder_name:
+            if not rule.get("enabled", True):
                 continue
-            if not _conditions_ok(rule["match"], ctx):
-                continue
+            if rule.get("source") == "wazuh":
+                if not _wazuh_product_ok(rule.get("product") or "", program):
+                    continue
+                wazuh = rule.get("wazuh")
+                if not wazuh:
+                    continue
+                req = wazuh.get("required") or []
+                if req and any(not str(ctx.get(f, "") or "") for f in req):
+                    continue
+                if not _wazuh_eval(wazuh["ast"], wazuh["selections"], ctx):
+                    continue
+            else:
+                if rule["decoder"] != "*" and rule["decoder"] != decoder_name:
+                    continue
+                if not _conditions_ok(rule["match"], ctx):
+                    continue
             entity = str(ctx.get(rule["entity_field"], "") or "") if rule["entity_field"] else ""
+            if not entity and rule.get("source") == "wazuh":
+                entity = str(ctx.get("user.name") or ctx.get("source.ip") or ctx.get("file.path")
+                             or ctx.get("host.name") or "")
             entity = entity or str(event.get("entity_id") or "")
-            title = rule["title"].format_map(ctx).strip()[:200]
-            description = rule["description"].format_map(ctx).strip()[:500]
+            title = _fmt_template(rule["title"], ctx).strip()[:200]
+            description = _fmt_template(rule["description"], ctx).strip()[:1000]
             if rule["tags"]:
                 description = f"{description} [{', '.join(rule['tags'])}]".strip()
             out.append(
@@ -249,6 +546,10 @@ def detect_event(settings: Settings, agent_id: str, event: dict) -> list[dict]:
                     "agent_id": agent_id,
                     "tier": "rule",
                     "severity": rule["severity"],
+                    "rule_level": rule.get("level") or rule["severity"].lower(),
+                    "rule_source": rule.get("source") or "builtin",
+                    "rule_tags": ", ".join(rule.get("tags") or []),
+                    "rule_product": rule.get("product") or "",
                     "category": rule["category"],
                     "source": source,
                     "surface": event.get("surface") or "",
@@ -271,6 +572,10 @@ def detect_event(settings: Settings, agent_id: str, event: dict) -> list[dict]:
                     "agent_id": agent_id,
                     "tier": "rule",
                     "severity": "HIGH",
+                    "rule_level": "high",
+                    "rule_source": "ioc",
+                    "rule_tags": "ioc",
+                    "rule_product": "",
                     "category": "ioc",
                     "source": source,
                     "surface": event.get("surface") or "",

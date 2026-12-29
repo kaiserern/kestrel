@@ -666,12 +666,15 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
         if agent:
             where.append("a.agent_id = %s"); params.append(agent)
         if q:
-            where.append("(a.title ILIKE %s OR a.raw ILIKE %s OR a.entity_id ILIKE %s)"); params += [f"%{q}%"] * 3
+            where.append("(a.title ILIKE %s OR a.description ILIKE %s OR a.raw ILIKE %s OR a.entity_id ILIKE %s)")
+            params += [f"%{q}%"] * 4
         clause = ("WHERE " + " AND ".join(where)) if where else ""
         per_page = 60
         total = int(store.scalar(f"SELECT count(*) FROM alerts a {clause}", tuple(params)) or 0)
         rows = store.query(
-            f"SELECT a.id, a.ts, a.agent_id, ag.host, a.severity, a.title, a.status, a.category, a.entity_id, a.tier, a.case_id "
+            f"SELECT a.id, a.ts, a.agent_id, ag.host, a.severity, a.title, a.description, a.status, a.category, "
+            f"a.entity_id, a.tier, a.case_id, a.raw, a.syntax_evidence, a.template_key, a.rule_level, a.rule_source, "
+            f"a.rule_tags, a.rule_product, a.notes "
             f"FROM alerts a LEFT JOIN agents ag ON ag.agent_id = a.agent_id {clause} "
             f"ORDER BY a.ts DESC LIMIT {per_page} OFFSET {(max(page_no, 1) - 1) * per_page}",
             tuple(params),
@@ -734,8 +737,9 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
         where = "WHERE status = %s" if status else ""
         params = (status,) if status else ()
         rows = store.query(
-            f"SELECT id, ts, title, severity, status, agent_id, alert_count, updated_at FROM cases {where} "
-            "ORDER BY updated_at DESC LIMIT 200",
+            f"SELECT c.id, c.ts, c.title, c.severity, c.status, c.agent_id, ag.host, c.alert_count, c.updated_at "
+            f"FROM cases c LEFT JOIN agents ag ON ag.agent_id = c.agent_id {where.replace('WHERE status', 'WHERE c.status')} "
+            "ORDER BY c.updated_at DESC LIMIT 200",
             params,
         )
         return page(request, "cases.html", {"cases": rows, "status": status})
@@ -748,11 +752,27 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
             raise HTTPException(status_code=404, detail="case not found")
         notes = store.query("SELECT ts, author, note FROM case_notes WHERE case_id = %s ORDER BY id", (case_id,))
         alerts = store.query(
-            "SELECT a.id, a.ts, a.severity, a.title, a.status, a.agent_id, a.raw FROM case_alerts ca "
+            "SELECT a.id, a.ts, a.severity, a.title, a.description, a.status, a.agent_id, a.raw, a.syntax_evidence, "
+            "a.category, a.entity_id, a.template_key, a.rule_level, a.rule_source, a.rule_tags, a.rule_product, "
+            "a.case_id FROM case_alerts ca "
             "JOIN alerts a ON a.id = ca.alert_id WHERE ca.case_id = %s ORDER BY a.ts DESC LIMIT 100",
             (case_id,),
         )
-        return page(request, "case.html", {"case": case, "notes": notes, "alerts": alerts})
+        sev_mix: dict[str, int] = {}
+        cat_mix: dict[str, int] = {}
+        for a in alerts:
+            sev_mix[a["severity"]] = sev_mix.get(a["severity"], 0) + 1
+            cat = str(a.get("category") or "")
+            if cat:
+                cat_mix[cat] = cat_mix.get(cat, 0) + 1
+        summary = {
+            "by_severity": sev_mix,
+            "by_category": sorted(cat_mix.items(), key=lambda kv: (-kv[1], kv[0])),
+            "opened": alerts[0]["ts"] if alerts else case["created_at"],
+            "latest": alerts[0]["ts"] if alerts else case["updated_at"],
+            "entities": sorted({str(a.get("entity_id") or "") for a in alerts if a.get("entity_id")})[:12],
+        }
+        return page(request, "case.html", {"case": case, "notes": notes, "alerts": alerts, "summary": summary})
 
     @app.post("/cases/{case_id}/note")
     def case_note(request: Request, case_id: int, note: str = Form(""), csrf: str = Form("")):

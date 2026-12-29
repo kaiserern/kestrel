@@ -19,9 +19,20 @@
 <div class="facts">
   <div class="fact"><span class="fact-label">Status</span><span class="fact-value" style="font-size:15px">{{ case.status }}</span></div>
   <div class="fact"><span class="fact-label">Severity</span><span class="fact-value" style="font-size:15px">{{ case.severity | sev_word }}</span></div>
-  <div class="fact"><span class="fact-label">Opened</span><span class="fact-value" style="font-size:13px">{{ case.created_at | ts }}</span></div>
+  <div class="fact"><span class="fact-label">Alerts</span><span class="fact-value" style="font-size:20px">{{ case.alert_count }}</span>
+    <span class="fact-of">{{ summary.by_severity.get('CRITICAL', 0) }} critical · {{ summary.by_severity.get('HIGH', 0) }} high · {{ summary.by_severity.get('MEDIUM', 0) }} medium · {{ summary.by_severity.get('LOW', 0) }} low</span></div>
+  <div class="fact"><span class="fact-label">Opened / latest</span><span class="fact-value" style="font-size:13px">{{ case.created_at | ts }}</span>
+    <span class="fact-of">latest alert {{ summary.latest | ago }}</span></div>
   <div class="fact"><span class="fact-label">Closed</span><span class="fact-value" style="font-size:13px">{{ case.resolved_at | ts if case.resolved_at else 'still open' }}{% if case.resolved_by %} · {{ case.resolved_by }}{% endif %}</span></div>
 </div>
+{% if summary.by_category %}
+<p class="case-summary-line">Categories in this case:
+  {% for cat, n in summary.by_category %}<span class="level-pill">{{ cat | cat_label }} · {{ n }}</span>{% if not loop.last %} {% endif %}{% endfor %}
+</p>
+{% endif %}
+{% if summary.entities %}
+<p class="case-summary-line">Targets involved: {% for e in summary.entities %}<span class="mono small">{{ e }}</span>{% if not loop.last %}, {% endif %}{% endfor %}</p>
+{% endif %}
 
 <section class="section-block" aria-label="Alerts in this case"><div class="card">
   <div class="section-head">
@@ -33,14 +44,28 @@
   {% else %}
   <ul class="row-list">
     {% for a in alerts %}
-    <li class="row-item stack-sm">
+    <li class="row-item stack-sm case-alert-item">
       <div class="row-line">
         <span class="sev-chip {{ a.severity | lower }}">{{ a.severity }}</span>
+        <span class="level-pill">level {{ a.rule_level or a.severity | lower }}</span>
         <span class="grow alert-title">{{ a.title }}</span>
         <span class="mono small muted">{{ a.ts | ts }}</span>
         <span class="alert-status {{ a.status }}">{{ a.status.replace('_', ' ') }}</span>
       </div>
-      <pre class="raw-line">{{ a.raw }}</pre>
+      <div class="alert-meta">
+        {{ a.category | cat_label }}
+        {% if a.entity_id %} · target <span class="mono">{{ a.entity_id }}</span>{% endif %}
+        {% if a.rule_product %} · product {{ a.rule_product }}{% endif %}
+      </div>
+      {% if a.description %}<p class="alert-desc">{{ a.description }}</p>{% endif %}
+      {% if a.raw %}
+      <div class="evidence-label">Evidence line</div>
+      <pre class="evidence-block">{{ a.raw }}</pre>
+      {% endif %}
+      <div class="rule-meta">
+        {% if a.rule_source == 'wazuh' %}Wazuh CTI ruleset{% elif a.rule_source == 'ioc' %}Threat intel IoC match{% else %}Built-in rule{% endif %}
+        {% if a.rule_tags %} · tags {{ a.rule_tags }}{% endif %}
+      </div>
     </li>
     {% endfor %}
   </ul>
@@ -49,6 +74,7 @@
 
 <section class="section-block" aria-label="Notes"><div class="card">
   <div class="section-head"><h2>Notes</h2><span class="section-meta">{{ notes | length }}</span></div>
+  <p class="note">Write down what you checked and what you did next, so the next person does not repeat the same work.</p>
   <form method="post" action="/cases/{{ case.id }}/note" class="note-form">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <textarea class="input" name="note" rows="3" placeholder="What did you find? What did you do next?" required maxlength="4000"></textarea>

@@ -2,7 +2,7 @@
 {% block title %}Cases · Alderson Fleet{% endblock %}
 {% block module %}Cases{% endblock %}
 {% block heading %}Cases{% endblock %}
-{% block note %}<p class="note">A case gathers every alert about the same server and target while it is still open, so you can finish it in one place.</p>{% endblock %}
+{% block note %}<p class="note">A case gathers every alert about the same server and target while it is still open, so you can finish it in one place. Open a case to see the full evidence, the rule behind each alert and the notes from the people who worked it.</p>{% endblock %}
 
 {% block tools %}
 <div class="seg" role="group" aria-label="Case filter">
@@ -20,14 +20,15 @@
   <ul class="alert-list">
     {% for c in cases %}
     <li class="alert-row">
-      <div>
+      <div class="alert-level-col">
         <span class="sev-chip {{ c.severity | lower }}">{{ c.severity }}</span>
-        <div class="alert-meta" style="margin-top:6px">#{{ c.id }}</div>
+        <span class="level-pill">{{ c.severity | sev_word }}</span>
+        <div class="alert-meta">#{{ c.id }}</div>
       </div>
       <div class="alert-main">
         <div class="alert-title"><a class="link" href="/cases/{{ c.id }}">{{ c.title }}</a></div>
         <div class="alert-meta">
-          {% if c.host %}<a href="/hosts/{{ c.agent_id }}">{{ c.host }}</a> · {% endif %}
+          {% if c.host or c.agent_id %}<a href="/hosts/{{ c.agent_id }}">{{ c.host or c.agent_id }}</a> · {% endif %}
           {{ c.alert_count }} alert{{ '' if c.alert_count == 1 else 's' }} · updated {{ c.updated_at | ago }}
         </div>
       </div>

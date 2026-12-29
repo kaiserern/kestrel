@@ -2,7 +2,7 @@
 {% block title %}Alerts · Alderson Fleet{% endblock %}
 {% block module %}Alerts{% endblock %}
 {% block heading %}Alerts{% endblock %}
-{% block note %}<p class="note">{{ total }} alert{{ '' if total == 1 else 's' }} match this view, newest first. Acknowledge it, resolve it, or mark it as noise.</p>{% endblock %}
+{% block note %}<p class="note">{{ total }} alert{{ '' if total == 1 else 's' }} match this view, newest first. Each card shows what fired, why it matters and the evidence line. Acknowledge it, resolve it, or mark it as noise.</p>{% endblock %}
 
 {% block content %}
 <form method="get" action="/alerts" class="filter-row">
@@ -26,7 +26,7 @@
     <option value="">any server</option>
     {% for a in agents %}<option value="{{ a.agent_id }}" {% if filters.agent == a.agent_id %}selected{% endif %}>{{ a.host }}</option>{% endfor %}
   </select>
-  <input class="input input-sm grow" name="q" value="{{ filters.q }}" placeholder="search title, IP or raw text" aria-label="Search">
+  <input class="input input-sm grow" name="q" value="{{ filters.q }}" placeholder="search title, description, IP or raw text" aria-label="Search">
   <button class="btn btn-secondary" type="submit">Filter</button>
 </form>
 
@@ -37,17 +37,30 @@
   <ul class="alert-list">
     {% for a in alerts %}
     <li class="alert-row">
-      <div>
+      <div class="alert-level-col">
         <span class="sev-chip {{ a.severity | lower }}">{{ a.severity }}</span>
-        <div class="alert-meta" style="margin-top:6px">{{ a.ts | ago }}</div>
+        <span class="level-pill">level {{ a.rule_level or a.severity | lower }}</span>
+        <div class="alert-meta">{{ a.ts | ago }}</div>
       </div>
       <div class="alert-main">
         <div class="alert-title">{{ a.title }}</div>
         <div class="alert-meta">
           <a href="/hosts/{{ a.agent_id }}">{{ a.host or a.agent_id }}</a>
           · {{ a.category | cat_label }}
-          {% if a.entity_id %} · {{ a.entity_id }}{% endif %}
+          {% if a.entity_id %} · target <span class="mono">{{ a.entity_id }}</span>{% endif %}
           {% if a.case_id %} · <a href="/cases/{{ a.case_id }}">case #{{ a.case_id }}</a>{% endif %}
+        </div>
+        {% if a.description %}
+        <p class="alert-desc">{{ a.description }}</p>
+        {% endif %}
+        {% if a.raw %}
+        <div class="evidence-label">Evidence line</div>
+        <pre class="evidence-block">{{ a.raw }}</pre>
+        {% endif %}
+        <div class="rule-meta">
+          {% if a.rule_source == 'wazuh' %}Wazuh CTI ruleset{% elif a.rule_source == 'ioc' %}Threat intel IoC match{% else %}Built-in rule{% endif %}
+          {% if a.rule_product %} · product {{ a.rule_product }}{% endif %}
+          {% if a.rule_tags %} · tags {{ a.rule_tags }}{% endif %}
         </div>
       </div>
       <div class="alert-side">

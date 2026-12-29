@@ -114,8 +114,9 @@ def create_alert(store: Store, settings: Settings, alert: dict) -> int | None:
             )
         row = c.execute(
             "INSERT INTO alerts(ts, agent_id, tier, severity, category, source, surface, entity_id, template_key, "
-            "dedupe_key, title, description, syntax_evidence, event_score, entity_score, raw, status, case_id) "
-            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'new',%s) RETURNING id",
+            "dedupe_key, title, description, syntax_evidence, event_score, entity_score, raw, status, case_id, "
+            "rule_level, rule_source, rule_tags, rule_product) "
+            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'new',%s,%s,%s,%s,%s) RETURNING id",
             (
                 ts,
                 alert["agent_id"],
@@ -134,6 +135,10 @@ def create_alert(store: Store, settings: Settings, alert: dict) -> int | None:
                 alert.get("entity_score"),
                 redact(str(alert.get("raw") or ""), maxlen=2000),
                 case_id,
+                str(alert.get("rule_level") or "")[:24],
+                str(alert.get("rule_source") or "")[:24],
+                str(alert.get("rule_tags") or "")[:400],
+                str(alert.get("rule_product") or "")[:64],
             ),
         ).fetchone()
         alert_id = row["id"]
