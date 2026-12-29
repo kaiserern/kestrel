@@ -17,3 +17,6 @@ node_modules/
 .agents/
 skills-lock.json
 docs/assets/hero-preview.png
+
+vuln-scanner/target/
+tools/feed-builder/feed-builder

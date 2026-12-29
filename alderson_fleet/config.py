@@ -59,6 +59,7 @@ class Settings:
     node_id: str = ""
     node_url: str = ""
     state_dir: str = "/var/lib/alderson-fleet"
+    feeds_dir: str = ""
     node_stale_sec: int = 45
     wazuh_api_port: int = 0
     wazuh_jwt_secret: str = ""
@@ -91,6 +92,7 @@ class Settings:
         cfg.node_id = _env("ALDFLEET_NODE_ID", "")
         cfg.node_url = _env("ALDFLEET_NODE_URL", "")
         cfg.state_dir = _env("ALDFLEET_STATE_DIR", cfg.state_dir)
+        cfg.feeds_dir = _env("ALDFLEET_FEEDS_DIR", cfg.feeds_dir)
         cfg.node_stale_sec = int(_env("ALDFLEET_NODE_STALE_SEC", cfg.node_stale_sec))
         cfg.wazuh_api_port = int(_env("ALDFLEET_WAZUH_API_PORT", cfg.wazuh_api_port))
         cfg.wazuh_jwt_secret = _env("ALDFLEET_WAZUH_JWT_SECRET", "")

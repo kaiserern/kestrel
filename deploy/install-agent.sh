@@ -4,7 +4,8 @@
 #   sudo bash deploy/install-agent.sh \
 #        --manager-url https://fleet.office.internal \
 #        --enroll-token "<TOKEN FROM SETTINGS>" \
-#        [--host "$(hostname -s)"] [--site office]
+#        [--host "$(hostname -s)"] [--site office] \
+#        [--vuln-scanner /path/to/alderson-vuln]
 #
 # The installer only adds its own service and files. It never restarts or edits
 # any other unit, opens no listening port, and installs nothing outside its own
@@ -24,6 +25,10 @@ STATE_DIR=/var/lib/alderson-fleet
 LOG_DIR=/var/log/alderson-fleet
 UNIT="${ALDFLEET_AGENT_UNIT:-alderson-fleet-agent}.service"
 WHEELS=""
+VULN_SCANNER=""
+if [[ -x "$SRC/vuln-scanner/target/release/alderson-vuln" ]]; then
+  VULN_SCANNER="$SRC/vuln-scanner/target/release/alderson-vuln"   # built locally with cargo
+fi
 PYTHON_BIN="${PYTHON_BIN:-python3}"
 UNINSTALL=0
 NO_START=0
@@ -44,6 +49,7 @@ while [[ $# -gt 0 ]]; do
     --state-dir) STATE_DIR="$2"; shift 2;;
     --log-dir) LOG_DIR="$2"; shift 2;;
     --wheels) WHEELS="$2"; shift 2;;
+    --vuln-scanner) VULN_SCANNER="$2"; shift 2;;
     --uninstall) UNINSTALL=1; shift;;
     --purge) PURGE=1; shift;;
     --no-start) NO_START=1; shift;;
@@ -146,8 +152,17 @@ say ""
 say "[2/6] installing the agent into $PREFIX"
 install -d -m 0755 "$PREFIX"
 ( cd "$SRC" && tar --exclude=.venv --exclude=.git --exclude=__pycache__ --exclude=.pytest_cache \
-    --exclude=.env.local --exclude=.env --exclude=deploy/docker/tls --exclude='*.pyc' --exclude=docs/screens --exclude=.agents -cf - . ) | \
+    --exclude=.env.local --exclude=.env --exclude=deploy/docker/tls --exclude='*.pyc' --exclude=docs/screens --exclude=.agents \
+    --exclude=vuln-scanner/target --exclude=tools/feed-builder/feed-builder -cf - . ) | \
   ( cd "$PREFIX" && tar --no-same-owner --no-same-permissions -xf - )
+
+if [[ -n "$VULN_SCANNER" && -x "$VULN_SCANNER" ]]; then
+  install -d -m 0755 "$PREFIX/bin"
+  install -m 0755 "$VULN_SCANNER" "$PREFIX/bin/alderson-vuln"
+  say "  scanner : alderson-vuln $(basename "$VULN_SCANNER") copied to $PREFIX/bin"
+else
+  say "  scanner : alderson-vuln not provided; agent falls back to trivy"
+fi
 
 # ------------------------------------------------------------------ 3. venv
 say "[3/6] Python environment (isolated virtualenv, no system packages touched)"

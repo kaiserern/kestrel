@@ -231,6 +231,31 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
         store.execute("UPDATE agents SET last_seen_at = now() WHERE agent_id = %s", (agent["agent_id"],))
         return agent_svc.group_config(store, agent["agent_id"])
 
+    def _feeds_root():
+        # Feeds live on local disk (produced by tools/feed-builder); the directory is
+        # mounted by the operator. Nothing else is served from it.
+        return Path(settings.feeds_dir) if settings.feeds_dir else None
+
+    @app.get("/v1/vuln-feeds/manifest")
+    def vuln_feeds_manifest(agent: dict = Depends(agent_auth)):
+        base = _feeds_root()
+        path = base / "manifest.json" if base else None
+        if not path or not path.is_file():
+            return JSONResponse({"schema": 1, "feeds": []})
+        return Response(content=path.read_bytes(), media_type="application/json")
+
+    @app.get("/v1/vuln-feeds/{name}")
+    def vuln_feed_file(name: str, agent: dict = Depends(agent_auth)):
+        import re
+
+        base = _feeds_root()
+        if not base or not re.fullmatch(r"[a-z0-9][a-z0-9.-]{0,63}\.json\.gz", name):
+            raise HTTPException(status_code=404, detail="feed not found")
+        path = base / name
+        if not path.is_file():
+            raise HTTPException(status_code=404, detail="feed not found")
+        return Response(content=path.read_bytes(), media_type="application/gzip")
+
     @app.get("/v1/tasks")
     def agent_tasks(agent: dict = Depends(agent_auth)):
         store.execute("UPDATE agents SET last_seen_at = now() WHERE agent_id = %s", (agent["agent_id"],))

@@ -1,0 +1,21 @@
+[package]
+name = "alderson-vuln"
+version = "0.1.0"
+edition = "2021"
+description = "Lightweight OS package vulnerability scanner for Alderson Fleet"
+license = "Apache-2.0"
+
+[[bin]]
+name = "alderson-vuln"
+path = "src/main.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+flate2 = "1"
+
+[profile.release]
+opt-level = 2
+lto = true
+codegen-units = 1
+strip = true

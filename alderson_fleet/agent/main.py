@@ -2,8 +2,11 @@
 from __future__ import annotations
 
 import gzip
+import hashlib
 import json
 import os
+import shutil
+import subprocess
 import platform
 import signal
 import ssl
@@ -94,6 +97,14 @@ class Client:
         req = urllib.request.Request(url, headers={"User-Agent": f"alderson-fleet-agent/{__version__}"}, method="GET")
         with urllib.request.urlopen(req, timeout=10, context=self.ctx) as resp:
             return json.loads(resp.read().decode("utf-8"))
+
+    def fetch_bytes(self, path: str, timeout: float = 60.0) -> bytes:
+        url = self.cfg.manager_url.rstrip("/") + path
+        headers = {"User-Agent": f"alderson-fleet-agent/{__version__}", "X-Agent-Id": self.cfg.agent_id,
+                   "X-Agent-Secret": self.cfg.secret}
+        req = urllib.request.Request(url, headers=headers, method="GET")
+        with urllib.request.urlopen(req, timeout=timeout, context=self.ctx) as resp:
+            return resp.read()
 
     def tasks(self) -> list[dict]:
         return self._request("GET", "/v1/tasks").get("tasks") or []
@@ -525,29 +536,171 @@ class Agent:
             return False
         return _version_tuple(str(info.get("version") or "")) >= (0, 6, 7)
 
+    def _vuln_scanner_bin(self, cfg: dict) -> str:
+        """Locate the bundled alderson-vuln scanner (Rust). Empty = not installed."""
+        cand = str(cfg.get("scanner_bin") or os.environ.get("ALDERSON_VULN_BIN") or "")
+        cands = [cand] if cand else []
+        cands += ["/opt/alderson-fleet-agent/bin/alderson-vuln", "/opt/alderson-fleet/bin/alderson-vuln"]
+        found = shutil.which("alderson-vuln")
+        if found:
+            cands.append(found)
+        for path in cands:
+            if path and os.path.isfile(path) and os.access(path, os.X_OK):
+                return path
+        return ""
+
+    def _vuln_detect_bucket(self, scanner_bin: str, root: str) -> str:
+        proc = subprocess.run([scanner_bin, "detect", "--root", root], capture_output=True, text=True, timeout=30)
+        if proc.returncode != 0:
+            return ""
+        try:
+            return str((json.loads(proc.stdout or "{}") or {}).get("bucket") or "")
+        except ValueError:
+            return ""
+
+    def _vuln_feed_dir(self) -> Path:
+        return self.cfg.state_path / "feeds"
+
+    def _vuln_feed_manifest(self) -> dict:
+        """Latest feed manifest from the manager, falling back to the local copy."""
+        feeds_dir = self._vuln_feed_dir()
+        local = feeds_dir / "manifest.json"
+        try:
+            raw = self.client.fetch_bytes("/v1/vuln-feeds/manifest", timeout=15)
+            data = json.loads(raw.decode("utf-8"))
+            if isinstance(data, dict) and isinstance(data.get("feeds"), list):
+                feeds_dir.mkdir(parents=True, exist_ok=True)
+                tmp = local.with_suffix(".tmp")
+                tmp.write_bytes(raw)
+                os.replace(tmp, local)
+                return data
+        except Exception:  # noqa: BLE001 - offline: use the cached manifest
+            pass
+        try:
+            return json.loads(local.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+
+    def _vuln_ensure_feed(self, bucket: str) -> tuple[str, str]:
+        """Download + verify the feed for bucket. Returns (feed_dir, sha256) or ("", "")."""
+        feeds_dir = self._vuln_feed_dir()
+        manifest = self._vuln_feed_manifest()
+        entry = next((f for f in manifest.get("feeds") or [] if isinstance(f, dict) and f.get("bucket") == bucket), None)
+        if not entry:
+            return "", ""
+        file = str(entry.get("file") or "")
+        want = str(entry.get("sha256") or "")
+        if not file or "/" in file or not want:
+            return "", ""
+        target = feeds_dir / file
+
+        def sha_of(path: Path) -> str:
+            digest = hashlib.sha256()
+            with open(path, "rb") as fh:
+                for chunk in iter(lambda: fh.read(1 << 20), b""):
+                    digest.update(chunk)
+            return digest.hexdigest()
+
+        try:
+            if target.is_file() and sha_of(target) == want:
+                return str(feeds_dir), want
+        except OSError:
+            pass
+        try:
+            raw = self.client.fetch_bytes("/v1/vuln-feeds/" + file, timeout=120)
+        except Exception:  # noqa: BLE001
+            return "", ""
+        if hashlib.sha256(raw).hexdigest() != want:
+            return "", ""
+        feeds_dir.mkdir(parents=True, exist_ok=True)
+        tmp = target.with_suffix(".tmp")
+        tmp.write_bytes(raw)
+        os.replace(tmp, target)
+        return str(feeds_dir), want
+
+    def _run_alderson_vuln(self, scanner_bin: str, target: str, feed_dir: str) -> dict:
+        started = time.time()
+        result = {"scanner": "alderson-vuln", "scanner_version": "", "started_at": started, "finished_at": time.time(),
+                  "findings": [], "error": ""}
+        try:
+            proc = subprocess.run([scanner_bin, "scan", "--root", target, "--feed-dir", feed_dir],
+                                  capture_output=True, text=True, timeout=300)
+        except Exception as exc:  # noqa: BLE001
+            result["error"] = f"{type(exc).__name__}: {exc}"[:300]
+            return result
+        if proc.returncode != 0:
+            result["error"] = (proc.stderr or proc.stdout or "scanner failed")[-300:]
+            return result
+        try:
+            data = json.loads(proc.stdout or "{}")
+        except ValueError as exc:
+            result["error"] = f"invalid scanner json: {exc}"[:300]
+            return result
+        findings = []
+        for f in data.get("findings") or []:
+            if not isinstance(f, dict) or not f.get("cve_id") or not f.get("package"):
+                continue
+            cvss = f.get("cvss")
+            findings.append({
+                "cve_id": str(f.get("cve_id"))[:40], "package": str(f.get("package"))[:200],
+                "installed_version": str(f.get("installed_version") or "")[:120],
+                "fixed_version": str(f.get("fixed_version") or "")[:120],
+                "severity": str(f.get("severity") or "UNKNOWN").upper()[:16],
+                "cvss": cvss if isinstance(cvss, (int, float)) and cvss > 0 else None,
+                "title": str(f.get("title") or "")[:400], "scanner": "alderson-vuln",
+            })
+        result["findings"] = findings
+        result["finished_at"] = time.time()
+        return result
+
     def _run_vuln_locked(self) -> dict:
         cfg = self.group_cfg("vuln")
         target = cfg.get("target", "/")
         cache_dir = cfg.get("cache_dir", "") or ""
         skip_dirs = cfg.get("skip_dirs")
+        backend = str(cfg.get("backend") or "auto").lower()
+        scanner_bin = ""
+        bucket = ""
+        feed_dir = ""
+        feed_sha = ""
+        if backend in ("auto", "alderson", "rust"):
+            scanner_bin = self._vuln_scanner_bin(cfg)
+            if scanner_bin:
+                try:
+                    bucket = self._vuln_detect_bucket(scanner_bin, target)
+                    if bucket:
+                        feed_dir, feed_sha = self._vuln_ensure_feed(bucket)
+                except Exception as exc:  # noqa: BLE001
+                    self.log(f"vuln scanner setup error: {type(exc).__name__}: {exc}")
+        use_scanner = bool(scanner_bin and bucket and feed_dir and feed_sha)
+        cached = False
         fingerprint = ""
         result: dict | None = None
-        try:
-            fingerprint = inventory.scan_fingerprint(target=target, skip_dirs=skip_dirs, cache_dir=cache_dir)
-            result = self._load_vuln_cache(fingerprint)
-        except Exception as exc:  # noqa: BLE001
-            self.log(f"vuln cache read error: {type(exc).__name__}: {exc}")
-        cached = result is not None
-        if not cached:
-            result = inventory.run_trivy_scan(
-                target=target,
-                timeout=int(cfg.get("timeout_sec") or 900),
-                cache_dir=cache_dir,
-                skip_dirs=skip_dirs,
-                cpu_quota=str(cfg.get("cpu_quota", "50%") or ""),
-            )
-            if fingerprint and not result.get("error"):
-                self._save_vuln_cache(fingerprint, result)
+        if backend in ("alderson", "rust") and not use_scanner:
+            result = {"scanner": "alderson-vuln", "scanner_version": "", "started_at": time.time(),
+                      "finished_at": time.time(), "findings": [],
+                      "error": f"alderson-vuln unavailable (bin={bool(scanner_bin)} bucket={bucket or '-'} feed={bool(feed_sha)})"}
+        else:
+            try:
+                base_fp = inventory.scan_fingerprint(target=target, skip_dirs=skip_dirs, cache_dir=cache_dir)
+                fingerprint = hashlib.sha256((feed_sha + "|" + base_fp).encode()).hexdigest() if use_scanner else base_fp
+                result = self._load_vuln_cache(fingerprint)
+            except Exception as exc:  # noqa: BLE001
+                self.log(f"vuln cache read error: {type(exc).__name__}: {exc}")
+            cached = result is not None
+            if not cached:
+                if use_scanner:
+                    result = self._run_alderson_vuln(scanner_bin, target, feed_dir)
+                else:
+                    result = inventory.run_trivy_scan(
+                        target=target,
+                        timeout=int(cfg.get("timeout_sec") or 900),
+                        cache_dir=cache_dir,
+                        skip_dirs=skip_dirs,
+                        cpu_quota=str(cfg.get("cpu_quota", "50%") or ""),
+                    )
+                if fingerprint and not result.get("error"):
+                    self._save_vuln_cache(fingerprint, result)
         findings = result.get("findings") or []
         sev_counts: dict[str, int] = {}
         for f in findings:
@@ -558,7 +711,7 @@ class Agent:
             "scanner": result.get("scanner") or "trivy", "scanner_version": result.get("scanner_version") or "",
             "error": result.get("error") or "", "total_findings": len(findings), "severity_counts": sev_counts,
         }
-        # Same packages and DB snapshot as last scan: nothing to recompute. The manager
+        # Same packages and DB/feed snapshot as last scan: nothing to recompute. The manager
         # only needs the scan timestamp refreshed, so it accepts a compact body for it.
         compact = cached and self._manager_supports_cached_reports()
         if compact:
@@ -577,7 +730,7 @@ class Agent:
         if result.get("error"):
             self.log(f"vuln scan error: {result['error'][:160]}")
         self.log(f"vuln scan: findings={len(findings)} chunks={len(chunks)} cached={cached} "
-                 f"error={result.get('error') or '-'}")
+                 f"backend={'alderson-vuln' if use_scanner else 'trivy'} error={result.get('error') or '-'}")
         return {"findings": len(findings), "error": result.get("error", ""), "cached": cached}
 
     # ---------------------------------------------------------------- tasks
