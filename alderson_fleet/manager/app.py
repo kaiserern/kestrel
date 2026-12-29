@@ -361,7 +361,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
     @app.get("/login", response_class=HTMLResponse)
     def login_page(request: Request, next: str = "/fleet"):
         pre = security.token(16)
-        resp = templates.TemplateResponse(request, "login.html", {"error": request.query_params.get("e", ""), "next": next, "precsrf": pre})
+        resp = templates.TemplateResponse(request, "login.html", {"error": request.query_params.get("e", ""), "next": next, "precsrf": pre, "version": __version__})
         resp.set_cookie("alfleet_precsrf", pre, max_age=600, httponly=True, samesite="lax", secure=settings.cookie_secure)
         return resp
 
