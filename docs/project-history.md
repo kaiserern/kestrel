@@ -453,6 +453,11 @@ each CTI snapshot refresh.
 - Settings, case, alert, server and compliance pages inherit the warm palette and rounded panel system; mobile chart overflow fixed.
 - Functional behavior unchanged; full suite still **242 passed** on this host.
 
+### v0.11.1 — CSS cache-bust for the new shell
+
+- Stylesheet links now include the release version (`console.css?v=...`) so mobile/desktop browsers do not keep the pre-redesign stylesheet cached; login context carries the version for the same query string.
+- Mobile navigation spacing tightened and the desktop-only `⌘K` hint hidden on phones. Full suite remains **242 passed**.
+
 ---
 
 *Sources: git history of `kaiserern/alderson-fleet` through v0.9.0 (following `c1114b5`),
