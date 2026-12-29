@@ -164,14 +164,15 @@ pub fn read_apk(root: &str) -> Option<Vec<Package>> {
             origin.clear();
             continue;
         }
-        if line.len() < 2 {
+        let bytes = line.as_bytes();
+        if bytes.len() < 2 || bytes[1] != b':' {
             continue;
         }
-        match &line[..2] {
-            "P:" => name = line[2..].to_string(),
-            "V:" => version = line[2..].to_string(),
-            "A:" => arch = line[2..].to_string(),
-            "o:" => origin = line[2..].to_string(),
+        match bytes[0] {
+            b'P' => name = line[2..].to_string(),
+            b'V' => version = line[2..].to_string(),
+            b'A' => arch = line[2..].to_string(),
+            b'o' => origin = line[2..].to_string(),
             _ => {}
         }
     }

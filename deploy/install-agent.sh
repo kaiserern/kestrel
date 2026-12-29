@@ -26,9 +26,6 @@ LOG_DIR=/var/log/alderson-fleet
 UNIT="${ALDFLEET_AGENT_UNIT:-alderson-fleet-agent}.service"
 WHEELS=""
 VULN_SCANNER=""
-if [[ -x "$SRC/vuln-scanner/target/release/alderson-vuln" ]]; then
-  VULN_SCANNER="$SRC/vuln-scanner/target/release/alderson-vuln"   # built locally with cargo
-fi
 PYTHON_BIN="${PYTHON_BIN:-python3}"
 UNINSTALL=0
 NO_START=0
@@ -58,6 +55,10 @@ while [[ $# -gt 0 ]]; do
     *) echo "unknown argument: $1" >&2; exit 2;;
   esac
 done
+
+if [[ -z "$VULN_SCANNER" && -x "$SRC/vuln-scanner/target/release/alderson-vuln" ]]; then
+  VULN_SCANNER="$SRC/vuln-scanner/target/release/alderson-vuln"   # built locally with cargo
+fi
 
 if [[ "$(id -u)" -ne 0 ]]; then echo "run as root (sudo)" >&2; exit 1; fi
 if ! command -v systemctl >/dev/null; then echo "systemd is required" >&2; exit 1; fi

@@ -55,13 +55,13 @@ type vulnInfo struct {
 }
 
 type feed struct {
-	Schema  int                  `json:"schema"`
-	Bucket  string               `json:"bucket"`
-	Engine  string               `json:"engine"`
-	Release string               `json:"release,omitempty"`
-	BuiltAt string               `json:"built_at"`
-	Pkgs    map[string][]entry   `json:"pkgs"`
-	Vulns   map[string]vulnInfo  `json:"vulns"`
+	Schema  int                 `json:"schema"`
+	Bucket  string              `json:"bucket"`
+	Engine  string              `json:"engine"`
+	Release string              `json:"release,omitempty"`
+	BuiltAt string              `json:"built_at"`
+	Pkgs    map[string][]entry  `json:"pkgs"`
+	Vulns   map[string]vulnInfo `json:"vulns"`
 }
 
 type feedMeta struct {
@@ -269,7 +269,7 @@ var genericSuffix = regexp.MustCompile(`__\d+$`)
 // normalise turns a raw advisory JSON into feed entries. For simple buckets
 // (one advisory per bucket key) it emits one entry; Entries arrays (rocky,
 // oracle) keep their per-arch entries.
-func normalise(vulnID string, raw rawAdvisory) []entry {
+func normalise(vulnID, engine string, raw rawAdvisory) []entry {
 	if len(raw.Entries) == 0 {
 		e := entry{I: vulnID, F: raw.FixedVersion, AV: raw.AffectedVersion}
 		if raw.Severity != nil && *raw.Severity > 0 {
@@ -285,6 +285,11 @@ func normalise(vulnID string, raw rawAdvisory) []entry {
 	}
 	out := make([]entry, 0, len(raw.Entries))
 	for _, re := range raw.Entries {
+		// Trivy checks slices.Contains(entry.Arches, pkg.Arch) for Rocky/Oracle
+		// entries, so an entry without arches never matches; drop it here.
+		if (engine == "rocky" || engine == "oracle") && len(re.Arches) == 0 {
+			continue
+		}
 		fixed := re.FixedVersion
 		e := entry{I: vulnID, F: fixed, A: re.Arches}
 		if re.Severity != nil && *re.Severity > 0 {
@@ -327,7 +332,7 @@ func (b *builder) buildSimple(bucket, key, engine, release, source string) (*fee
 			if err := json.Unmarshal(raw, &adv); err != nil {
 				return fmt.Errorf("pkg %q vuln %q: %w", pkgName, vid, err)
 			}
-			for _, e := range normalise(string(vid), adv) {
+			for _, e := range normalise(string(vid), engine, adv) {
 				list = append(list, e)
 				ids[e.I] = true
 			}

@@ -350,14 +350,7 @@ fn next_token(r: &mut ApkReader, token_type: Tok) -> Tok {
 }
 
 fn get_token(r: &mut ApkReader, mut token_type: Tok) -> (i32, Tok) {
-    let (c, eof) = r.read();
-    if eof {
-        // Go continues with rune 0 and EOF; the digit branch reads nothing, unread fails,
-        // then Peek(1) at EOF yields tokenEnd.
-        if r.peek(1).is_none() {
-            return (0, Tok::End);
-        }
-    }
+    let (c, _eof) = r.read();
     let mut value: i32 = 0;
     let mut nt = Tok::Invalid;
     match token_type {

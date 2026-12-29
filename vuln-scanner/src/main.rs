@@ -205,6 +205,9 @@ fn scan_engine(engine: &str, feed: &Feed, pkgs: &[pkg::Package]) -> Vec<Finding>
         // advisories count, optional AffectedVersion lower bound.
         "apk" => {
             for p in pkgs {
+                if !ver::apk_valid(&p.src_version) {
+                    continue;
+                }
                 for e in entries(feed, &p.src_name) {
                     if !e.av.is_empty() && ver::apk_cmp(&e.av, &p.src_version) > 0 {
                         continue;
@@ -225,6 +228,9 @@ fn scan_engine(engine: &str, feed: &Feed, pkgs: &[pkg::Package]) -> Vec<Finding>
         // Wolfi / Chainguard / MinimOS: apk versions, fixed advisories only.
         "apk-fixed" => {
             for p in pkgs {
+                if !ver::apk_valid(&p.version) {
+                    continue;
+                }
                 for e in entries(feed, &p.src_name) {
                     if e.f.is_empty() || !ver::apk_valid(&e.f) {
                         continue;

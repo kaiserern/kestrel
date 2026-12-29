@@ -41,8 +41,9 @@ Rust scanner is not installed or has no feed for the host's distro.
    - runs `alderson-vuln scan --root <target> --feed-dir <state_dir>/feeds`,
    - caches the report keyed by feed sha256 + package list (the usual compact
      cached report keeps the daily scan at ~0.8 s).
-   `vuln.backend` can be `auto` (scanner when available, else trivy),
-   `alderson` (scanner only) or `trivy`.
+   `vuln.backend` can be `auto` (scanner when available, else trivy; if the
+   scanner run itself fails the agent retries with trivy), `alderson` (scanner
+   only) or `trivy`.
 
 ## Building and deploying
 

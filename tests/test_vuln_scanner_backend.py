@@ -134,7 +134,6 @@ def test_manager_serves_feeds_and_manifest(store, settings, tmp_path):
         {"bucket": "ubuntu 24.04", "file": "ubuntu-24.04.json.gz", "sha256": "x"}]}))
     (feeds / "ubuntu-24.04.json.gz").write_bytes(b"GZ")
     test_settings = replace(settings, feeds_dir=str(feeds))
-    app = agent_main  # noqa: F841 - keep imports tidy
     from alderson_fleet.manager.app import create_app
 
     tok = agent_svc.create_enroll_token(store, created_by="t")
@@ -163,3 +162,63 @@ def test_manager_feed_endpoints_empty_when_not_configured(store, settings):
     res = client.get("/v1/vuln-feeds/manifest", headers=headers)
     assert res.status_code == 200 and res.json()["feeds"] == []
     assert client.get("/v1/vuln-feeds/ubuntu-24.04.json.gz", headers=headers).status_code == 404
+
+
+def test_agent_auto_falls_back_when_scanner_scan_fails(tmp_path, monkeypatch):
+    agent = _agent(tmp_path)
+    monkeypatch.setattr(agent_main.Agent, "_vuln_scanner_bin", lambda self, cfg: "/fake/alderson-vuln")
+    monkeypatch.setattr(agent_main.Agent, "_vuln_detect_bucket", lambda self, b, r: "ubuntu 24.04")
+    monkeypatch.setattr(agent_main.Agent, "_vuln_ensure_feed", lambda self, bucket: ("/tmp/feeds", "feedsha"))
+    monkeypatch.setattr(agent_main.Agent, "_manager_supports_cached_reports", lambda self: True)
+    monkeypatch.setattr(inventory, "scan_fingerprint", lambda **kw: "")
+
+    class Fail:
+        returncode = 1
+        stdout = ""
+        stderr = "scanner exploded"
+
+    monkeypatch.setattr(agent_main.subprocess, "run", lambda cmd, **kw: Fail())
+    monkeypatch.setattr(inventory, "run_trivy_scan", lambda **kw: {
+        "findings": [{"cve_id": "CVE-1", "package": "bash", "severity": "LOW"}], "error": "",
+        "started_at": 1, "finished_at": 2, "scanner": "trivy", "scanner_version": "0.77.0"})
+    out = agent.run_vuln()
+    assert out["findings"] == 1 and out["error"] == ""
+    assert _payloads(agent)[0]["scanner"] == "trivy"
+
+
+def test_agent_forced_alderson_scan_failure_does_not_fallback(tmp_path, monkeypatch):
+    agent = _agent(tmp_path, {"backend": "alderson"})
+    monkeypatch.setattr(agent_main.Agent, "_vuln_scanner_bin", lambda self, cfg: "/fake/alderson-vuln")
+    monkeypatch.setattr(agent_main.Agent, "_vuln_detect_bucket", lambda self, b, r: "ubuntu 24.04")
+    monkeypatch.setattr(agent_main.Agent, "_vuln_ensure_feed", lambda self, bucket: ("/tmp/feeds", "feedsha"))
+    monkeypatch.setattr(inventory, "scan_fingerprint", lambda **kw: "")
+    used = {"trivy": 0}
+    monkeypatch.setattr(inventory, "run_trivy_scan", lambda **kw: used.__setitem__("trivy", 1))
+
+    class Fail:
+        returncode = 1
+        stdout = ""
+        stderr = "boom"
+
+    monkeypatch.setattr(agent_main.subprocess, "run", lambda cmd, **kw: Fail())
+    out = agent.run_vuln()
+    assert "boom" in out["error"] and used["trivy"] == 0
+
+
+def test_agent_scanner_skips_cache_for_non_root_target(tmp_path, monkeypatch):
+    agent = _agent(tmp_path, {"target": "/tmp/some-rootfs"})
+    monkeypatch.setattr(agent_main.Agent, "_vuln_scanner_bin", lambda self, cfg: "/fake/alderson-vuln")
+    monkeypatch.setattr(agent_main.Agent, "_vuln_detect_bucket", lambda self, b, r: "ubuntu 24.04")
+    monkeypatch.setattr(agent_main.Agent, "_vuln_ensure_feed", lambda self, bucket: ("/tmp/feeds", "feedsha"))
+    monkeypatch.setattr(inventory, "scan_fingerprint", lambda **kw: (_ for _ in ()).throw(AssertionError("must not hash host packages")))
+    monkeypatch.setattr(agent_main.Agent, "_load_vuln_cache", lambda self, fp: (_ for _ in ()).throw(AssertionError("must not read cache")))
+    monkeypatch.setattr(agent_main.Agent, "_save_vuln_cache", lambda self, fp, res: (_ for _ in ()).throw(AssertionError("must not write cache")))
+
+    class Ok:
+        returncode = 0
+        stdout = '{"schema": 1, "findings": [{"cve_id": "CVE-9", "package": "bash", "severity": "LOW"}]}'
+        stderr = ""
+
+    monkeypatch.setattr(agent_main.subprocess, "run", lambda cmd, **kw: Ok())
+    out = agent.run_vuln()
+    assert out["findings"] == 1 and out["cached"] is False

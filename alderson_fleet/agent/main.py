@@ -681,16 +681,33 @@ class Agent:
                       "finished_at": time.time(), "findings": [],
                       "error": f"alderson-vuln unavailable (bin={bool(scanner_bin)} bucket={bucket or '-'} feed={bool(feed_sha)})"}
         else:
+            # The scanner fingerprint hashes the host's package list; for a non-root
+            # vuln.target that package list does not describe the target rootfs, so a
+            # cached result could be stale. Skip the cache in that case.
+            cacheable = not (use_scanner and target != "/")
             try:
-                base_fp = inventory.scan_fingerprint(target=target, skip_dirs=skip_dirs, cache_dir=cache_dir)
-                fingerprint = hashlib.sha256((feed_sha + "|" + base_fp).encode()).hexdigest() if use_scanner else base_fp
-                result = self._load_vuln_cache(fingerprint)
+                if cacheable:
+                    base_fp = inventory.scan_fingerprint(target=target, skip_dirs=skip_dirs, cache_dir=cache_dir)
+                    fingerprint = hashlib.sha256((feed_sha + "|" + base_fp).encode()).hexdigest() if use_scanner else base_fp
+                    result = self._load_vuln_cache(fingerprint)
             except Exception as exc:  # noqa: BLE001
                 self.log(f"vuln cache read error: {type(exc).__name__}: {exc}")
             cached = result is not None
             if not cached:
                 if use_scanner:
                     result = self._run_alderson_vuln(scanner_bin, target, feed_dir)
+                    if result.get("error") and backend == "auto":
+                        # auto: a broken scanner run must not hide findings trivy can produce
+                        fallback = inventory.run_trivy_scan(
+                            target=target,
+                            timeout=int(cfg.get("timeout_sec") or 900),
+                            cache_dir=cache_dir,
+                            skip_dirs=skip_dirs,
+                            cpu_quota=str(cfg.get("cpu_quota", "50%") or ""),
+                        )
+                        if not fallback.get("error"):
+                            self.log(f"vuln scanner failed ({result.get('error', '')[:120]}), fell back to trivy")
+                            result = fallback
                 else:
                     result = inventory.run_trivy_scan(
                         target=target,
