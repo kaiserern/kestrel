@@ -123,6 +123,15 @@ def main() -> int:
         det = r.get("detection") or {}
         condition = str(det.get("condition") or "")
         selections = {k: v for k, v in det.items() if k != "condition"}
+        category = CATEGORY_MAP.get(product, product.replace("windows-", "") or "audit")
+        if product == "linux":
+            low = f"{title} {desc}".lower()
+            if any(w in low for w in ("ssh", "login", "authentication", "password")):
+                category = "auth"
+            elif any(w in low for w in ("kernel", "module", "lkm")):
+                category = "kernel"
+            else:
+                category = "system"
         entry = {
             "id": "wz_" + str(r["id"]),
             "wazuh_id": str(r["id"]),
@@ -130,7 +139,7 @@ def main() -> int:
             "description": desc[:4000],
             "severity": SEVERITY_MAP.get(level, "MEDIUM"),
             "level": level,
-            "category": CATEGORY_MAP.get(product, product.replace("windows-", "") or "audit"),
+            "category": category,
             "product": product,
             "source": "wazuh",
             "enabled": bool(r.get("enabled", True)) and product in SUPPORTED_PRODUCTS,

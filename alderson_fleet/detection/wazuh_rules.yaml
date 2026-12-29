@@ -8348,7 +8348,7 @@ rules:
     description: Detects loading of a kernel module through insmod, modprobe or kmod, reported by Sysmon for Linux (EventID 1). Loadable kernel modules run in ring 0 and are used by rootkits (e.g. Diamorphine, Reptile) for stealth and persistence. This is a process-execution signal that complements the syslog kernel-taint / unsigned module rule, catching the load action itself. Baseline expected driver/module loads and alert on the unexpected.
     severity: MEDIUM
     level: medium
-    category: audit
+    category: kernel
     product: linux
     source: wazuh
     enabled: true
@@ -9665,7 +9665,7 @@ rules:
     description: Detects a successful SSH login as root using password authentication. Direct root SSH access via password bypasses key-based authentication best practices and is a common indicator of credential compromise, brute-force success, or unauthorized administrative access. Root access grants full system control, making this event high-priority for investigation even when it appears legitimate.
     severity: MEDIUM
     level: medium
-    category: audit
+    category: auth
     product: linux
     source: wazuh
     enabled: true
@@ -11143,7 +11143,7 @@ rules:
     description: 'Detects an SSH connection that sshd closes, resets or times out before the client authenticates, from a peer address: a port scan or banner grab of the SSH service, a client that disconnects after trying a user that does not exist, or a password-guessing run that gives up. A burst of these findings from one address is how an SSH scan or brute force shows on the target.'
     severity: LOW
     level: low
-    category: audit
+    category: auth
     product: linux
     source: wazuh
     enabled: true
@@ -11287,7 +11287,7 @@ rules:
     description: 'Detects a Fail2Ban Ban action (event.action ip-blocked, decoder/fail2ban/0): a jail counted enough failures from one source address within its find time and blocked that address. On the sshd jail and other login jails these failures are authentication failures, so a ban shows a brute-force or password-guessing attempt against a service on this host. The jail name is in rule.name and the banned address in source.ip.'
     severity: MEDIUM
     level: medium
-    category: audit
+    category: auth
     product: linux
     source: wazuh
     enabled: true
@@ -12955,7 +12955,7 @@ rules:
     description: Detects creation of, or writes to, an SSH authorized_keys file, reported by Sysmon for Linux as a file event (EventID 11/23) on a path ending in .ssh/authorized_keys, or as a process command line that appends to it (echo/tee/cat >> ~/.ssh/authorized_keys). Adding an attacker-controlled public key to authorized_keys is a durable, credential-less SSH persistence and lateral-movement technique.
     severity: HIGH
     level: high
-    category: audit
+    category: auth
     product: linux
     source: wazuh
     enabled: true
@@ -13812,7 +13812,7 @@ rules:
     description: Detects any unsigned or improperly signed Linux Loadable Kernel Module (LKM) whose loading caused a kernel verification failure and tainted the kernel, as reported in the kernel ring buffer via syslog. This pattern is a strong indicator of rootkit deployment or persistence via a malicious kernel module (e.g. Diamorphine, Reptile, Necro). Legitimate out-of-tree drivers (e.g. proprietary GPU or VPN drivers) may also produce these messages but are expected to be known and stable in the environment.
     severity: HIGH
     level: high
-    category: audit
+    category: kernel
     product: linux
     source: wazuh
     enabled: true
@@ -14320,7 +14320,7 @@ rules:
     description: Detects a PHP-FPM worker (child) process of a pool that ended on a crash signal (SIGSEGV, SIGBUS, SIGILL, SIGFPE or SIGABRT), as logged by the PHP-FPM master. A crashing worker drops the request it was serving, and repeated crashes can take the site down. A request crafted to trigger a memory bug in PHP or an extension produces exactly this event, so a crash is worth checking against the web requests of that moment.
     severity: MEDIUM
     level: medium
-    category: audit
+    category: system
     product: linux
     source: wazuh
     enabled: true
@@ -16315,7 +16315,7 @@ rules:
     description: Detects creation of a scheduled-job entry used for persistence - a file written under a cron directory (/etc/cron*, /var/spool/cron, /etc/cron.d) or a systemd timer, reported by Sysmon for Linux (EventID 11), or a process invoking crontab/at to install a job. Scheduled jobs are a common Linux persistence and privilege-execution mechanism.
     severity: MEDIUM
     level: medium
-    category: audit
+    category: system
     product: linux
     source: wazuh
     enabled: true
@@ -19155,7 +19155,7 @@ rules:
     description: Detects an AppArmor profile denying an operation of a confined process (kernel audit type 1400, apparmor="DENIED"). The denial means the policy worked and blocked the action. The rule tags the event for investigation and correlation, for example repeated denials for one profile or a denied write by an unexpected process. It raises no alert on its own.
     severity: LOW
     level: informational
-    category: audit
+    category: kernel
     product: linux
     source: wazuh
     enabled: true
@@ -19277,7 +19277,7 @@ rules:
     description: Detects execution of a Linux reverse/interactive shell one-liner as reported by Sysmon for Linux (EventID 1). Patterns include bash/sh with /dev/tcp or /dev/udp redirection, `bash -i`, netcat with command execution (`nc -e`, `ncat -e`), mkfifo backpipes, and python/perl/ruby/php/socat socket-to-shell payloads. Reverse shells give an attacker interactive remote control and are a common post-exploitation and C2 primitive. Requires Sysmon for Linux (process command lines are not present in plain auth syslog).
     severity: HIGH
     level: high
-    category: audit
+    category: system
     product: linux
     source: wazuh
     enabled: true
@@ -20698,7 +20698,7 @@ rules:
     description: Detects a netcat process listening for connections (nc, ncat, netcat, nc.openbsd or nc.traditional with a short option group that holds l, such as -l, -lp or -nlvp, or with --listen) in the output of a command the Wazuh agent runs on a schedule with the command wodle, such as the process list of the Wazuh proof-of-concept guide ('ps -e -o pid,uname,command'). A netcat listener is a common bind shell or an unauthorized service. The output is matched as text, line by line.
     severity: MEDIUM
     level: medium
-    category: audit
+    category: system
     product: linux
     source: wazuh
     enabled: true

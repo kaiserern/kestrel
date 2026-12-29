@@ -499,6 +499,7 @@ def detect_event(settings: Settings, agent_id: str, event: dict) -> list[dict]:
             "user.name": fields.get("user") or fields.get("actor") or "",
             "user.target.name": fields.get("runas") or fields.get("user") or "",
             "source.ip": fields.get("src_ip") or "",
+            "source.address": fields.get("src_ip") or "",
             "destination.port": fields.get("port") or "",
             "file.path": fields.get("path") or "",
             "url.original": fields.get("path") or "",
@@ -533,7 +534,7 @@ def detect_event(settings: Settings, agent_id: str, event: dict) -> list[dict]:
                     continue
             entity = str(ctx.get(rule["entity_field"], "") or "") if rule["entity_field"] else ""
             if not entity and rule.get("source") == "wazuh":
-                entity = str(ctx.get("user.name") or ctx.get("source.ip") or ctx.get("file.path")
+                entity = str(ctx.get("source.ip") or ctx.get("file.path") or ctx.get("user.name")
                              or ctx.get("host.name") or "")
             entity = entity or str(event.get("entity_id") or "")
             title = _fmt_template(rule["title"], ctx).strip()[:200]
