@@ -439,6 +439,14 @@ Smaller maintenance items: keep `docs/install.md` migration wording and stale
 counts in sync, add a live Teams webhook test, and re-run the Wazuh importer on
 each CTI snapshot refresh.
 
+## 8. v0.10.0 — Signal Desk and optional AI analyst
+
+- Dashboard visual layer replaced with the Signal Desk composition: left rail, "What needs a decision?" brief, priority review queue, sites/pulse/assurance band, top alert sources and most-alerted servers.
+- New optional AI analyst: Settings toggle (default off), core/extended profiles, 13-role catalog with honest AI vs deterministic engine mapping, bounded graph run, `ai_runs`/`ai_steps`, case-page guidance card and polling, no tools or server changes.
+- Read-only playbooks for all alert categories plus generic fallback; category mapping covers auth, http, fim/integrity, vulnerability, ioc, correlation, kernel, audit, firewall/fail2ban, ids/runtime.
+- Wazuh-Autopilot concept port documented in `docs/wazuh-autopilot-port.md`; MIT notice in `THIRD_PARTY_NOTICES.md`; active-response/policy/executor/swarm/MCP/React intentionally excluded.
+- Full suite at v0.10.0 (after adding AI analyst + UI tests): **242 passed** on this host (`pytest -q`, test PostgreSQL).
+
 ---
 
 *Sources: git history of `kaiserern/alderson-fleet` through v0.9.0 (following `c1114b5`),
