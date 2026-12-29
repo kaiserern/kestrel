@@ -405,6 +405,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
             "error": request.query_params.get("error", ""),
             "path": request.url.path,
             "today": utcnow().strftime("%A, %d %B %Y"),
+            "ai_on": str(store.get_meta("ai_enabled", "0") or "0").lower() in ("1", "true", "yes", "on"),
             "nav_open_high": int(store.scalar(
                 "SELECT count(*) FROM alerts WHERE status = 'new' AND severity IN ('CRITICAL', 'HIGH')") or 0),
         }
@@ -498,6 +499,8 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
             "WHERE a.status = 'new' ORDER BY CASE a.severity WHEN 'CRITICAL' THEN 0 WHEN 'HIGH' THEN 1 "
             "WHEN 'MEDIUM' THEN 2 ELSE 3 END, a.ts DESC LIMIT 5"
         )
+        open_cases = int(store.scalar("SELECT count(*) FROM cases WHERE status = 'open'") or 0)
+        total_cases = int(store.scalar("SELECT count(*) FROM cases") or 0)
         cur_hour = store.scalar("SELECT date_trunc('hour', now())")
         raw_hours = {r["h"]: int(r["n"]) for r in store.query(
             "SELECT date_trunc('hour', ts) AS h, count(*) AS n FROM alerts "
@@ -505,6 +508,32 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
         hourly = [{"label": (cur_hour - timedelta(hours=i)).strftime("%H"),
                    "n": raw_hours.get(cur_hour - timedelta(hours=i), 0)} for i in range(23, -1, -1)]
         hourly_max = max([b["n"] for b in hourly] or [0]) or 1
+        raw_case_hours = {r["h"]: int(r["n"]) for r in store.query(
+            "SELECT date_trunc('hour', ts) AS h, count(*) AS n FROM cases "
+            "WHERE ts > now() - interval '24 hours' GROUP BY 1")}
+        case_series = [raw_case_hours.get(cur_hour - timedelta(hours=i), 0) for i in range(23, -1, -1)]
+        alert_series = [b["n"] for b in hourly]
+        chart_max = max([1] + alert_series + case_series)
+        chart_axis_max = max(1, int(((chart_max * 1.12) + 0.999)))
+
+        def _chart_path(values):
+            points = []
+            for i, value in enumerate(values):
+                x = round(i * 1000 / 23, 1)
+                y = round(186 - (value / chart_axis_max) * 156, 1)
+                points.append(f"{x},{y}")
+            return "M " + " L ".join(points)
+        chart = {
+            "max": chart_axis_max,
+            "alerts_path": _chart_path(alert_series),
+            "cases_path": _chart_path(case_series),
+            "alerts_area": _chart_path(alert_series) + " L 1000,186 L 0,186 Z",
+            "alerts_24h": summary["alerts_24h"],
+            "cases_24h": sum(case_series),
+            "peak": max(alert_series or [0]),
+            "labels": [hourly[0]["label"] + ":00", hourly[6]["label"] + ":00", hourly[12]["label"] + ":00",
+                       hourly[18]["label"] + ":00", "now"],
+        }
         events_24h = int(store.scalar("SELECT count(*) FROM events WHERE ts > now() - interval '24 hours'") or 0)
         sca = store.query_one(
             "SELECT coalesce(sum(passed), 0) AS passed, coalesce(sum(failed), 0) AS failed, "
@@ -608,6 +637,9 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
                 "sev_new": sev_new,
                 "queue_alerts": queue_alerts,
                 "site_board": site_board,
+                "open_cases": open_cases,
+                "total_cases": total_cases,
+                "chart": chart,
                 "hourly": hourly,
                 "hourly_max": hourly_max,
                 "events_24h": events_24h,

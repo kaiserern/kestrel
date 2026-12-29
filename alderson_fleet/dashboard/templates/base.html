@@ -8,63 +8,95 @@
   <link rel="stylesheet" href="/static/console.css">
 </head>
 <body class="app">
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-grid" viewBox="0 0 16 16"><rect x="2" y="2" width="5" height="5" rx="1"/><rect x="9" y="2" width="5" height="5" rx="1"/><rect x="2" y="9" width="5" height="5" rx="1"/><rect x="9" y="9" width="5" height="5" rx="1"/></symbol>
+    <symbol id="i-bell" viewBox="0 0 16 16"><path d="M8 2a4 4 0 0 0-4 4v3l-1 1h10l-1-1V6a4 4 0 0 0-4-4z"/><path d="M6.5 13a1.5 1.5 0 0 0 3 0"/></symbol>
+    <symbol id="i-fold" viewBox="0 0 16 16"><path d="M2 4h5l1.5 2H14v7H2z"/><path d="M2 6h12"/></symbol>
+    <symbol id="i-server" viewBox="0 0 16 16"><rect x="2" y="2.5" width="12" height="5" rx="1"/><rect x="2" y="9" width="12" height="5" rx="1"/><path d="M4.5 5h.01M4.5 11.5h.01"/></symbol>
+    <symbol id="i-ai" viewBox="0 0 16 16"><path d="M8 1.5l1.8 4.7L14.5 8l-4.7 1.8L8 14.5l-1.8-4.7L1.5 8l4.7-1.8z"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 16 16"><path d="M8 1.8l5 1.8v4c0 3.2-2.1 5.5-5 6.6-2.9-1.1-5-3.4-5-6.6V3.6z"/><path d="M5.5 8l1.8 1.8 3.3-3.5"/></symbol>
+    <symbol id="i-list" viewBox="0 0 16 16"><path d="M5 3.5h9M5 8h9M5 12.5h9M2 3.5h.01M2 8h.01M2 12.5h.01"/></symbol>
+    <symbol id="i-gear" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.8v1.7M8 12.5v1.7M1.8 8h1.7M12.5 8h1.7M3.6 3.6l1.2 1.2M11.2 11.2l1.2 1.2M12.4 3.6l-1.2 1.2M4.8 11.2l-1.2 1.2"/></symbol>
+    <symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.2"/><path d="M10.2 10.2L14 14"/></symbol>
+  </svg>
   <aside class="rail">
     <a class="brand" href="/fleet" aria-label="Alderson Fleet home">
-      <span class="brand-mark" aria-hidden="true"><i></i></span>
+      <span class="brand-mark" aria-hidden="true"></span>
       <span class="brand-text">
-        <span class="brand-name">Alderson</span>
-        <span class="brand-sub">Fleet · security desk</span>
+        <span class="brand-name">Alderson Fleet</span>
+        <span class="brand-sub">Security Ops · Read-only</span>
       </span>
     </a>
     <div class="site-switch" aria-label="Current site">
-      <span class="lbl">Viewing</span>
       <div class="site-btn"><span>{{ settings.site }}</span><span>{{ settings.tenant }}</span></div>
     </div>
     <nav class="nav" aria-label="Main">
       <div class="nav-group">
-        <span class="nav-label">Monitor</span>
-        <a href="/fleet" class="nav-item {% if path.startswith('/fleet') or path.startswith('/hosts') %}active{% endif %}">Overview</a>
-        <a href="/agents" class="nav-item {% if path.startswith('/agents') %}active{% endif %}">Servers</a>
-        <a href="/alerts" class="nav-item {% if path.startswith('/alerts') %}active{% endif %}"{% if nav_open_high %} title="{{ nav_open_high }} open critical or high alerts waiting for a decision"{% endif %}>Alerts{% if nav_open_high %}<span class="count hot" aria-label="{{ nav_open_high }} open critical or high alerts">{{ nav_open_high }}</span>{% endif %}</a>
-        <a href="/cases" class="nav-item {% if path.startswith('/cases') %}active{% endif %}">Cases</a>
+        <span class="nav-label">Overview</span>
+        <a href="/fleet" class="nav-item {% if path.startswith('/fleet') or path.startswith('/hosts') %}active{% endif %}"><svg class="nav-icon" aria-hidden="true"><use href="#i-grid"/></svg>Command Center</a>
+      </div>
+      <div class="nav-group">
+        <span class="nav-label">Operations</span>
+        <a href="/alerts" class="nav-item {% if path.startswith('/alerts') %}active{% endif %}"{% if nav_open_high %} title="{{ nav_open_high }} open critical or high alerts waiting for a decision"{% endif %}><svg class="nav-icon" aria-hidden="true"><use href="#i-bell"/></svg>Alerts{% if nav_open_high %}<span class="count hot" aria-label="{{ nav_open_high }} open critical or high alerts">{{ nav_open_high }}</span>{% endif %}</a>
+        <a href="/cases" class="nav-item {% if path.startswith('/cases') %}active{% endif %}"><svg class="nav-icon" aria-hidden="true"><use href="#i-fold"/></svg>Cases</a>
+        <a href="/agents" class="nav-item {% if path.startswith('/agents') %}active{% endif %}"><svg class="nav-icon" aria-hidden="true"><use href="#i-server"/></svg>Servers</a>
+      </div>
+      <div class="nav-group">
+        <span class="nav-label">AI Analyst</span>
+        <a href="/settings#ai-analyst" class="nav-item"><svg class="nav-icon" aria-hidden="true"><use href="#i-ai"/></svg>AI Settings{% if ai_on %}<span class="count ai">on</span>{% else %}<span class="count">off</span>{% endif %}</a>
+        <a href="/settings#ai-analyst" class="nav-item"><svg class="nav-icon" aria-hidden="true"><use href="#i-ai"/></svg>Role Catalog</a>
       </div>
       <div class="nav-group">
         <span class="nav-label">Assurance</span>
-        <a href="/compliance" class="nav-item {% if path.startswith('/compliance') %}active{% endif %}">Compliance</a>
-        <a href="/audit" class="nav-item {% if path.startswith('/audit') %}active{% endif %}">Audit log</a>
+        <a href="/compliance" class="nav-item {% if path.startswith('/compliance') %}active{% endif %}"><svg class="nav-icon" aria-hidden="true"><use href="#i-shield"/></svg>Compliance</a>
+        <a href="/audit" class="nav-item {% if path.startswith('/audit') %}active{% endif %}"><svg class="nav-icon" aria-hidden="true"><use href="#i-list"/></svg>Audit log</a>
       </div>
       <div class="nav-group">
-        <span class="nav-label">Admin</span>
-        <a href="/settings" class="nav-item {% if path.startswith('/settings') %}active{% endif %}">Settings</a>
+        <span class="nav-label">System</span>
+        <a href="/settings" class="nav-item {% if path.startswith('/settings') %}active{% endif %}"><svg class="nav-icon" aria-hidden="true"><use href="#i-gear"/></svg>Settings</a>
       </div>
     </nav>
     <div class="rail-foot">
-      <div class="fleet-mini"><span class="dot ok"></span> Data stays on your network</div>
-      <div class="user-line">
-        <span><strong>{{ user.username }}</strong> · {{ user.role | role_label }}</span>
-        <form method="post" action="/logout" class="logout-form">
-          <input type="hidden" name="csrf" value="{{ csrf }}">
-          <button class="link-btn" type="submit">Sign out</button>
-        </form>
-      </div>
+      <div class="rail-status"><span class="dot ok"></span><div><b>{{ settings.site }} · {{ settings.tenant }}</b><small>Data stays local · v{{ version }}</small></div></div>
     </div>
   </aside>
 
-  <main class="main">
-    <header class="pagehead">
-      <div class="pagehead-title">
-        <div class="crumb"><a href="/fleet">Home</a> / {% block module %}Overview{% endblock %}</div>
-        <h1 class="page-title">{% block heading %}Overview{% endblock %}</h1>
-        {% block note %}{% endblock %}
+  <div class="ap-main">
+    <header class="ap-topbar">
+      <form class="ap-search" action="/alerts" method="get" role="search">
+        <svg aria-hidden="true"><use href="#i-search"/></svg>
+        <input name="q" placeholder="Search alerts: IP, host, title..." autocomplete="off">
+        <kbd>⌘K</kbd>
+      </form>
+      <div class="ap-actions">
+        <span class="ap-pill {{ 'on' if ai_on else '' }}">{{ 'AI on' if ai_on else 'AI off' }}</span>
+        <span class="ap-live"><i></i>Live</span>
+        <span class="ap-user"><span class="ap-avatar">{{ user.username[:2] | upper }}</span><span><b>{{ user.username }}</b><small>{{ user.role | role_label }}</small></span></span>
+        <a class="ap-icon" href="/settings" aria-label="Settings"><svg aria-hidden="true"><use href="#i-gear"/></svg></a>
+        <a class="ap-icon" href="/alerts" aria-label="Alerts"><svg aria-hidden="true"><use href="#i-bell"/></svg>{% if nav_open_high %}<span class="ap-badge">{{ nav_open_high }}</span>{% endif %}</a>
+        <form method="post" action="/logout" class="logout-form">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <button class="ap-signout" type="submit">Sign out</button>
+        </form>
       </div>
-      <div class="page-tools">{% block tools %}{% endblock %}</div>
     </header>
 
-    {% if notice %}<div class="flash ok" role="status">{{ notice }}</div>{% endif %}
-    {% if error %}<div class="flash err" role="alert">{{ error }}</div>{% endif %}
+    <main class="main">
+      <header class="pagehead">
+        <div class="pagehead-title">
+          <div class="crumb"><a href="/fleet">Home</a> / {% block module %}Overview{% endblock %}</div>
+          <h1 class="page-title">{% block heading %}Command Center{% endblock %}</h1>
+          {% block note %}{% endblock %}
+        </div>
+        <div class="page-tools">{% block tools %}{% endblock %}</div>
+      </header>
 
-    {% block content %}{% endblock %}
-    <footer class="foot">Alderson Fleet {{ version }} · runs on your own network · <a href="/api/summary">Summary API</a><span aria-hidden="true"> · </span><a href="/api/agents">Agents API</a></footer>
-  </main>
+      {% if notice %}<div class="flash ok" role="status">{{ notice }}</div>{% endif %}
+      {% if error %}<div class="flash err" role="alert">{{ error }}</div>{% endif %}
+
+      {% block content %}{% endblock %}
+      <footer class="foot">Alderson Fleet {{ version }} · runs on your own network · <a href="/api/summary">Summary API</a><span aria-hidden="true"> · </span><a href="/api/agents">Agents API</a></footer>
+    </main>
+  </div>
 </body>
 </html>
