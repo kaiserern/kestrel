@@ -42,7 +42,7 @@ def test_agent_uses_alderson_scanner_and_caches(tmp_path, monkeypatch):
             {"cve_id": "CVE-2026-0001", "package": "openssl", "installed_version": "3.0", "fixed_version": "",
              "severity": "HIGH", "cvss": 7.5, "title": "t", "scanner": "alderson-vuln"},
             {"cve_id": "CVE-2026-0002", "package": "curl", "installed_version": "8.0", "fixed_version": "8.1",
-             "severity": "LOW", "cvss": 0, "title": "", "scanner": "alderson-vuln"},
+             "severity": "LOW", "cvss": None, "title": "", "scanner": "alderson-vuln"},
         ]}
 
         class P:
@@ -222,3 +222,89 @@ def test_agent_scanner_skips_cache_for_non_root_target(tmp_path, monkeypatch):
     monkeypatch.setattr(agent_main.subprocess, "run", lambda cmd, **kw: Ok())
     out = agent.run_vuln()
     assert out["findings"] == 1 and out["cached"] is False
+
+
+def test_agent_vuln_noise_filters(tmp_path, monkeypatch):
+    agent = _agent(tmp_path, {"ignore_unfixed": True})
+    monkeypatch.setattr(agent_main.Agent, "_vuln_scanner_bin", lambda self, cfg: "")
+    monkeypatch.setattr(inventory, "scan_fingerprint", lambda **kw: "")
+    monkeypatch.setattr(inventory, "run_trivy_scan", lambda **kw: {
+        "findings": [
+            {"cve_id": "CVE-1", "package": "a", "installed_version": "1", "fixed_version": "2", "severity": "HIGH"},
+            {"cve_id": "CVE-2", "package": "b", "installed_version": "1", "fixed_version": "", "severity": "LOW"},
+            {"cve_id": "CVE-3", "package": "c", "installed_version": "1", "fixed_version": "2", "severity": "CRITICAL"},
+        ], "error": "", "started_at": 1, "finished_at": 2, "scanner": "trivy", "scanner_version": ""})
+    out = agent.run_vuln()
+    payloads = _payloads(agent)
+    assert out["findings"] == 2 and payloads[0]["total_findings"] == 2
+    assert {f["cve_id"] for f in payloads[0]["findings"]} == {"CVE-1", "CVE-3"}
+
+    agent2 = _agent(tmp_path / "b", {"min_severity": "HIGH"})
+    monkeypatch.setattr(agent_main.Agent, "_vuln_scanner_bin", lambda self, cfg: "")
+    monkeypatch.setattr(inventory, "run_trivy_scan", lambda **kw: {
+        "findings": [
+            {"cve_id": "CVE-1", "package": "a", "severity": "HIGH"},
+            {"cve_id": "CVE-2", "package": "b", "severity": "MEDIUM"},
+            {"cve_id": "CVE-3", "package": "c", "severity": "CRITICAL"},
+        ], "error": "", "started_at": 1, "finished_at": 2, "scanner": "trivy", "scanner_version": ""})
+    agent2.run_vuln()
+    assert {f["cve_id"] for f in _payloads(agent2)[0]["findings"]} == {"CVE-1", "CVE-3"}
+
+
+def test_agent_provisions_scanner_binary_from_manager(tmp_path, monkeypatch):
+    agent = _agent(tmp_path)
+    binary = b"#!/bin/sh\nexit 0\n"
+    sha = hashlib.sha256(binary).hexdigest()
+
+    def fake_fetch(self, path, timeout=30):
+        if path.endswith("/v1/vuln-scanner/manifest"):
+            return json.dumps({"available": True, "file": "alderson-vuln", "size": len(binary), "sha256": sha}).encode()
+        if path.endswith("/v1/vuln-scanner/alderson-vuln"):
+            return binary
+        raise AssertionError(path)
+
+    monkeypatch.setattr(agent_main.Client, "fetch_bytes", fake_fetch)
+    monkeypatch.setattr(agent_main.shutil, "which", lambda name: None)
+    real_isfile = agent_main.os.path.isfile
+    monkeypatch.setattr(agent_main.os.path, "isfile",
+                        lambda path: (not str(path).startswith("/opt/")) and real_isfile(path))
+    found = agent._vuln_scanner_bin({"backend": "auto"})
+    local = tmp_path / "state" / "bin" / "alderson-vuln"
+    assert found == str(local)
+    assert local.read_bytes() == binary and local.stat().st_mode & 0o111
+    # second call reuses the installed binary without fetching again
+    calls = {"n": 0}
+
+    def counting_fetch(self, path, timeout=30):
+        calls["n"] += 1
+        return fake_fetch(self, path, timeout)
+
+    monkeypatch.setattr(agent_main.Client, "fetch_bytes", counting_fetch)
+    assert agent._vuln_scanner_bin({"backend": "auto"}) == str(local)
+    assert calls["n"] == 1  # only manifest check, no download
+
+
+def test_manager_serves_scanner_binary(store, settings, tmp_path):
+    from dataclasses import replace as _replace
+    from alderson_fleet.manager.app import create_app
+
+    binary = tmp_path / "alderson-vuln"
+    binary.write_bytes(b"BIN")
+    test_settings = _replace(settings, scanner_binary=str(binary))
+    tok = agent_svc.create_enroll_token(store, created_by="t")
+    enrolled = agent_svc.enroll(store, {"token": tok["token"], "host": "vm-bin", "site": "office"}, test_settings)
+    client = TestClient(create_app(test_settings, store), follow_redirects=False)
+    headers = {"X-Agent-Id": enrolled["agent_id"], "X-Agent-Secret": enrolled["secret"]}
+    man = client.get("/v1/vuln-scanner/manifest", headers=headers).json()
+    assert man["available"] is True and man["size"] == 3 and len(man["sha256"]) == 64
+    assert client.get("/v1/vuln-scanner/alderson-vuln", headers=headers).content == b"BIN"
+    # not configured -> unavailable
+    settings2 = _replace(settings, scanner_binary="")
+    assert client_unconfigured(store, settings2, TestClient(create_app(settings2, store)))["available"] is False
+
+
+def client_unconfigured(store, settings, client):
+    tok = agent_svc.create_enroll_token(store, created_by="t2")
+    enrolled = agent_svc.enroll(store, {"token": tok["token"], "host": "vm-bin2", "site": "office"}, settings)
+    headers = {"X-Agent-Id": enrolled["agent_id"], "X-Agent-Secret": enrolled["secret"]}
+    return client.get("/v1/vuln-scanner/manifest", headers=headers).json()

@@ -84,7 +84,7 @@ struct Finding {
     installed_version: String,
     fixed_version: String,
     severity: String,
-    cvss: f64,
+    cvss: Option<f64>,
     title: String,
     scanner: String,
 }
@@ -172,7 +172,7 @@ fn make_finding(e: &Entry, pkg: &pkg::Package, installed: &str, fixed: &str, fee
         installed_version: installed.to_string(),
         fixed_version: fixed.to_string(),
         severity: severity_of(e, vuln),
-        cvss: vuln.map(|v| v.c).unwrap_or(0.0),
+        cvss: vuln.and_then(|v| if v.c > 0.0 { Some(v.c) } else { None }),
         title: vuln.map(|v| v.t.clone()).unwrap_or_default(),
         scanner: "alderson-vuln".to_string(),
     }

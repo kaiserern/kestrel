@@ -160,12 +160,20 @@ def _version_tuple(value: str) -> tuple[int, ...]:
 
 
 def _chunk_findings(findings: list[dict], max_items: int = 2000, max_bytes: int = 2 * 1024 * 1024) -> list[list[dict]]:
-    """Split findings into chunks small enough for one report request."""
+    """Split findings into chunks small enough for one report request.
+
+    Uses a cheap size estimate (field lengths + per-item JSON overhead) instead of
+    serialising every finding to measure it: 52k findings are chunked by the
+    max_items cap in practice, and the manager body limit (8 MiB) sits well above
+    the 2 MiB estimate.
+    """
     out: list[list[dict]] = []
     cur: list[dict] = []
     size = 0
     for f in findings:
-        item_size = len(json.dumps(f))
+        item_size = 96 + sum(len(v) for v in (
+            f.get("cve_id") or "", f.get("package") or "", f.get("installed_version") or "",
+            f.get("fixed_version") or "", f.get("severity") or "", f.get("title") or ""))
         if cur and (len(cur) >= max_items or size + item_size > max_bytes):
             out.append(cur)
             cur, size = [], 0
@@ -537,7 +545,7 @@ class Agent:
         return _version_tuple(str(info.get("version") or "")) >= (0, 6, 7)
 
     def _vuln_scanner_bin(self, cfg: dict) -> str:
-        """Locate the bundled alderson-vuln scanner (Rust). Empty = not installed."""
+        """Locate the alderson-vuln scanner; if missing, fetch it from the manager."""
         cand = str(cfg.get("scanner_bin") or os.environ.get("ALDERSON_VULN_BIN") or "")
         cands = [cand] if cand else []
         cands += ["/opt/alderson-fleet-agent/bin/alderson-vuln", "/opt/alderson-fleet/bin/alderson-vuln"]
@@ -547,7 +555,43 @@ class Agent:
         for path in cands:
             if path and os.path.isfile(path) and os.access(path, os.X_OK):
                 return path
-        return ""
+        # Not installed locally: pull the binary from the manager (agent auth, sha verified).
+        local = self.cfg.state_path / "bin" / "alderson-vuln"
+        try:
+            manifest = json.loads(self.client.fetch_bytes("/v1/vuln-scanner/manifest", timeout=15).decode("utf-8"))
+        except Exception:  # noqa: BLE001
+            return ""
+        if not manifest.get("available"):
+            return ""
+        want = str(manifest.get("sha256") or "")
+
+        def sha_of(path: Path) -> str:
+            digest = hashlib.sha256()
+            with open(path, "rb") as fh:
+                for chunk in iter(lambda: fh.read(1 << 20), b""):
+                    digest.update(chunk)
+            return digest.hexdigest()
+
+        try:
+            if local.is_file() and want and sha_of(local) == want:
+                return str(local)
+            raw = self.client.fetch_bytes("/v1/vuln-scanner/alderson-vuln", timeout=60)
+        except Exception:  # noqa: BLE001
+            return ""
+        if not want or hashlib.sha256(raw).hexdigest() != want:
+            self.log("vuln scanner download: sha256 mismatch")
+            return ""
+        try:
+            local.parent.mkdir(parents=True, exist_ok=True)
+            tmp = local.with_suffix(".tmp")
+            tmp.write_bytes(raw)
+            tmp.chmod(0o755)
+            os.replace(tmp, local)
+            self.log(f"vuln scanner downloaded from manager ({len(raw)} bytes) to {local}")
+            return str(local)
+        except OSError as exc:
+            self.log(f"vuln scanner install error: {exc}")
+            return ""
 
     def _vuln_detect_bucket(self, scanner_bin: str, root: str) -> str:
         proc = subprocess.run([scanner_bin, "detect", "--root", root], capture_output=True, text=True, timeout=30)
@@ -636,22 +680,33 @@ class Agent:
         except ValueError as exc:
             result["error"] = f"invalid scanner json: {exc}"[:300]
             return result
-        findings = []
-        for f in data.get("findings") or []:
-            if not isinstance(f, dict) or not f.get("cve_id") or not f.get("package"):
-                continue
-            cvss = f.get("cvss")
-            findings.append({
-                "cve_id": str(f.get("cve_id"))[:40], "package": str(f.get("package"))[:200],
-                "installed_version": str(f.get("installed_version") or "")[:120],
-                "fixed_version": str(f.get("fixed_version") or "")[:120],
-                "severity": str(f.get("severity") or "UNKNOWN").upper()[:16],
-                "cvss": cvss if isinstance(cvss, (int, float)) and cvss > 0 else None,
-                "title": str(f.get("title") or "")[:400], "scanner": "alderson-vuln",
-            })
+        # The scanner already emits the exact report schema (keys + limits); pass the
+        # findings through instead of rebuilding 52k dicts in Python.
+        raw_findings = data.get("findings") or []
+        findings = [f for f in raw_findings
+                    if isinstance(f, dict) and f.get("cve_id") and f.get("package")
+                    and isinstance(f.get("severity"), str)]
         result["findings"] = findings
         result["finished_at"] = time.time()
         return result
+
+    @staticmethod
+    def _filter_vuln_findings(findings: list, cfg: dict) -> list:
+        """Group-level noise filter: vuln.ignore_unfixed / vuln.min_severity."""
+        ignore_unfixed = bool(cfg.get("ignore_unfixed"))
+        min_rank = {"UNKNOWN": 0, "LOW": 1, "MEDIUM": 2, "HIGH": 3, "CRITICAL": 4}.get(
+            str(cfg.get("min_severity") or "").strip().upper(), 0)
+        if not ignore_unfixed and min_rank == 0:
+            return findings
+        ranks = {"UNKNOWN": 0, "LOW": 1, "MEDIUM": 2, "HIGH": 3, "CRITICAL": 4}
+        out = []
+        for f in findings:
+            if ignore_unfixed and not str(f.get("fixed_version") or ""):
+                continue
+            if ranks.get(str(f.get("severity") or "UNKNOWN").upper(), 0) < min_rank:
+                continue
+            out.append(f)
+        return out
 
     def _run_vuln_locked(self) -> dict:
         cfg = self.group_cfg("vuln")
@@ -718,7 +773,7 @@ class Agent:
                     )
                 if fingerprint and not result.get("error"):
                     self._save_vuln_cache(fingerprint, result)
-        findings = result.get("findings") or []
+        findings = self._filter_vuln_findings(result.get("findings") or [], cfg)
         sev_counts: dict[str, int] = {}
         for f in findings:
             key = str(f.get("severity") or "UNKNOWN").upper()

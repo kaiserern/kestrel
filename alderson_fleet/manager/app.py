@@ -256,6 +256,24 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
             raise HTTPException(status_code=404, detail="feed not found")
         return Response(content=path.read_bytes(), media_type="application/gzip")
 
+    @app.get("/v1/vuln-scanner/manifest")
+    def vuln_scanner_manifest(agent: dict = Depends(agent_auth)):
+        import hashlib as _hashlib
+
+        path = Path(settings.scanner_binary) if settings.scanner_binary else None
+        if not path or not path.is_file():
+            return JSONResponse({"available": False})
+        raw = path.read_bytes()
+        return JSONResponse({"available": True, "file": "alderson-vuln", "size": len(raw),
+                             "sha256": _hashlib.sha256(raw).hexdigest()})
+
+    @app.get("/v1/vuln-scanner/alderson-vuln")
+    def vuln_scanner_binary(agent: dict = Depends(agent_auth)):
+        path = Path(settings.scanner_binary) if settings.scanner_binary else None
+        if not path or not path.is_file():
+            raise HTTPException(status_code=404, detail="scanner binary not configured")
+        return Response(content=path.read_bytes(), media_type="application/octet-stream")
+
     @app.get("/v1/tasks")
     def agent_tasks(agent: dict = Depends(agent_auth)):
         store.execute("UPDATE agents SET last_seen_at = now() WHERE agent_id = %s", (agent["agent_id"],))

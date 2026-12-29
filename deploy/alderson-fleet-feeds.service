@@ -1,0 +1,14 @@
+[Unit]
+Description=Alderson Fleet vulnerability feed refresh
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+Environment=FEED_BUILDER=/opt/alderson-fleet/bin/feed-builder
+Environment=TRIVY_CACHE=/root/.cache/trivy
+Environment=FEEDS_DIR=/var/lib/alderson-fleet/feeds
+ExecStart=/bin/bash /opt/alderson-fleet/tools/feed-builder/update-feeds.sh
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=1800

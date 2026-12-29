@@ -9,6 +9,7 @@
 package main
 
 import (
+	"archive/tar"
 	"bytes"
 	"compress/gzip"
 	"crypto/sha256"
@@ -16,6 +17,9 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
+	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -496,14 +500,202 @@ func writeFeed(outDir string, f *feed, slug string) (feedMeta, error) {
 	}, nil
 }
 
+// fetchTrivyDB downloads the latest Trivy vulnerability DB OCI artifact
+// (ghcr.io/aquasecurity/trivy-db:2) straight from the registry, so refreshing
+// feeds does not require the trivy binary anywhere.
+func fetchTrivyDB(cacheDir string) error {
+	const registry, repo, ref = "ghcr.io", "aquasecurity/trivy-db", "2"
+	client := &http.Client{Timeout: 10 * time.Minute}
+	httpGet := func(rawURL, accept, token string) ([]byte, error) {
+		req, err := http.NewRequest("GET", rawURL, nil)
+		if err != nil {
+			return nil, err
+		}
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		if accept != "" {
+			req.Header.Set("Accept", accept)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != 200 {
+			body, _ := io.ReadAll(io.LimitReader(resp.Body, 300))
+			return nil, fmt.Errorf("GET %s: %s: %s", rawURL, resp.Status, strings.TrimSpace(string(body)))
+		}
+		return io.ReadAll(resp.Body)
+	}
+	tokRaw, err := httpGet("https://ghcr.io/token?service=ghcr.io&scope=repository:"+url.PathEscape(repo)+":pull", "", "")
+	if err != nil {
+		return err
+	}
+	var tok struct {
+		Token string `json:"token"`
+	}
+	if err := json.Unmarshal(tokRaw, &tok); err != nil || tok.Token == "" {
+		return fmt.Errorf("registry token: %w", err)
+	}
+	manURL := fmt.Sprintf("https://%s/v2/%s/manifests/%s", registry, repo, ref)
+	raw, err := httpGet(manURL, "application/vnd.oci.image.manifest.v1+json, application/vnd.oci.image.index.v1+json", tok.Token)
+	if err != nil {
+		return err
+	}
+	var man struct {
+		MediaType string `json:"mediaType"`
+		Manifests []struct {
+			MediaType string            `json:"mediaType"`
+			Digest    string            `json:"digest"`
+			Platform  map[string]string `json:"platform"`
+		} `json:"manifests"`
+		Layers []struct {
+			MediaType   string            `json:"mediaType"`
+			Digest      string            `json:"digest"`
+			Annotations map[string]string `json:"annotations"`
+		} `json:"layers"`
+	}
+	if err := json.Unmarshal(raw, &man); err != nil {
+		return fmt.Errorf("manifest json: %w", err)
+	}
+	if len(man.Layers) == 0 && len(man.Manifests) > 0 {
+		// image index (multi-platform): pick the first amd64 manifest
+		digest := man.Manifests[0].Digest
+		for _, m := range man.Manifests {
+			if m.Platform["architecture"] == "amd64" {
+				digest = m.Digest
+				break
+			}
+		}
+		raw, err = httpGet(fmt.Sprintf("https://%s/v2/%s/manifests/%s", registry, repo, digest), "application/vnd.oci.image.manifest.v1+json", tok.Token)
+		if err != nil {
+			return err
+		}
+		if err := json.Unmarshal(raw, &man); err != nil {
+			return fmt.Errorf("manifest json: %w", err)
+		}
+	}
+	if len(man.Layers) == 0 {
+		return fmt.Errorf("artifact has no layers")
+	}
+	layer := man.Layers[0]
+	for _, l := range man.Layers {
+		if strings.Contains(l.MediaType, "trivy.db.layer") || l.Annotations["org.opencontainers.image.title"] == "db.tar.gz" {
+			layer = l
+			break
+		}
+	}
+	blobURL := fmt.Sprintf("https://%s/v2/%s/blobs/%s", registry, repo, layer.Digest)
+	req, _ := http.NewRequest("GET", blobURL, nil)
+	req.Header.Set("Authorization", "Bearer "+tok.Token)
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return fmt.Errorf("blob GET: %s", resp.Status)
+	}
+	hash := sha256.New()
+	gz, err := gzip.NewReader(io.TeeReader(resp.Body, hash))
+	if err != nil {
+		return err
+	}
+	tr := tar.NewReader(gz)
+	want := strings.TrimPrefix(layer.Digest, "sha256:")
+	dir := filepath.Join(cacheDir, "db")
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return err
+	}
+	written := map[string]bool{}
+	for {
+		hdr, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("tar: %w", err)
+		}
+		base := filepath.Base(hdr.Name)
+		if base != "trivy.db" && base != "metadata.json" {
+			continue
+		}
+		tmp := filepath.Join(dir, base+".download")
+		f, err := os.Create(tmp)
+		if err != nil {
+			return err
+		}
+		size, err := io.Copy(f, tr)
+		cerr := f.Close()
+		if err != nil {
+			os.Remove(tmp)
+			return err
+		}
+		if cerr != nil {
+			return cerr
+		}
+		if err := os.Rename(tmp, filepath.Join(dir, base)); err != nil {
+			return err
+		}
+		written[base] = true
+		fmt.Printf("downloaded %s (%d bytes)\n", base, size)
+	}
+	if !written["trivy.db"] {
+		return fmt.Errorf("artifact did not contain trivy.db")
+	}
+	if got := hex.EncodeToString(hash.Sum(nil)); got != want {
+		return fmt.Errorf("layer digest mismatch: got %s want %s", got, want)
+	}
+	// metadata.json is rewritten with a DownloadedAt timestamp so feed and trivy
+	// cache readers see a fresh DB snapshot.
+	if written["metadata.json"] {
+		path := filepath.Join(dir, "metadata.json")
+		var meta map[string]any
+		if raw, err := os.ReadFile(path); err == nil {
+			_ = json.Unmarshal(raw, &meta)
+		}
+		if meta == nil {
+			meta = map[string]any{"Version": 2}
+		}
+		now := time.Now().UTC().Format(time.RFC3339Nano)
+		if _, ok := meta["DownloadedAt"]; !ok {
+			meta["DownloadedAt"] = now
+		}
+		if out, err := json.Marshal(meta); err == nil {
+			_ = os.WriteFile(path, out, 0644)
+		}
+	}
+	return nil
+}
+
 func main() {
-	dbPath := flag.String("db", "/root/.cache/trivy/db/trivy.db", "path to trivy.db")
+	dbPath := flag.String("db", "", "path to trivy.db (default: <cache-dir>/db/trivy.db)")
+	cacheDir := flag.String("cache-dir", "", "cache dir for the Trivy DB (default /root/.cache/trivy)")
+	fetchDB := flag.Bool("fetch-db", false, "download the latest Trivy DB artifact from ghcr.io before building")
 	outDir := flag.String("out", "", "output directory for feeds (required)")
 	only := flag.String("only", "", "comma separated canonical bucket keys to build (default: all)")
 	flag.Parse()
 	if *outDir == "" {
 		fmt.Fprintln(os.Stderr, "--out is required")
 		os.Exit(2)
+	}
+	if *cacheDir == "" {
+		home, _ := os.UserHomeDir()
+		*cacheDir = filepath.Join(home, ".cache", "trivy")
+	}
+	if *fetchDB {
+		fmt.Printf("fetching Trivy DB from ghcr.io into %s\n", *cacheDir)
+		if err := fetchTrivyDB(*cacheDir); err != nil {
+			fmt.Fprintf(os.Stderr, "fetch-db failed: %v\n", err)
+			os.Exit(1)
+		}
+		if *dbPath == "" {
+			*dbPath = filepath.Join(*cacheDir, "db", "trivy.db")
+		}
+	}
+	if *dbPath == "" {
+		*dbPath = filepath.Join(*cacheDir, "db", "trivy.db")
 	}
 	onlySet := map[string]bool{}
 	for _, s := range strings.Split(*only, ",") {

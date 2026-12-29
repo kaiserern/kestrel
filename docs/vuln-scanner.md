@@ -29,6 +29,12 @@ Rust scanner is not installed or has no feed for the host's distro.
    plus `manifest.json` with the sha256 of every file. Vulnerability details
    (severity, title, CVSS) are resolved at build time; the Red Hat bucket is
    resolved through its CPE repository index for each RHEL major (6-9).
+   `feed-builder --fetch-db` downloads the latest Trivy DB OCI artifact straight
+   from `ghcr.io/aquasecurity/trivy-db:2` (digest verified), so no trivy binary
+   is needed anywhere; `tools/feed-builder/update-feeds.sh` does fetch -> build
+   -> verify -> atomic swap of the served directory. Install it as a daily timer
+   with `deploy/alderson-fleet-feeds.service` + `.timer` (03:40 UTC); agents see
+   the new manifest sha256 on their next scan and re-download the changed feed.
 2. **Manager** serves the feed directory to authenticated agents:
    - `GET /v1/vuln-feeds/manifest`
    - `GET /v1/vuln-feeds/<file>.json.gz`
@@ -44,6 +50,15 @@ Rust scanner is not installed or has no feed for the host's distro.
    `vuln.backend` can be `auto` (scanner when available, else trivy; if the
    scanner run itself fails the agent retries with trivy), `alderson` (scanner
    only) or `trivy`.
+   The binary does not need to be installed by hand: when it is missing locally
+   the agent fetches it once from the manager (`ALDFLEET_SCANNER_BINARY` on the
+   manager, endpoints `/v1/vuln-scanner/manifest` and
+   `/v1/vuln-scanner/alderson-vuln`, sha256 verified) and keeps it in
+   `<state_dir>/bin/alderson-vuln`.
+   Report volume can be trimmed per group: `vuln.ignore_unfixed: true` drops
+   CVEs without a vendor fix (52,721 -> 30,100 findings on the lab host) and
+   `vuln.min_severity` (e.g. `HIGH`) drops everything below that rank; both
+   filter only the reported findings, the scan cache keeps the full result.
 
 ## Building and deploying
 
@@ -60,7 +75,18 @@ trivy image --download-db-only --cache-dir /root/.cache/trivy
 ```
 
 Then set `ALDFLEET_FEEDS_DIR=/var/lib/alderson-fleet/feeds` in
-`/etc/alderson-fleet/manager.env` and restart the manager.
+`/etc/alderson-fleet/manager.env` and restart the manager. For automatic daily
+refreshes install the feed timer (the builder binary is expected at
+`/opt/alderson-fleet/bin/feed-builder`):
+
+```bash
+sudo install -m 0755 tools/feed-builder/feed-builder /opt/alderson-fleet/bin/feed-builder
+sudo cp deploy/alderson-fleet-feeds.service deploy/alderson-fleet-feeds.timer /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now alderson-fleet-feeds.timer
+```
+
+Optionally point `ALDFLEET_SCANNER_BINARY` in `manager.env` at a built
+`alderson-vuln` binary so agents provision it over `/v1/vuln-scanner/*`.
 
 Scanner binary (build once, copy to agents; Rust 1.75+):
 
@@ -94,7 +120,7 @@ reads the native package database:
 
 | os-release ID | feed bucket | engine |
 |---|---|---|
-| ubuntu | `ubuntu <version>` | deb |
+| ubuntu | `ubuntu <version>` (or `<version>-ESM` when `ubuntu-advantage` `esm-infra` is enabled and the base release is past standard EOL, per Trivy's EOL table) | deb |
 | debian | `debian <major>` | deb |
 | echo | `echo` | deb |
 | alpine | `alpine <major.minor>` | apk |
@@ -111,6 +137,10 @@ reads the native package database:
 
 Notes:
 
+- Ubuntu ESM is detected from `/var/lib/ubuntu-advantage/status.json`
+  (`services[].name=esm-infra, status=enabled`) using Trivy's Ubuntu EOL table:
+  while the base release is still supported inside standard EOL it keeps the
+  base feed, after that it uses `<version>-ESM` when that feed exists.
 - OS versions are not EOL-gated: if the Trivy DB has a bucket for an older
   release, the scanner still reports its CVEs (Trivy stops at EOL).
 - CentOS Stream maps to the RHEL major feed (Trivy itself reports
@@ -118,6 +148,22 @@ Notes:
 - Fedora and Arch have no OS vulnerability buckets in the Trivy DB, so neither
   tool can scan them; vendor image buckets (rapidfort/rootio/seal) are not host
   Linux distros.
+
+## Report volume and manager ingest cost
+
+`tools/bench-vuln-ingest.py` measures the manager-side cost of one agent report
+on a PostgreSQL test DB (scan JSON from a real host, chunked like the agent):
+
+| report | findings | chunks | mean ingest time |
+|---|---:|---:|---:|
+| full scan | 52,721 | 27 | 9.1 s |
+| `vuln.ignore_unfixed: true` | 30,100 | 16 | 3.9 s |
+| cached compact (1 request) | 30,100 | 1 | 2.4 s (bulk `last_seen_at` refresh) |
+
+Linear extrapolation for sequential single-manager ingest: 100 agents ≈ 15 min
+full / 6.4 min filtered; 300 agents ≈ 45 min / 19 min. 30,100 rows occupy
+~32.6 MB in the test database. The `ignore_unfixed`/`min_severity` filters cut
+both report size and upsert work without changing the scan cache.
 
 ## Parity tests
 
@@ -144,3 +190,7 @@ centos7     OK  trivy=1865  mine=1865  missing=0 extra=0
 wolfi       OK  trivy=0     mine=0     missing=0 extra=0
 centos9     ours only: 640 findings (Trivy refuses CentOS Stream)
 ```
+
+Ubuntu ESM check (synthetic rootfs: Ubuntu 24.04 packages, os-release/lsb-release
+20.04 + `var/lib/ubuntu-advantage/status.json` esm-infra enabled):
+`trivy=108 mine=108 missing=0 extra=0` — both select `ubuntu 20.04-ESM`.

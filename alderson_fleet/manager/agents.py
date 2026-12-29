@@ -37,7 +37,8 @@ DEFAULT_GROUP_CONFIG = {
         "max_file_bytes": 5242880,
     },
     "sca": {"enabled": True, "policy": "auto", "interval_sec": 86400},
-    "vuln": {"enabled": True, "interval_sec": 86400, "scanner": "trivy", "cpu_quota": "50%", "backend": "auto"},
+    "vuln": {"enabled": True, "interval_sec": 86400, "scanner": "trivy", "cpu_quota": "50%", "backend": "auto",
+             "ignore_unfixed": False, "min_severity": ""},
     "active_response": {"enabled": False, "allowed_actions": ["block_ip"], "max_ttl_sec": 900},
 }
 GROUP_CONFIG_TEMPLATE = json.dumps(DEFAULT_GROUP_CONFIG)
