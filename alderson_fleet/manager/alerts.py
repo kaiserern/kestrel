@@ -198,26 +198,35 @@ def create_alert(store: Store, settings: Settings, alert: dict) -> int | None:
             "INSERT INTO case_alerts(case_id, alert_id) VALUES (%s, %s) ON CONFLICT DO NOTHING", (case_id, alert_id)
         )
         c.commit()
-    if alert_id is not None and severity in ("HIGH", "CRITICAL"):
-        host_row = store.query_one("SELECT host FROM agents WHERE agent_id = %s", (alert["agent_id"],))
-        _notify_pool.submit(
-            notify.notify_alert,
-            notify.with_channels(store, settings),
-            {
-                "id": alert_id,
-                "ts": ts,
-                "severity": severity,
-                "category": alert.get("category") or "",
-                "title": alert.get("title") or title_for(alert),
-                "entity_id": alert.get("entity_id") or "",
-                "agent_id": alert["agent_id"],
-                "case_id": case_id,
-                "origin": origin(alert),
-                "description": alert.get("description") or "",
-                "raw": redact(str(alert.get("raw") or ""), maxlen=250),
-            },
-            (host_row or {}).get("host") or alert["agent_id"],
-        )
+    if alert_id is not None:
+        active = notify.with_channels(store, settings)
+        has_channel = active.telegram_configured or active.teams_configured or notify.email_ready(active)
+        if has_channel and notify.should_notify(active, severity, alert.get("category") or ""):
+            host_row = store.query_one("SELECT host FROM agents WHERE agent_id = %s", (alert["agent_id"],))
+            _notify_pool.submit(
+                notify.notify_alert,
+                active,
+                {
+                    "id": alert_id,
+                    "ts": ts,
+                    "severity": severity,
+                    "category": alert.get("category") or "",
+                    "title": alert.get("title") or title_for(alert),
+                    "entity_id": alert.get("entity_id") or "",
+                    "agent_id": alert["agent_id"],
+                    "case_id": case_id,
+                    "origin": origin(alert),
+                    "description": alert.get("description") or "",
+                    "raw": redact(str(alert.get("raw") or ""), maxlen=2000),
+                    "rule_level": alert.get("rule_level") or "",
+                    "rule_source": alert.get("rule_source") or "",
+                    "rule_tags": alert.get("rule_tags") or "",
+                    "rule_product": alert.get("rule_product") or "",
+                    "tier": alert.get("tier") or "",
+                    "source": alert.get("source") or "",
+                },
+                (host_row or {}).get("host") or alert["agent_id"],
+            )
     return alert_id
 
 

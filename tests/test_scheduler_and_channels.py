@@ -44,7 +44,8 @@ def test_email_format_and_send(monkeypatch):
     subject, body = notify.format_alert_email(alert, "vm-office-01", st)
     assert subject.startswith("[Alderson Fleet] High · Root signed in over SSH")
     assert "vm-office-01" in subject
-    assert "High · Root signed in over SSH from 198.51.100.7" in body
+    assert "HIGH ALERT · Root signed in over SSH from 198.51.100.7 on vm-office-01" in body
+    assert "What happened:" in body or "What to check:" in body
     assert "https://fleet.example.internal/alerts/1" in body
     assert notify.post_email(st, subject, body) is True
     assert sent["server"] == ("smtp.example.internal", 587) and sent["tls"] is True

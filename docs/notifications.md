@@ -9,27 +9,84 @@ All three channels are independent and optional. Configure one, several, or none
 
 ## What a message looks like
 
-Telegram (HTML):
+Every channel uses the same content model (server, category, target, time,
+case, rule origin, description, evidence line, investigation prompts, link,
+footer) and the same selected fields. Telegram renders it as HTML:
 
 ```
-High · File integrity: created /etc/cron.d/job
+HIGH ALERT · web-gateway-01
+SSH root login via password authentication - 203.0.113.45
 
-Server: vm-office-01
-Category: File integrity
-When: 27 Dec 2026, 08:40 UTC
-Where: file:/etc/cron.d/job
-Case: #7
+Category · Sign-in activity
+Target · 203.0.113.45
+When · 29 Dec 2026, 16:55 UTC
+Case · #12
+Raised by · Wazuh CTI ruleset · T1021, T1078 · linux
 
-Review in Alderson Fleet
+WHAT HAPPENED
+Detects a successful SSH login as root using password authentication...
+
+EVIDENCE
+sshd[1842]: Accepted password for root from 203.0.113.45 port 51422 ssh2
+
+WHAT TO CHECK
+1. Do you know the source address and the account?
+2. Was there a successful sign-in from the same address?
+3. If not expected: block the address, change the password and check for new accounts or SSH keys.
+
+Open alert in Alderson Fleet
 ```
 
-Teams receives the same facts as an Adaptive Card (title, short line, fact set, description, evidence line, one button to the alert). E-mail carries the same title as the subject and the same lines in the body; the digest text is the body of the digest e-mail.
+Microsoft Teams receives an Adaptive Card with the same fields: a monospace
+`ALDERSON FLEET · SECURITY ALERT` kicker, a severity-coloured `High alert`
+label, the title, a FactSet (Server, Category, Target, When, Case, Raised by),
+the `WHAT HAPPENED` section, an emphasis block with the monospace evidence line,
+the numbered `WHAT TO CHECK` list, an optional footer, and one
+`Open alert in Alderson Fleet` action button. E-mail carries the same title as
+the subject and the same fields as plain text. The daily digest text is
+unchanged and is the body of the digest e-mail.
 
-The message is written for a person: what happened, on which server, when, and a link. No raw JSON, no rule ids.
+Each message is written for a person making a decision: what happened, on
+which server, what the target was, the exact log line, the first checks to run
+and a deep link to the alert page. No raw JSON, no rule ids.
+
+## Alert design and customization
+
+**Settings → Alert design and preview** (admin only, under Automation and
+alerts) controls what is pushed, not just the channel credentials:
+
+- **Minimum severity** — `LOW`, `MEDIUM`, `HIGH` or `CRITICAL`. Saves in
+  `meta.notify_min_severity`; overrides `ALDFLEET_NOTIFY_MIN_SEVERITY` without a
+  restart. The dashboard still stores every alert below the threshold.
+- **Categories** — tick **All categories** (default, includes future
+  categories) or pick specific alert categories (`auth`, `fim`, `audit`,
+  `vulnerability`, `http`, `kernel`, `docker`, `correlation`, ...). Category
+  `file` and `integrity` are aliases for `fim`. At least one category is
+  required when All categories is off; saved in `meta.notify_categories`.
+- **Message fields** — ten independent checkboxes: Server, Category, Target,
+  Time, Case number, Raised by (rule source, MITRE tags and product), What
+  happened, Evidence line, What to check, and Alert link. Disabled fields are
+  omitted from Telegram, Teams, e-mail and the preview.
+- **Evidence length** — 160, 320, 600 or 900 characters (truncated with an
+  ellipsis; stored as `notify_evidence_chars`; the full log remains on the alert
+  detail page).
+- **Footer note** — optional static text up to 240 characters (for example an
+  on-call extension), appended to every channel as `notify_footer`.
+
+The section includes a fixed sample alert and a live preview with **Telegram**
+and **Microsoft Teams** tabs. Changing any field, category, evidence length or
+footer refreshes both previews through `GET /settings/alert-preview` (JSON
+fragment built by the same formatter used for delivery) before saving;
+`GET /settings/alert-preview` returns the same JSON for automation. The preview
+is never sent. **Save alert settings** stores the values in `meta` and logs
+`notify.prefs.update`; **Save and send a test** saves first and then sends the
+sample alert through configured channels (Telegram and Teams). If no dashboard
+address is set, the preview uses `https://fleet.example.internal` as a link
+placeholder and the page says so.
 
 ## From the dashboard (easiest)
 
-**Settings → Automation and alerts** (admin only): paste the Telegram bot token and chat id, the Teams webhook URL, or both, then **Save and send a test**. No restart needed. Set the dashboard address too, so each message links to the alert.
+**Settings → Automation and alerts** (admin only): paste the Telegram bot token and chat id, the Teams webhook URL, or both, then **Save and send a test**. No restart needed. Set the dashboard address too, so each message links to the alert. Message fields, minimum severity, category filters, evidence length and the footer note are configured directly below in **Alert design and preview**; the preview updates live as you change them.
 
 Values saved here win over the environment variables below. They are stored in the `meta` table, so database backups contain them. An empty token or webhook field keeps the saved one; use **Turn off** to remove it.
 
@@ -109,7 +166,7 @@ Alerts and the digest are sent to every recipient in `ALDFLEET_SMTP_TO`.
 ALDFLEET_NOTIFY_MIN_SEVERITY=HIGH     # LOW | MEDIUM | HIGH | CRITICAL (default HIGH)
 ```
 
-Alerts below the threshold are still stored and shown in the dashboard; they are simply not pushed to chat. Dedupe/cooldown (`cooldown_sec`, default 600 s) and the per-agent per-minute cap (`max_alerts_per_min`, default 60; CRITICAL alerts are exempt from the cap) apply before an alert row is created, so a burst of the same event does not flood the channel and one noisy host cannot suppress another host's alerts.
+Alerts below the threshold are still stored and shown in the dashboard; they are simply not pushed to chat. Setting the threshold, category filter, message fields, evidence length or footer in **Settings → Alert design and preview** stores it in `meta` and overrides the environment default without a restart. Dedupe/cooldown (`cooldown_sec`, default 600 s) and the per-agent per-minute cap (`max_alerts_per_min`, default 60; CRITICAL alerts are exempt from the cap) apply before an alert row is created, so a burst of the same event does not flood the channel and one noisy host cannot suppress another host's alerts.
 
 ## Daily digest and scheduled retention
 
@@ -130,7 +187,8 @@ alderson-fleet manager digest --send    # print + push to every configured chann
 |---|---|
 | `test-notify` returns `false` for Telegram | token/chat id wrong, bot not in the chat, or the host cannot reach `api.telegram.org` |
 | `test-notify` returns `false` for Teams | webhook URL revoked, workflow disabled, or outbound HTTPS blocked |
-| messages arrive but the link is empty | set `ALDFLEET_DASHBOARD_URL` to the address people actually open |
-| too many messages | raise `ALDFLEET_NOTIFY_MIN_SEVERITY` or `cooldown_sec` |
+| messages arrive but the link is empty | set `ALDFLEET_DASHBOARD_URL` or the dashboard address in Automation and alerts |
+| messages too noisy or missing fields | adjust minimum severity, categories or message fields in **Settings → Alert design and preview**; the live preview shows the exact result before saving |
+| too many messages | raise the minimum severity in Alert design and preview (or `ALDFLEET_NOTIFY_MIN_SEVERITY`) or `cooldown_sec` |
 | `test-notify` returns `false` for e-mail | SMTP host/port wrong, STARTTLS/SSL mismatch, wrong password file, or the relay refuses `ALDFLEET_SMTP_FROM` |
 | digest not arriving | Settings → Automation and alerts: digest enabled, time passed on the server clock, a channel configured; on a multi-manager setup only the leader sends it (check `leader` on the Managers section) |

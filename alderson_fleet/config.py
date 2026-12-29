@@ -37,6 +37,19 @@ class Settings:
     teams_webhook: str = ""
     dashboard_url: str = ""
     notify_min_severity: str = "HIGH"
+    notify_categories: list[str] = field(default_factory=list)
+    notify_show_when: bool = True
+    notify_show_server: bool = True
+    notify_show_category: bool = True
+    notify_show_target: bool = True
+    notify_show_case: bool = True
+    notify_show_origin: bool = True
+    notify_show_description: bool = True
+    notify_show_evidence: bool = True
+    notify_show_steps: bool = True
+    notify_show_link: bool = True
+    notify_evidence_chars: int = 320
+    notify_footer: str = ""
     session_cookie: str = "alfleet_session"
     cookie_secure: bool = False
     enrollment_ttl_hours: int = 24

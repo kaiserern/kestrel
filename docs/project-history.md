@@ -1,7 +1,7 @@
 # Alderson Fleet — design history and delivery record
 
 This document records how Alderson Fleet was designed and built from the first
-commit (27 December 2026) through release **0.8.1** (29 December 2026): the
+commit (27 December 2026) through release **0.9.0** (29 December 2026): the
 goals, the architecture as it stands, every delivery stage with the numbers that
 were measured along the way, and the decisions that shaped the product.
 
@@ -326,6 +326,40 @@ timer. (The `/opt` copy is a deployment, not a git checkout; every code sync is
 explicit and migrations are applied by hand because `manager run` does not run
 `migrate()`.)
 
+### Stage 8 — alert design, custom preferences and live preview (0.9.0, 29 December 2026)
+
+The Telegram and Teams alerts were redesigned around one shared content model:
+a severity band and host header, title, configurable facts (server, category,
+target, time, case, raised by with MITRE tags/product), a `WHAT HAPPENED`
+cause, an `EVIDENCE` block, numbered `WHAT TO CHECK` steps, a deep link and an
+optional footer. Teams gets the same fields in a structured Adaptive Card
+(monospace kicker, severity-coloured label, FactSet, emphasis evidence
+container, steps, action button); e-mail carries the plain-text version.
+
+**Settings → Alert design and preview** now lets an admin choose the minimum
+severity (`LOW`..`CRITICAL`), filter by alert categories (All categories or a
+specific subset, with `file`/`integrity` normalised to `fim`), toggle ten
+message fields independently (Server, Category, Target, Time, Case, Raised by,
+What happened, Evidence, What to check, Alert link), select an evidence length
+(160/320/600/900 characters) and add a footer note. Preferences live in
+`meta.notify_*` (`notify.save_alert_prefs` / `with_channels`), override the
+environment threshold without a restart, and are applied by `alert_content()`
+to Telegram, Teams, e-mail and the preview. Alert creation now evaluates the
+effective threshold/category filter and passes the full redacted evidence
+(2000-char storage limit) plus rule metadata into the notifier instead of
+hard-limiting delivery to HIGH/CRITICAL.
+
+The settings page renders a live preview for a fixed sample alert: Telegram
+and Microsoft Teams tabs, a dark chat/card mock matching the real message
+design, and a small script that refreshes both previews through
+`GET /settings/alert-preview` as fields change (the same formatter as
+delivery; never sent). `POST /settings/alert-prefs` validates and stores the
+preferences (audited as `notify.prefs.update`); `Save and send a test` saves
+first and sends the sample through configured channels. The alert design,
+prefs validation/filtering, preview endpoint and settings page are covered by
+`tests/test_notify.py` and `tests/test_alert_detail_ui.py`; the full suite is
+**230 passed**.
+
 ## 4. Design decisions worth remembering
 
 | Decision | Why |
@@ -339,11 +373,11 @@ explicit and migrations are applied by hand because `manager run` does not run
 | Clear evidence-first UI | Every alert/case card shows the description, the exact log line, the rule source, product and MITRE tags; cases group by `agent + category + entity`, so the Wazuh entity mapping was aligned with built-in rules. |
 | Notifications with human wording | Telegram HTML, Teams Adaptive Card and e-mail all link back to the filtered dashboard. |
 
-## 5. Measured state at a glance (0.8.1)
+## 5. Measured state at a glance (0.9.0)
 
 | Area | Number | Where measured |
 |---|---|---|
-| Test suite | 223 passed (`pytest -q`) | lab test DB |
+| Test suite | 230 passed (`pytest -q`) | lab test DB |
 | Detection catalog | 91 built-in + 635 Wazuh CTI stored; 91 + 210 active = 301 active rules; 46 built-in decoders | `detection.content_stats()` |
 | Detection cost | 0.88 ms/event with 301 active rules (0.55 ms with 91 before the pack) | lab VM, mixed event fixture |
 | Vulnerable-package parity | 52,721 = 52,721 (Ubuntu 24.04, 1,603 pkgs); 16/17 distro images exact, CentOS Stream 9 ours-only by design | parity harness |
@@ -407,7 +441,7 @@ each CTI snapshot refresh.
 
 ---
 
-*Sources: git history of `kaiserern/alderson-fleet` up to `78fae39` (v0.8.1),
+*Sources: git history of `kaiserern/alderson-fleet` through v0.9.0 (following `c1114b5`),
 `docs/pilot-test-report-2026-12-27.md`, `docs/scaling.md`,
 `docs/vuln-scanner.md`, `docs/detection.md`, `docs/wazuh-vuln-comparison.md`,
 `docs/design/dashboard-redesign.md`, and release notes v0.2.0–v0.8.1.*

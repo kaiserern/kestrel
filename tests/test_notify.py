@@ -21,11 +21,12 @@ def _alert(**kw):
 def test_telegram_message_is_human_and_linked():
     st = Settings(dashboard_url="https://fleet.example.internal")
     text = notify.format_alert_telegram(_alert(), "vm-office-01", st)
-    assert "High · File integrity: created /etc/cron.d/job" in text
-    assert "Server: <code>vm-office-01</code>" in text
-    assert "Category: File integrity" in text
-    assert "Case: #7" in text
+    assert "HIGH ALERT</b> · <code>vm-office-01</code>" in text
+    assert "<b>File integrity: created /etc/cron.d/job</b>" in text
+    assert "<b>Category</b> · File integrity" in text
+    assert "<b>Case</b> · #7" in text
     assert "https://fleet.example.internal/alerts/5" in text
+    assert 'Open alert in Alderson Fleet</a>' in text
     assert "parse_mode" not in text
 
 
@@ -37,10 +38,13 @@ def test_teams_card_shape():
     assert att["contentType"] == "application/vnd.microsoft.card.adaptive"
     card = att["content"]
     assert card["type"] == "AdaptiveCard"
+    assert card["body"][0]["text"] == "ALDERSON FLEET · SECURITY ALERT"
     facts = {f["title"]: f["value"] for f in card["body"] if f.get("type") == "FactSet" for f in f["facts"]}
     assert facts["Server"] == "vm-office-01"
     assert facts["Case"] == "#7"
+    assert facts["Category"] == "File integrity"
     assert card["actions"][0]["url"].startswith("https://fleet.example.internal/alerts")
+
 
 
 def test_should_notify_threshold():
@@ -57,7 +61,7 @@ def test_notify_alert_fans_out(monkeypatch):
     monkeypatch.setattr(notify, "post_teams", lambda s, payload: seen.setdefault("teams", payload) and True)
     out = notify.notify_alert(st, _alert(), "vm-office-01")
     assert out == {"telegram": True, "teams": True, "email": False}
-    assert "vm-office-01" in seen["tg"]
+    assert "HIGH ALERT" in seen["tg"] and "vm-office-01" in seen["tg"]
     assert seen["teams"]["type"] == "message"
 
 
@@ -85,3 +89,84 @@ def test_settings_expose_configured_flags():
     assert st.public_dict()["telegram_configured"] is True
     assert Settings().telegram_configured is False
     assert Settings().teams_configured is False
+
+
+def _rich_alert(**kw):
+    base = _alert(category="auth", description="Root signed in with a password from an external address.",
+                  raw="sshd[1842]: Accepted password for root from 203.0.113.45 port 51422 ssh2",
+                  origin="Wazuh CTI ruleset", rule_tags="T1021, T1078", rule_product="linux",
+                  entity_id="203.0.113.45")
+    base.update(kw)
+    return base
+
+
+def test_alert_preferences_can_hide_each_message_field():
+    st = Settings(
+        dashboard_url="https://fleet.example.internal", notify_show_when=False,
+        notify_show_category=False, notify_show_target=False, notify_show_case=False,
+        notify_show_origin=False, notify_show_description=False, notify_show_evidence=False,
+        notify_show_steps=False, notify_show_link=False, notify_show_server=False,
+        notify_footer="Contact the on-call analyst at ext. 120",
+    )
+    text = notify.format_alert_telegram(_rich_alert(), "vm-office-01", st)
+    assert "HIGH ALERT" in text
+    assert "File integrity: created" in text
+    assert "vm-office-01" not in text
+    for absent in ("Category", "Target", "When", "Case", "Raised by", "WHAT HAPPENED", "EVIDENCE",
+                   "WHAT TO CHECK", "Open alert in Alderson Fleet"):
+        assert absent not in text
+    assert "Contact the on-call analyst at ext. 120" in text
+
+    card = notify.build_teams_card(_rich_alert(), "vm-office-01", st)["attachments"][0]["content"]
+    fact_titles = {f["title"] for f in card["body"] if f.get("type") == "FactSet" for f in f["facts"]}
+    assert fact_titles == set()
+    body_types = [b.get("type") for b in card["body"]]
+    assert "FactSet" not in body_types and "Container" not in body_types
+    assert "actions" not in card
+    assert "Contact the on-call analyst at ext. 120" in str(card)
+
+
+def test_evidence_length_and_fields_are_configurable():
+    st = Settings(notify_evidence_chars=80, notify_show_steps=False)
+    raw = "A" * 120
+    alert = _rich_alert(raw=raw)
+    text = notify.format_alert_telegram(alert, "vm-office-01", st)
+    assert "A" * 79 in text and "A" * 100 not in text
+    assert "WHAT TO CHECK" not in text
+    assert "WHAT HAPPENED" in text
+    card = notify.build_teams_card(alert, "vm-office-01", st)["attachments"][0]["content"]
+    ev = [b for b in card["body"] if b.get("type") == "Container"][0]["items"][0]["inlines"][0]["text"]
+    assert len(ev) <= 81 and ev.endswith("…")
+    st2 = Settings(notify_show_evidence=True, notify_show_description=False)
+    text2 = notify.format_alert_telegram(_rich_alert(), "vm-office-01", st2)
+    assert "EVIDENCE" in text2 and "WHAT HAPPENED" not in text2
+
+
+def test_alert_category_filter_and_severity_threshold():
+    st = Settings(notify_min_severity="MEDIUM", notify_categories=["auth", "fim"])
+    assert notify.should_notify(st, "MEDIUM", "auth") is True
+    assert notify.should_notify(st, "HIGH", "integrity") is True  # alias -> fim
+    assert notify.should_notify(st, "HIGH", "http") is False
+    assert notify.should_notify(st, "LOW", "auth") is False
+    st_all = Settings(notify_min_severity="MEDIUM", notify_categories=[])
+    assert notify.should_notify(st_all, "MEDIUM", "http") is True
+    assert notify.should_notify(Settings(), "HIGH") is True
+
+
+def test_preview_payload_uses_same_formatter_and_sample():
+    payload = notify.preview_payload(notify.sample_alert(), "web-gateway-01", Settings())
+    assert "HIGH ALERT" in payload["telegram"] and "WHAT TO CHECK" in payload["telegram"]
+    assert "fleet.example.internal/alerts/128" in payload["telegram"]
+    assert "team-kicker" in payload["teams"] and "team-steps" in payload["teams"]
+    assert "Field integrity" not in payload["telegram"]
+
+
+def test_notify_alert_respects_category_filter(monkeypatch):
+    st = Settings(telegram_token="t", telegram_chat="1", notify_categories=["auth"])
+    sent = []
+    monkeypatch.setattr(notify, "post_telegram", lambda s, text: sent.append(text) or True)
+    out = notify.notify_alert(st, _rich_alert(category="http"), "vm-office-01")
+    assert out == {"telegram": False, "teams": False, "email": False}
+    assert not sent
+    out = notify.notify_alert(st, _rich_alert(category="auth"), "vm-office-01")
+    assert out["telegram"] is True and sent

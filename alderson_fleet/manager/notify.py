@@ -30,12 +30,141 @@ CHANNEL_KEYS = {
     "dashboard_url": "notify_dashboard_url",
 }
 
+# Alert content and delivery preferences. Stored in meta with the same name as
+# the Settings field, so an admin can change them from the dashboard without a
+# restart; Saved rows override the environment default.
+PREF_KEYS = {
+    "notify_min_severity": "notify_min_severity",
+    "notify_categories": "notify_categories",
+    "notify_show_when": "notify_show_when",
+    "notify_show_server": "notify_show_server",
+    "notify_show_category": "notify_show_category",
+    "notify_show_target": "notify_show_target",
+    "notify_show_case": "notify_show_case",
+    "notify_show_origin": "notify_show_origin",
+    "notify_show_description": "notify_show_description",
+    "notify_show_evidence": "notify_show_evidence",
+    "notify_show_steps": "notify_show_steps",
+    "notify_show_link": "notify_show_link",
+    "notify_evidence_chars": "notify_evidence_chars",
+    "notify_footer": "notify_footer",
+}
+SHOW_FIELDS = (
+    "notify_show_when",
+    "notify_show_server",
+    "notify_show_category",
+    "notify_show_target",
+    "notify_show_case",
+    "notify_show_origin",
+    "notify_show_description",
+    "notify_show_evidence",
+    "notify_show_steps",
+    "notify_show_link",
+)
+CATEGORY_ALIASES = {"integrity": "fim", "file": "fim"}
+
+
+def _as_bool(value, default: bool = False) -> bool:
+    if isinstance(value, bool):
+        return value
+    if value is None:
+        return default
+    text = str(value).strip().lower()
+    if text in ("1", "true", "yes", "on"):
+        return True
+    if text in ("0", "false", "no", "off", ""):
+        return False
+    return default
+
+
+def parse_categories(value) -> list[str]:
+    """Turn a JSON list, comma string or form list into sorted canonical keys."""
+    if isinstance(value, (list, tuple, set)):
+        items = [str(x) for x in value]
+    elif value is None:
+        items = []
+    else:
+        text = str(value).strip()
+        if text.startswith("["):
+            try:
+                parsed = json.loads(text)
+                items = [str(x) for x in parsed] if isinstance(parsed, list) else []
+            except Exception:  # noqa: BLE001 - fall back to comma parsing
+                items = text.strip("[]").split(",")
+        else:
+            items = text.split(",")
+    return sorted({CATEGORY_ALIASES.get(x.strip().lower(), x.strip().lower()) for x in items if x.strip()})
+
+
+def normalize_alert_prefs(values: dict, strict: bool = True) -> dict:
+    """Validate custom alert preferences; returns field -> cleaned value."""
+    cleaned: dict = {}
+    if "notify_min_severity" in values:
+        sev = str(values.get("notify_min_severity") or "HIGH").strip().upper()
+        if sev not in SEVERITY_RANK:
+            if strict:
+                raise ValueError("Minimum severity must be one of LOW, MEDIUM, HIGH or CRITICAL")
+            sev = "HIGH"
+        cleaned["notify_min_severity"] = sev
+    if "notify_categories" in values:
+        cats = parse_categories(values.get("notify_categories"))
+        if strict:
+            allowed = set(category_options_map())
+            bad = [c for c in cats if c not in allowed]
+            if bad:
+                raise ValueError(f"Unknown alert category: {bad[0]}")
+        cleaned["notify_categories"] = cats
+    for field in SHOW_FIELDS:
+        if field in values:
+            cleaned[field] = _as_bool(values.get(field))
+    if "notify_evidence_chars" in values:
+        try:
+            chars = int(str(values.get("notify_evidence_chars") or 320).strip())
+        except ValueError:
+            if strict:
+                raise ValueError("Evidence length must be a number between 80 and 2000")
+            chars = 320
+        chars = max(80, min(2000, chars))
+        cleaned["notify_evidence_chars"] = chars
+    if "notify_footer" in values:
+        footer = str(values.get("notify_footer") or "").strip()
+        if len(footer) > 240:
+            if strict:
+                raise ValueError("Footer note must be 240 characters or fewer")
+            footer = footer[:240]
+        cleaned["notify_footer"] = footer
+    return cleaned
+
+
+def _stored_pref(field: str, raw: str):
+    if field == "notify_categories":
+        return parse_categories(raw)
+    if field == "notify_evidence_chars":
+        try:
+            return max(80, min(2000, int(str(raw).strip())))
+        except ValueError:
+            return 320
+    if field == "notify_min_severity":
+        sev = str(raw or "HIGH").strip().upper()
+        return sev if sev in SEVERITY_RANK else "HIGH"
+    if field in SHOW_FIELDS:
+        return _as_bool(raw)
+    return str(raw or "")
+
 
 def with_channels(store: Store, settings: Settings) -> Settings:
-    """Settings with the channels saved from the dashboard applied."""
-    rows = store.query("SELECT key, value FROM meta WHERE key = ANY(%s)", (list(CHANNEL_KEYS.values()),))
+    """Settings with the channels and alert preferences saved from the dashboard applied."""
+    keys = list(CHANNEL_KEYS.values()) + list(PREF_KEYS.values())
+    rows = store.query("SELECT key, value FROM meta WHERE key = ANY(%s)", (keys,))
     saved = {r["key"]: r["value"] for r in rows}
-    return replace(settings, **{f: saved[k] for f, k in CHANNEL_KEYS.items() if k in saved})
+    overrides: dict = {}
+    for field, key in CHANNEL_KEYS.items():
+        if key in saved:
+            overrides[field] = saved[key]
+    for field, key in PREF_KEYS.items():
+        if key in saved:
+            overrides[field] = _stored_pref(field, saved[key])
+    return replace(settings, **overrides)
 
 
 def save_channels(store: Store, settings: Settings, values: dict) -> list[str]:
@@ -45,7 +174,7 @@ def save_channels(store: Store, settings: Settings, values: dict) -> list[str]:
         raise ValueError("Telegram token must look like 123456789:AA... (copy it from @BotFather)")
     if values.get("telegram_chat") and not re.fullmatch(r"-?\d+|@\w+", values["telegram_chat"]):
         raise ValueError("Telegram chat id must be a number (groups start with -) or @channelname")
-    for name, label, pattern in (("teams_webhook", "Teams webhook", r"https://[^\s/]+/\S+"),
+    for name, label, pattern in (("teams_webhook", "Teams webhook", r"https://[^\s/]+\S+"),
                                  ("dashboard_url", "Dashboard address", r"https?://[^\s/]+\S*")):
         if values.get(name) and not re.fullmatch(pattern, values[name]):
             raise ValueError(f"{label} must be a full {'https' if name == 'teams_webhook' else 'http(s)'} address")
@@ -54,6 +183,54 @@ def save_channels(store: Store, settings: Settings, values: dict) -> list[str]:
     for f in changed:
         store.set_meta(CHANNEL_KEYS[f], values[f])
     return changed
+
+
+def save_alert_prefs(store: Store, settings: Settings, values: dict) -> list[str]:
+    """Validate and persist alert content/delivery preferences. Returns changed field names."""
+    cleaned = normalize_alert_prefs(values, strict=True)
+    current = with_channels(store, settings)
+    changed: list[str] = []
+    for field, value in cleaned.items():
+        cur = getattr(current, field)
+        if field == "notify_categories":
+            same = sorted(cur or []) == sorted(value or [])
+            stored = json.dumps(value)
+        elif isinstance(cur, bool) or field in SHOW_FIELDS:
+            same = bool(cur) == bool(value)
+            stored = "1" if value else "0"
+        elif field == "notify_evidence_chars":
+            same = int(cur or 0) == int(value)
+            stored = str(value)
+        else:
+            same = str(cur or "") == str(value or "")
+            stored = str(value)
+        if not same:
+            store.set_meta(PREF_KEYS[field], stored)
+            changed.append(field)
+    return changed
+
+
+def apply_alert_prefs(settings: Settings, values: dict, strict: bool = False) -> Settings:
+    """Preview/helper: return a copy of Settings with pref values applied but not saved."""
+    cleaned = normalize_alert_prefs(values, strict=strict)
+    return replace(settings, **cleaned)
+
+
+def category_options() -> list[tuple[str, str]]:
+    """Canonical alert categories available in the filter, without duplicate labels."""
+    seen: set[str] = set()
+    options: list[tuple[str, str]] = []
+    for key, label in CATEGORY_LABELS.items():
+        canon = CATEGORY_ALIASES.get(key, key)
+        if canon in seen:
+            continue
+        seen.add(canon)
+        options.append((canon, label))
+    return options
+
+
+def category_options_map() -> dict[str, str]:
+    return dict(category_options())
 
 SEVERITY_RANK = {"LOW": 1, "MEDIUM": 2, "HIGH": 3, "CRITICAL": 4}
 
@@ -78,6 +255,16 @@ CATEGORY_LABELS = {
     "shirudo": "Kernel protection",
     "app": "Application",
     "hermes": "Automation",
+    "systemd": "Systemd",
+    "system": "System",
+    "cloud": "Cloud",
+    "configuration": "Configuration",
+    "file": "File integrity",
+    "network": "Network",
+    "suricata": "Suricata IDS",
+    "windows": "Windows",
+    "wazuh-it-hygiene": "Wazuh hygiene",
+    "wazuh-manager": "Wazuh manager",
 }
 
 
@@ -85,9 +272,19 @@ def category_label(category: str) -> str:
     return CATEGORY_LABELS.get((category or "").lower(), (category or "Event").replace("_", " ").capitalize())
 
 
-def should_notify(settings: Settings, severity: str) -> bool:
+def _canon_category(category: str) -> str:
+    cat = str(category or "").strip().lower()
+    return CATEGORY_ALIASES.get(cat, cat)
+
+
+def should_notify(settings: Settings, severity: str, category: str = "") -> bool:
     floor = SEVERITY_RANK.get((settings.notify_min_severity or "HIGH").upper(), 3)
-    return SEVERITY_RANK.get((severity or "").upper(), 0) >= floor
+    if SEVERITY_RANK.get((severity or "").upper(), 0) < floor:
+        return False
+    selected = {_canon_category(c) for c in (getattr(settings, "notify_categories", None) or []) if str(c).strip()}
+    if category and selected and _canon_category(category) not in selected:
+        return False
+    return True
 
 
 def _esc(value, limit: int = 300) -> str:
@@ -95,6 +292,36 @@ def _esc(value, limit: int = 300) -> str:
     if len(text) > limit:
         text = text[: limit - 1] + "…"
     return html.escape(text, quote=False)
+
+
+def alert_steps(alert: dict) -> list[str]:
+    """Investigation prompts for this alert; uses the same map as the alert detail page."""
+    explicit = alert.get("steps")
+    if explicit:
+        return [str(s).strip() for s in explicit if str(s).strip()]
+    try:
+        from . import alerts as alert_svc
+        cat = str(alert.get("category") or "").lower()
+        return list(alert_svc.NEXT_STEPS.get(cat, alert_svc.DEFAULT_STEPS))
+    except Exception:  # noqa: BLE001 - formatting must never fail ingest
+        return []
+
+
+def _clip(text: str, limit: int) -> str:
+    value = str(text or "").strip()
+    if len(value) <= limit:
+        return value
+    return value[: max(limit - 1, 1)].rstrip() + "…"
+
+
+def _clip_html(text: str, limit: int = 3900) -> str:
+    if len(text) <= limit:
+        return text
+    cut = text[:limit]
+    last_lt, last_gt = cut.rfind("<"), cut.rfind(">")
+    if last_lt > last_gt:
+        cut = cut[:last_lt]
+    return cut.rstrip() + "…"
 
 
 def _when(ts) -> str:
@@ -125,108 +352,244 @@ def headline(alert: dict, host: str) -> str:
     return f"{SEVERITY_WORD.get(str(alert.get('severity') or '').upper(), 'Alert')} · {title} on {host or alert.get('agent_id') or 'unknown host'}"
 
 
+def alert_content(alert: dict, host: str, settings: Settings) -> dict:
+    """Single content model shared by Telegram, Teams, e-mail and the web preview.
+
+    Every field honours the saved alert preferences, so the preview and the real
+    message always show the same selected facts.
+    """
+    severity = str(alert.get("severity") or "HIGH").upper()
+    severity_word = SEVERITY_WORD.get(severity, "Alert")
+    host_name = str(host or alert.get("agent_id") or "unknown host")
+    title = str(alert.get("title") or "New alert").strip()
+    category = category_label(alert.get("category") or "")
+    entity = str(alert.get("entity_id") or "").strip()
+    when = _when(alert.get("ts"))
+    case = _case_label(alert)
+    origin = str(alert.get("origin") or "").strip()
+    if origin:
+        extra = [x for x in (str(alert.get("rule_tags") or "").strip(), str(alert.get("rule_product") or "").strip()) if x]
+        if extra:
+            origin = " · ".join([origin] + extra)
+    description = str(alert.get("description") or "").strip()
+    raw_all = str(alert.get("raw") or "").strip()
+    ev_limit = int(getattr(settings, "notify_evidence_chars", 320) or 320)
+    raw = _clip(raw_all, ev_limit) if raw_all else ""
+    steps = alert_steps(alert)[:3] if getattr(settings, "notify_show_steps", True) else []
+    facts: list[dict] = []
+    if getattr(settings, "notify_show_server", True) and host_name:
+        facts.append({"key": "server", "label": "Server", "value": host_name, "code": True})
+    if getattr(settings, "notify_show_category", True) and category:
+        facts.append({"key": "category", "label": "Category", "value": category, "code": False})
+    if getattr(settings, "notify_show_target", True) and entity:
+        facts.append({"key": "target", "label": "Target", "value": entity, "code": True})
+    if getattr(settings, "notify_show_when", True) and when:
+        facts.append({"key": "when", "label": "When", "value": when, "code": False})
+    if getattr(settings, "notify_show_case", True) and case:
+        facts.append({"key": "case", "label": "Case", "value": case, "code": False})
+    if getattr(settings, "notify_show_origin", True) and origin:
+        facts.append({"key": "origin", "label": "Raised by", "value": origin, "code": False})
+    show_desc = getattr(settings, "notify_show_description", True) and bool(description)
+    show_ev = getattr(settings, "notify_show_evidence", True) and bool(raw)
+    link = alert_link(settings, alert) if getattr(settings, "notify_show_link", True) else ""
+    footer = str(getattr(settings, "notify_footer", "") or "").strip()
+    return {
+        "severity": severity, "severity_word": severity_word, "title": title, "host": host_name,
+        "category": category, "entity": entity, "when": when, "case": case, "origin": origin,
+        "description": description if show_desc else "", "evidence": raw if show_ev else "",
+        "steps": steps, "facts": facts, "link": link, "footer": footer,
+        "show_server": bool(getattr(settings, "notify_show_server", True)),
+    }
+
+
 def format_alert_telegram(alert: dict, host: str, settings: Settings) -> str:
-    """Telegram HTML message for one alert."""
-    severity = SEVERITY_WORD.get(str(alert.get("severity") or "").upper(), "Alert")
-    title = _esc(alert.get("title") or "New alert", 220)
-    lines = [
-        f"<b>{severity} · {title}</b>",
-        f"Server: <code>{_esc(host or alert.get('agent_id') or 'unknown')}</code>",
-        f"Category: {_esc(category_label(alert.get('category') or ''))}",
-        f"When: {_esc(_when(alert.get('ts')))}",
-    ]
-    if alert.get("entity_id"):
-        lines.append(f"Where: <code>{_esc(alert.get('entity_id'), 120)}</code>")
-    if _case_label(alert):
-        lines.append(f"Case: {_case_label(alert)}")
-    if alert.get("origin"):
-        lines.append(f"Raised by: {_esc(alert['origin'])}")
-    if alert.get("description"):
-        lines += ["", _esc(alert["description"])]
-    if alert.get("raw"):
-        lines += ["", f"<pre>{_esc(alert['raw'], 250)}</pre>"]
-    link = alert_link(settings, alert)
-    if link:
+    """Telegram HTML message for one alert, designed for a quick decision."""
+    c = alert_content(alert, host, settings)
+    head = f"<b>{c['severity']} ALERT</b>"
+    if c["show_server"] and c["host"]:
+        head += f" · <code>{_esc(c['host'])}</code>"
+    lines = [head, f"<b>{_esc(c['title'], 240)}</b>"]
+    facts = [f for f in c["facts"] if f["key"] != "server"]
+    if facts:
         lines.append("")
-        lines.append(f'<a href="{html.escape(link)}">Review in Alderson Fleet</a>')
-    return "\n".join(lines)[:3900]
+        for fact in facts:
+            value = f"<code>{_esc(fact['value'], 180)}</code>" if fact["code"] else _esc(fact["value"], 240)
+            lines.append(f"<b>{_esc(fact['label'])}</b> · {value}")
+    if c["description"]:
+        lines += ["", "<b>WHAT HAPPENED</b>", _esc(c["description"], 900)]
+    if c["evidence"]:
+        lines += ["", "<b>EVIDENCE</b>", f"<pre>{_esc(c['evidence'], 1000)}</pre>"]
+    if c["steps"]:
+        lines += ["", "<b>WHAT TO CHECK</b>"]
+        lines += [f"{i}. {_esc(step, 220)}" for i, step in enumerate(c["steps"], 1)]
+    if c["link"]:
+        lines += ["", f'<a href="{html.escape(c["link"], quote=True)}">Open alert in Alderson Fleet</a>']
+    if c["footer"]:
+        lines += ["", f"<i>{_esc(c['footer'], 240)}</i>"]
+    return _clip_html("\n".join(lines)[:3900])
 
 
 def format_alert_text(alert: dict, host: str, settings: Settings) -> str:
     """Plain-text version of the same message (logs, e-mail bridges, tests)."""
-    severity = SEVERITY_WORD.get(str(alert.get("severity") or "").upper(), "Alert")
-    lines = [
-        f"{severity} · {alert.get('title') or 'New alert'}",
-        f"Server: {host or alert.get('agent_id') or 'unknown'}",
-        f"Category: {category_label(alert.get('category') or '')}",
-        f"When: {_when(alert.get('ts'))}",
-    ]
-    if alert.get("entity_id"):
-        lines.append(f"Where: {alert.get('entity_id')}")
-    if _case_label(alert):
-        lines.append(f"Case: {_case_label(alert)}")
-    if alert.get("origin"):
-        lines.append(f"Raised by: {alert['origin']}")
-    if alert.get("description"):
-        lines.append(f"Details: {alert['description']}")
-    if alert.get("raw"):
-        lines.append(f"Evidence: {alert['raw']}")
-    link = alert_link(settings, alert)
-    if link:
-        lines.append(f"Open: {link}")
+    c = alert_content(alert, host, settings)
+    head = f"{c['severity']} ALERT · {c['title']}"
+    if c["show_server"] and c["host"]:
+        head += f" on {c['host']}"
+    lines = [head]
+    facts = [f for f in c["facts"] if f["key"] != "server"]
+    for fact in facts:
+        lines.append(f"{fact['label']}: {fact['value']}")
+    if c["description"]:
+        lines.append(f"What happened: {c['description']}")
+    if c["evidence"]:
+        lines.append(f"Evidence: {c['evidence']}")
+    if c["steps"]:
+        lines.append("What to check:")
+        lines += [f"{i}. {step}" for i, step in enumerate(c["steps"], 1)]
+    if c["link"]:
+        lines.append(f"Open: {c['link']}")
+    if c["footer"]:
+        lines.append(c["footer"])
     return "\n".join(lines)
+
+
+def _severity_color(severity: str) -> str:
+    return {"CRITICAL": "Attention", "HIGH": "Attention", "MEDIUM": "Warning", "LOW": "Good"}.get(severity, "Default")
 
 
 def build_teams_card(alert: dict, host: str, settings: Settings) -> dict:
     """Adaptive Card payload for a Microsoft Teams Incoming Webhook."""
-    severity = SEVERITY_WORD.get(str(alert.get("severity") or "").upper(), "Alert")
-    facts = [
-        {"title": "Server", "value": str(host or alert.get("agent_id") or "unknown")},
-        {"title": "Category", "value": category_label(alert.get("category") or "")},
-        {"title": "When", "value": _when(alert.get("ts"))},
-    ]
-    if alert.get("entity_id"):
-        facts.append({"title": "Where", "value": str(alert.get("entity_id"))})
-    if _case_label(alert):
-        facts.append({"title": "Case", "value": _case_label(alert)})
-    if alert.get("origin"):
-        facts.append({"title": "Raised by", "value": alert["origin"]})
-    body = [
+    c = alert_content(alert, host, settings)
+    body: list[dict] = [
         {
-            "type": "TextBlock",
-            "size": "Medium",
-            "weight": "Bolder",
-            "wrap": True,
-            "text": f"{severity} · {alert.get('title') or 'New alert'}",
+            "type": "TextBlock", "text": "ALDERSON FLEET · SECURITY ALERT",
+            "size": "Small", "weight": "Bolder", "fontType": "Monospace", "color": "Accent", "wrap": True,
         },
         {
-            "type": "TextBlock",
-            "spacing": "Small",
-            "wrap": True,
-            "isSubtle": True,
-            "text": f"Reported by Alderson Fleet on {host or alert.get('agent_id') or 'unknown host'}.",
+            "type": "TextBlock", "text": f"{c['severity_word']} alert",
+            "size": "Small", "weight": "Bolder", "fontType": "Monospace",
+            "color": _severity_color(c["severity"]), "spacing": "Small", "wrap": True,
         },
-        {"type": "FactSet", "facts": facts},
+        {
+            "type": "TextBlock", "text": c["title"], "size": "Large",
+            "weight": "Bolder", "wrap": True, "spacing": "None",
+        },
     ]
-    # RichTextBlock, not TextBlock: log text must not be rendered as Markdown links
-    for text, font in ((alert.get("description"), "Default"), (alert.get("raw"), "Monospace")):
-        if text:
-            body.append({"type": "RichTextBlock",
-                         "inlines": [{"type": "TextRun", "text": str(text)[:500], "fontType": font}]})
+    if c["facts"]:
+        body.append({
+            "type": "FactSet", "spacing": "Medium",
+            "facts": [{"title": f["label"], "value": f["value"]} for f in c["facts"]],
+        })
+    if c["description"]:
+        body.append({
+            "type": "TextBlock", "text": "WHAT HAPPENED", "size": "Small",
+            "weight": "Bolder", "fontType": "Monospace", "spacing": "Medium", "wrap": True,
+        })
+        body.append({
+            "type": "RichTextBlock", "wrap": True, "spacing": "Small",
+            "inlines": [{"type": "TextRun", "text": _clip(c["description"], 900)}],
+        })
+    if c["evidence"]:
+        body += [
+            {
+                "type": "TextBlock", "text": "EVIDENCE", "size": "Small", "weight": "Bolder",
+                "fontType": "Monospace", "spacing": "Medium", "wrap": True,
+            },
+            {
+                "type": "Container", "style": "emphasis", "spacing": "Small",
+                "items": [{
+                    "type": "RichTextBlock", "wrap": True,
+                    "inlines": [{"type": "TextRun", "text": c["evidence"], "fontType": "Monospace",
+                                 "size": "Small"}],
+                }],
+            },
+        ]
+    if c["steps"]:
+        body += [
+            {
+                "type": "TextBlock", "text": "WHAT TO CHECK", "size": "Small", "weight": "Bolder",
+                "fontType": "Monospace", "spacing": "Medium", "wrap": True,
+            },
+            {
+                "type": "RichTextBlock", "wrap": True, "spacing": "Small",
+                "inlines": [{"type": "TextRun", "text": "\n".join(
+                    f"{i}. {step}" for i, step in enumerate(c["steps"], 1))}],
+            },
+        ]
+    if c["footer"]:
+        body.append({
+            "type": "TextBlock", "text": c["footer"], "isSubtle": True, "size": "Small",
+            "wrap": True, "spacing": "Medium",
+        })
     card: dict = {
         "type": "AdaptiveCard",
         "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
         "version": "1.4",
         "body": body,
     }
-    link = alert_link(settings, alert)
-    if link:
-        card["actions"] = [{"type": "Action.OpenUrl", "title": "Review in Alderson Fleet", "url": link}]
+    if c["link"]:
+        card["actions"] = [{"type": "Action.OpenUrl", "title": "Open alert in Alderson Fleet", "url": c["link"]}]
     return {
         "type": "message",
         "attachments": [
             {"contentType": "application/vnd.microsoft.card.adaptive", "content": card}
         ],
+    }
+
+
+def render_teams_preview_html(alert: dict, host: str, settings: Settings) -> str:
+    """HTML mock of the same Adaptive Card content for the Settings preview pane."""
+    c = alert_content(alert, host, settings)
+    sev = c["severity"].lower()
+    parts = [
+        '<div class="team-kicker">ALDERSON FLEET · SECURITY ALERT</div>',
+        f'<div class="team-alert"><span class="sev-chip {sev}">{html.escape(c["severity"])}</span>'
+        f'<span class="team-title">{html.escape(c["title"])}</span></div>',
+    ]
+    if c["facts"]:
+        parts.append('<dl class="team-facts">')
+        for fact in c["facts"]:
+            parts.append(f'<dt>{html.escape(fact["label"])}</dt><dd>'
+                         f'{"<code>" + html.escape(fact["value"]) + "</code>" if fact["code"] else html.escape(fact["value"])}</dd>')
+        parts.append("</dl>")
+    if c["description"]:
+        parts.append(f'<div class="team-label">WHAT HAPPENED</div><p class="team-desc">{html.escape(c["description"])}</p>')
+    if c["evidence"]:
+        parts.append(f'<div class="team-label">EVIDENCE</div><pre class="team-evidence">{html.escape(c["evidence"])}</pre>')
+    if c["steps"]:
+        parts.append('<div class="team-label">WHAT TO CHECK</div><ol class="team-steps">'
+                     + "".join(f"<li>{html.escape(step)}</li>" for step in c["steps"]) + "</ol>")
+    if c["footer"]:
+        parts.append(f'<div class="team-footer">{html.escape(c["footer"])}</div>')
+    if c["link"]:
+        parts.append(f'<div class="team-actions"><a class="team-btn" href="{html.escape(c["link"], quote=True)}" '
+                     f'target="_blank" rel="noopener">Open alert in Alderson Fleet</a></div>')
+    return "".join(parts)
+
+
+def sample_alert() -> dict:
+    """Fixed sample used by the Settings preview and the Send a test button."""
+    from datetime import datetime, timezone
+    return {
+        "id": 128, "ts": datetime(2026, 12, 29, 16, 55, tzinfo=timezone.utc),
+        "severity": "HIGH", "category": "auth",
+        "title": "SSH root login via password authentication - 203.0.113.45",
+        "agent_id": "web-gateway-01-c3", "case_id": 12, "entity_id": "203.0.113.45",
+        "origin": "Wazuh CTI ruleset",
+        "description": ("Detects a successful SSH login as root using password authentication. Direct root SSH "
+                        "access via password bypasses key-based authentication best practice and is a common "
+                        "indicator of credential compromise."),
+        "raw": "sshd[1842]: Accepted password for root from 203.0.113.45 port 51422 ssh2",
+        "rule_level": "high", "rule_source": "wazuh", "rule_tags": "T1021, T1078", "rule_product": "linux",
+    }
+
+
+def preview_payload(alert: dict, host: str, settings: Settings) -> dict:
+    """HTML fragments for both channel previews; uses the same formatter as delivery."""
+    preview = settings if settings.dashboard_url else replace(settings, dashboard_url="https://fleet.example.internal")
+    return {
+        "telegram": format_alert_telegram(alert, host, preview),
+        "teams": render_teams_preview_html(alert, host, preview),
     }
 
 
@@ -336,7 +699,7 @@ def post_email(settings: Settings, subject: str, body: str) -> bool:
 def notify_alert(settings: Settings, alert: dict, host: str) -> dict:
     """Send one alert to every configured channel. Returns which channels accepted it."""
     result = {"telegram": False, "teams": False, "email": False}
-    if not should_notify(settings, str(alert.get("severity") or "")):
+    if not should_notify(settings, str(alert.get("severity") or ""), str(alert.get("category") or "")):
         return result
     if settings.telegram_token and settings.telegram_chat:
         result["telegram"] = post_telegram(settings, format_alert_telegram(alert, host, settings))

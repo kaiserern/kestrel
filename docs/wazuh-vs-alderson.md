@@ -2,7 +2,7 @@
 
 Reference line: **Wazuh 5.0.0** (documented product behaviour and the lab stack
 run on 29 December 2026); Wazuh 4.x is noted where it matters. Alderson Fleet
-state: **0.8.1** behaviour (`kaiserern/alderson-fleet`, commits through `78fae39`; documentation release 0.8.2 adds this document only).
+state: **0.9.0** (`kaiserern/alderson-fleet`, alert-message customization and live preview; earlier behaviour documented through 0.8.1).
 
 This is written for the person who has to choose a platform for an office of
 20–150 Linux VMs split across sites/providers and explain the choice to an
@@ -135,7 +135,7 @@ natively:
 condition parses and evaluates without raising, quantifier/modifier semantics,
 and the real SSH/kernel matches/near-misses;
 `tests/test_alert_detail_ui.py` checks stored columns and rendered `/alerts`,
-`/cases`, `/cases/<id>`. Full suite **223 passed**.
+`/cases`, `/cases/<id>`. Full suite **230 passed**.
 
 ### 2.4 Sizing against Wazuh's own ruleset
 
@@ -231,7 +231,7 @@ documented subset or lab-only path; **No** = not present.
 | Vulnerability detection | **Yes**: own Rust scanner on compact feeds (149 feeds, daily refresh, agent-side binary provisioning, ESM detection, filters); Trivy fallback; 0 diff to Trivy on 16 images; measured vs Wazuh above | **Yes**: CTI CVE feed + inventory-based detection |
 | Log collection | **Yes**: journald units/identifiers, files, docker JSON logs; default excludes `/var/log/audit/audit.log` because journald already carries it (~80 events/s risk) | **Yes**: many sources, decoders |
 | Rules / detection content | **Partial**: 91 built-in rules + **635 Wazuh CTI rules imported (210 active for Linux/agent sources)** + IoC lists + optional ML sidecar; 425 upstream rules stored disabled for lack of collectors | **Yes**: larger ruleset, 511 decoders in the 5 CTI snapshot (3,104/956 in the 4.2 public repo), CDB lists, IoCs, cloud/Windows content |
-| Alerting | **Yes**: Telegram HTML, Microsoft Teams Adaptive Card, SMTP e-mail, daily digest; in-process scheduler; Teams webhook was not live-tested (no webhook in lab) | **Yes** via integrations (Slack, PagerDuty, email, custom scripts); digests need cron/custom |
+| Alerting | **Yes**: Telegram HTML, Microsoft Teams Adaptive Card, SMTP e-mail, daily digest; in-process scheduler; alert preferences (minimum severity, categories, field toggles, evidence length, footer) and live Telegram/Teams preview in Settings; Teams webhook was not live-tested (no webhook in lab) | **Yes** via integrations (Slack, PagerDuty, email, custom scripts); digests need cron/custom |
 | Scheduling | **Yes**: daily digest + retention purge in Settings, once-per-day guard, audited, leader-lease on multi-manager | indexer/manager jobs + cron |
 | Correlation | **Yes**: brute-then-success, probe-then-success, FIM-then-exec | **Yes**: rule-based correlation, Active Response |
 | Active response | **Partial**: temporary nftables IP block with TTL, off by default | **Yes**: broader (firewall-drop, host-deny, custom scripts) |

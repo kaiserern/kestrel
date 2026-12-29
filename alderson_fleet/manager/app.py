@@ -945,11 +945,46 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
         if manager_url.startswith("https://"):
             ca_hint = ("Self-signed certificate: copy /etc/pki/tls/certs/fleet.crt from this host to "
                        "the VM and add --ca-bundle fleet.crt to the command above.")
+        active = notify.with_channels(store, settings)
+        preview_alert = notify.sample_alert()
+        preview = notify.preview_payload(preview_alert, "web-gateway-01", active)
+        pref_fields: list[dict] = [
+            {"key": "notify_show_server", "label": "Server", "desc": "Hostname or agent id"},
+            {"key": "notify_show_category", "label": "Category", "desc": "Sign-in activity, file integrity, ..."},
+            {"key": "notify_show_target", "label": "Target", "desc": "IP, file path or entity"},
+            {"key": "notify_show_when", "label": "Time", "desc": "When the alert fired"},
+            {"key": "notify_show_case", "label": "Case number", "desc": "Grouping in the console"},
+            {"key": "notify_show_origin", "label": "Raised by", "desc": "Rule source, MITRE tags and product"},
+            {"key": "notify_show_description", "label": "What happened", "desc": "Plain-language cause"},
+            {"key": "notify_show_evidence", "label": "Evidence line", "desc": "Raw log excerpt"},
+            {"key": "notify_show_steps", "label": "What to check", "desc": "First three investigation prompts"},
+            {"key": "notify_show_link", "label": "Alert link", "desc": "Deep link to the alert page"},
+        ]
+        for item in pref_fields:
+            item["value"] = bool(getattr(active, item["key"], True))
+        all_categories = not active.notify_categories
+        selected_categories = set(active.notify_categories or [])
+        alert_categories = [
+            {"key": key, "label": label, "checked": all_categories or key in selected_categories}
+            for key, label in notify.category_options()
+        ]
+        evidence_options = sorted({160, 320, 600, 900, int(active.notify_evidence_chars or 320)})
         resp = page(
             request,
             "settings.html",
             {
-                "settings": notify.with_channels(store, settings),
+                "settings": active,
+                "prefs": {
+                    "all_categories": all_categories,
+                    "selected_categories": selected_categories,
+                    "evidence_chars": int(active.notify_evidence_chars or 320),
+                },
+                "pref_fields": pref_fields,
+                "alert_categories": alert_categories,
+                "evidence_options": evidence_options,
+                "preview_alert": preview["telegram"],
+                "preview_teams": preview["teams"],
+                "preview_when": notify._when(preview_alert.get("ts")),
                 "groups": groups,
                 "tokens": tokens,
                 "users": users,
@@ -1116,15 +1151,80 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
         if action != "test":
             return back("notice", "Notification settings saved")
         active = notify.with_channels(store, settings)
-        sample = {"ts": utcnow(), "severity": "HIGH", "category": "service", "title": "Test message, no action needed",
-                  "description": "If you can read this, Alderson Fleet can send alerts to this channel."}
+        sample = notify.sample_alert()
         results = {}
         if active.telegram_configured:
-            results["Telegram"] = notify.send_telegram(active, notify.format_alert_telegram(sample, "dashboard", active))
+            results["Telegram"] = notify.send_telegram(active, notify.format_alert_telegram(sample, "web-gateway-01", active))
         if active.teams_configured:
-            results["Teams"] = notify.send_teams(active, notify.build_teams_card(sample, "dashboard", active))
+            results["Teams"] = notify.send_teams(active, notify.build_teams_card(sample, "web-gateway-01", active))
         if not results:
             return back("error", "Nothing to test: fill in the Telegram token and chat id, or the Teams webhook")
+        text = " · ".join(f"{name}: {err or 'sent'}" for name, err in results.items())
+        return back("error" if any(results.values()) else "notice", text)
+
+    @app.get("/settings/alert-preview")
+    def settings_alert_preview(request: Request):
+        """Live preview for the Settings form; no value is saved."""
+        require_page_user(request)
+        active = notify.with_channels(store, settings)
+        q = request.query_params
+        if q:
+            values: dict = {}
+            for field in notify.SHOW_FIELDS:
+                values[field] = str(q.get(field) or "").lower() in ("1", "true", "yes", "on")
+            values["notify_min_severity"] = q.get("notify_min_severity") or active.notify_min_severity
+            if str(q.get("all_categories") or "").lower() in ("1", "true", "yes", "on"):
+                values["notify_categories"] = []
+            else:
+                values["notify_categories"] = [str(x) for x in q.getlist("categories")] if hasattr(q, "getlist") else []
+            values["notify_evidence_chars"] = q.get("notify_evidence_chars") or active.notify_evidence_chars
+            values["notify_footer"] = q.get("notify_footer") or ""
+            active = notify.apply_alert_prefs(active, values, strict=False)
+        payload = notify.preview_payload(notify.sample_alert(), "web-gateway-01", active)
+        return JSONResponse(payload)
+
+    @app.post("/settings/alert-prefs")
+    async def settings_alert_prefs(request: Request):
+        user = require_page_user(request)
+        form = await request.form()
+        check_csrf(request, user, str(form.get("csrf") or ""))
+        require_role(user, "admin")
+        action = str(form.get("action") or "save")
+
+        def back(kind: str, text: str) -> RedirectResponse:
+            return RedirectResponse(f"/settings?{kind}={urllib.parse.quote_plus(text)}#alert-design", status_code=303)
+
+        checked_true = lambda name: str(form.get(name) or "").lower() in ("1", "true", "yes", "on")
+        cats = [str(x) for x in form.getlist("categories")] if hasattr(form, "getlist") else []
+        all_categories = checked_true("all_categories")
+        if not all_categories and not cats:
+            return back("error", "Pick at least one alert category, or choose All categories")
+        values: dict = {
+            "notify_min_severity": str(form.get("notify_min_severity") or "HIGH"),
+            "notify_categories": [] if all_categories else cats,
+            "notify_evidence_chars": str(form.get("notify_evidence_chars") or "320"),
+            "notify_footer": str(form.get("notify_footer") or ""),
+        }
+        for field in notify.SHOW_FIELDS:
+            values[field] = checked_true(field)
+        try:
+            changed = notify.save_alert_prefs(store, settings, values)
+        except ValueError as exc:
+            return back("error", str(exc))
+        if changed:
+            log_action(store, "notify.prefs.update", actor=user["username"], ip=client_ip(request),
+                       object="notifications", detail={"changed": changed})
+        if action != "test":
+            return back("notice", "Alert settings saved")
+        active = notify.with_channels(store, settings)
+        sample = notify.sample_alert()
+        results = {}
+        if active.telegram_configured:
+            results["Telegram"] = notify.send_telegram(active, notify.format_alert_telegram(sample, "web-gateway-01", active))
+        if active.teams_configured:
+            results["Teams"] = notify.send_teams(active, notify.build_teams_card(sample, "web-gateway-01", active))
+        if not results:
+            return back("error", "Nothing to test: configure Telegram or Teams above")
         text = " · ".join(f"{name}: {err or 'sent'}" for name, err in results.items())
         return back("error" if any(results.values()) else "notice", text)
 

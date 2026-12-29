@@ -20,7 +20,7 @@ No cloud account. No inbound port on the agent. No JVM, no Elasticsearch, no 8 G
 | **Log collection + scoring** | journald units and log files (sshd, sudo, auditd, firewalld, web access logs, docker) → manager → ONNX sidecar `/v1/score/batch` (one worker or a pool of them); events are kept even when the sidecar is down (`tier=unscored`) |
 | **Detection rules** | bundled plain-YAML content: 46 decoders, 91 built-in rules (SSH and sudo/su abuse, account changes, persistence via cron/systemd/PAM/ld.so.preload/authorized_keys, reverse shells and encoded payloads, web attack paths and scanner agents, kernel/systemd events, offensive packages, container escapes), the **Wazuh 5 CTI ruleset imported in full** (635 rules; 210 enabled for Linux/agent sources, with level, MITRE tags and plain-language descriptions) and an IoC list (IP / domain / sha256, extendable via `ALDFLEET_IOC_FILE`) — runs on every event, independent of the ML score |
 | **Alerts and cases** | tier gate, dedupe/cooldown, per-minute cap; alerts with the same server + category + target gather into one case |
-| **Notifications** | human-written Telegram message (HTML), Microsoft Teams Adaptive Card and plain-text e-mail over SMTP, each with a link back to the dashboard; daily digest on demand or scheduled |
+| **Notifications** | designed Telegram HTML message (severity band, title, facts, cause, evidence block, investigation steps, link), Microsoft Teams Adaptive Card with the same fields, and plain-text e-mail over SMTP; **Settings → Alert design and preview** lets admins choose minimum severity, alert categories, which fields appear, evidence length and a footer, with a live Telegram/Teams preview; daily digest on demand or scheduled |
 | **Automation** | built-in scheduler (no cron needed): daily digest and daily retention purge at times you pick in **Settings → Automation and alerts**, once-per-day guard, audited; on a multi-manager setup only the lease-holding leader runs them |
 | **Dashboard** | plain-language "what needs a look" view, server pages, alert triage, cases, compliance posture with CSV/JSON evidence export, audit log, settings (users, groups, connect a server, schedule, managers, channels) |
 | **Compliance evidence** | six framework maps — PCI DSS v4.0, ISO/IEC 27001, GDPR, HIPAA Security Rule, NIST SP 800-53 r5, TSC (SOC 2) — four-state status, evidence rows with host, check id, policy version, time and text; offline agents and stale scans never turn green |
@@ -155,7 +155,7 @@ alderson-fleet manager test-notify --channel teams
 alderson-fleet manager test-notify --channel email
 ```
 
-Telegram, Teams and e-mail are independent: configure any one, several, or none. The daily digest and the retention run are scheduled in **Settings → Automation and alerts** (defaults 08:00 and 03:00, server clock). See [docs/notifications.md](docs/notifications.md).
+Telegram, Teams and e-mail are independent: configure any one, several, or none. Message fields, alert categories, minimum severity, evidence length and a footer note are customized in **Settings → Alert design and preview** with a live Telegram/Teams preview. The daily digest and the retention run are scheduled in **Settings → Automation and alerts** (defaults 08:00 and 03:00, server clock). See [docs/notifications.md](docs/notifications.md).
 
 ### 4. Wazuh-compatible API (optional)
 
@@ -188,7 +188,7 @@ Install the manager the same way on a second host against the **same** `ALDFLEET
 | Storage | PostgreSQL rows, 365-day retention by day count | indexer with rollover-relative retention (GB/shard or docs) |
 | Detection content | 46 decoders, 91 built-in rules + 635 Wazuh 5 CTI rules imported (210 active for Linux/agent sources), IoC list, SCA policies, ML sidecar | large ruleset, decoders, IoC and CVE feeds (Wazuh Cloud CTI) |
 | Compliance | PCI DSS v4.0, ISO/IEC 27001, GDPR, HIPAA, NIST SP 800-53, TSC — CSV/JSON evidence | modules for PCI DSS, GDPR, HIPAA, NIST 800-53, TSC |
-| Alerting | Telegram, Teams, e-mail; built-in scheduler | integrations; cron for digests |
+| Alerting | Telegram, Teams, e-mail with customizable fields/categories, minimum severity and live preview; built-in scheduler | integrations; cron for digests |
 | HA | 2+ managers on one PostgreSQL, scheduler leader lease | indexer cluster + multiple managers |
 | Wazuh API | read-only subset on port 55000 | full API |
 | Install | one shell script per host | package + manager stack (wazuh-indexer, wazuh-manager, wazuh-dashboard) |
@@ -222,7 +222,7 @@ deploy/docker/  compose stack for the manager plane: Dockerfile.manager, Dockerf
 docs/           install, notifications, detection, Wazuh API compatibility, compliance
                 mapping, Wazuh comparison, office baseline, screenshots, docker guide
 scripts/        bench_fleet.py (synthetic N-agent capacity test)
-tests/          pytest (unit + component E2E), 223 tests
+tests/          pytest (unit + component E2E), 230 tests
 ```
 
 **How it flows:** agent spools events and reports in SQLite → `POST /v1/ingest` and `POST /v1/report/*` with `X-Agent-Id` / `X-Agent-Secret` → manager scores with the sidecar → normalises, runs the YAML detection rules and IoCs, correlates, dedupes → PostgreSQL → dashboard, chat/e-mail notifications and evidence export. Idempotency is per `(agent_id, seq)`; a large vulnerability report is uploaded in ≤2 MB chunks and stitched into one scan row. Scoring batches are split across sidecar workers with bounded failover; two managers share one database and elect a single scheduler leader.
@@ -266,7 +266,7 @@ Dashboard pages: **Overview** (fleet health, severity findings, top-N cards, nee
 ## Documentation
 
 - [docs/install.md](docs/install.md) — full install, TLS reverse proxy, sidecar pool, two managers behind a load balancer, Wazuh-compatible API port, PostgreSQL, air-gapped install, upgrade, uninstall, sizing, troubleshooting
-- [docs/notifications.md](docs/notifications.md) — Telegram bot, Microsoft Teams webhook, SMTP e-mail, message shape, digest and the scheduler
+- [docs/notifications.md](docs/notifications.md) — Telegram bot, Microsoft Teams webhook, SMTP e-mail, redesigned alert messages, customization/preview, digest and the scheduler
 - [docs/detection.md](docs/detection.md) — decoders, 91 built-in rules, the imported Wazuh 5 CTI pack (635 rules / 210 active), IoC lists, how to add your own
 - [docs/wazuh-api-compatibility.md](docs/wazuh-api-compatibility.md) — Wazuh-compatible endpoint subset, auth, agent object, what is not implemented
 - [docs/project-history.md](docs/project-history.md) — design history and delivery record from the first commit through 0.8.1, with measured numbers and decisions

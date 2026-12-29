@@ -183,6 +183,124 @@
   <p class="hint">High and critical alerts are sent. The token and webhook are stored in the manager database, so they are also in its backups; this page never shows them again. E-mail is still set in the manager environment: <span class="mono">ALDFLEET_SMTP_HOST</span> / <span class="mono">ALDFLEET_SMTP_TO</span>.</p>
 </div></section>
 
+<section class="section-block" id="alert-design" aria-label="Alert design and preview"><div class="card">
+  <div class="section-head">
+    <h2>Alert design and preview</h2>
+    <span class="section-meta">Telegram · Microsoft Teams · e-mail</span>
+  </div>
+  <p class="section-lead">Choose which alerts leave this manager and what every message shows. Changes appear in the live preview; saving applies them to new alerts, the test button and the e-mail body. The dashboard address above supplies the link inside each message.</p>
+  <div class="notify-layout">
+    <form method="post" action="/settings/alert-prefs" id="alert-prefs-form" class="notify-form" autocomplete="off">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <div class="pref-block">
+        <div class="pref-title">Delivery rules</div>
+        <div class="pref-row">
+          <label class="field-label" for="pref-min-sev">Minimum severity</label>
+          <select class="input input-sm" id="pref-min-sev" name="notify_min_severity">
+            {% for value, label in [('LOW', 'Low and above'), ('MEDIUM', 'Medium and above'), ('HIGH', 'High and above'), ('CRITICAL', 'Critical only')] %}
+            <option value="{{ value }}" {% if settings.notify_min_severity == value %}selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="pref-cats">
+          <label class="check-item pref-all"><input type="checkbox" name="all_categories" value="1" {% if prefs.all_categories %}checked{% endif %}> All categories</label>
+          <div class="category-grid" aria-label="Alert categories">
+            {% for cat in alert_categories %}
+            <label class="check-item cat-item"><input type="checkbox" name="categories" value="{{ cat.key }}" {% if cat.checked %}checked{% endif %}> {{ cat.label }}</label>
+            {% endfor %}
+          </div>
+          <p class="hint">Use All categories to include every category, including future ones. Uncheck it to choose specific categories; at least one is required.</p>
+        </div>
+      </div>
+
+      <div class="pref-block">
+        <div class="pref-title">Message fields</div>
+        <div class="toggle-grid">
+          {% for item in pref_fields %}
+          <label class="toggle-item">
+            <input type="checkbox" name="{{ item.key }}" value="1" {% if item.value %}checked{% endif %}>
+            <span><span class="toggle-name">{{ item.label }}</span><span class="toggle-desc">{{ item.desc }}</span></span>
+          </label>
+          {% endfor %}
+        </div>
+        <div class="pref-row">
+          <label class="field-label" for="pref-evidence">Evidence length</label>
+          <select class="input input-sm" id="pref-evidence" name="notify_evidence_chars">
+            {% for n in evidence_options %}
+            <option value="{{ n }}" {% if prefs.evidence_chars == n %}selected{% endif %}>{{ n }} characters</option>
+            {% endfor %}
+          </select>
+        </div>
+        <label class="field-label" for="pref-footer">Footer note (optional, 240 characters)</label>
+        <input class="input" id="pref-footer" name="notify_footer" value="{{ settings.notify_footer }}" maxlength="240" placeholder="e.g. Contact the on-call analyst at ext. 120">
+      </div>
+
+      <div class="notify-actions">
+        <button class="btn btn-primary" name="action" value="save" type="submit">Save alert settings</button>
+        <button class="btn btn-secondary" name="action" value="test" type="submit">Save and send a test</button>
+      </div>
+      <p class="hint">The preview uses a fixed sample alert and is never sent. “Save and send a test” saves these options first and then uses the configured channels above.</p>
+    </form>
+
+    <div class="pv-window" aria-label="Alert message preview">
+      <div class="pv-head">
+        <div class="pv-title">Preview</div>
+        <span class="pv-meta">sample alert · not sent</span>
+      </div>
+      <input class="pv-radio" type="radio" name="preview-channel" id="pv-telegram" checked>
+      <input class="pv-radio" type="radio" name="preview-channel" id="pv-teams">
+      <div class="pv-tabs" role="tablist" aria-label="Preview channel">
+        <label class="pv-tab" for="pv-telegram">Telegram</label>
+        <label class="pv-tab" for="pv-teams">Microsoft Teams</label>
+      </div>
+      <div class="pv-panels">
+        <div class="pv-panel pv-telegram">
+          <div class="tg-shell">
+            <div class="tg-bar"><span class="dot ok" aria-hidden="true"></span><span class="mono">Alderson Fleet alerts</span><span class="pv-meta">bot message</span></div>
+            <div class="tg-bubble" data-preview-body="telegram">{{ preview_alert | safe }}</div>
+          </div>
+        </div>
+        <div class="pv-panel pv-teams">
+          <div class="teams-shell">
+            <div class="teams-bar"><span class="teams-mark" aria-hidden="true"></span><span>Alderson Fleet</span><span class="pv-meta">incoming webhook card</span></div>
+            <div class="teams-card" data-preview-body="teams">{{ preview_teams | safe }}</div>
+          </div>
+        </div>
+      </div>
+      <p class="hint pv-note">{% if settings.dashboard_url %}Link opens {{ settings.dashboard_url }}/alerts/128.{% else %}Preview link uses https://fleet.example.internal until a dashboard address is set above.{% endif %}</p>
+    </div>
+  </div>
+</div></section>
+
+<script>
+(() => {
+  const form = document.getElementById('alert-prefs-form');
+  if (!form) return;
+  const tg = document.querySelector('[data-preview-body="telegram"]');
+  const teams = document.querySelector('[data-preview-body="teams"]');
+  let timer = null;
+  const refresh = () => {
+    const params = new URLSearchParams();
+    for (const el of form.elements) {
+      if (!el.name || el.name === 'csrf' || el.name === 'action') continue;
+      if (el.type === 'checkbox') { if (el.checked) params.append(el.name, el.value); }
+      else if (el.value !== undefined && el.value !== '') params.append(el.name, el.value);
+    }
+    fetch('/settings/alert-preview?' + params.toString(), { headers: { 'Accept': 'application/json' } })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!data) return;
+        if (tg) tg.innerHTML = data.telegram;
+        if (teams) teams.innerHTML = data.teams;
+      })
+      .catch(() => {});
+  };
+  const schedule = () => { clearTimeout(timer); timer = setTimeout(refresh, 120); };
+  form.addEventListener('input', schedule);
+  form.addEventListener('change', schedule);
+})();
+</script>
+
 <section class="section-block" id="model" aria-label="Alderson model"><div class="card">
   <div class="section-head">
     <h2>What the Alderson model does</h2>
