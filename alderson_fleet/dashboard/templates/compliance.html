@@ -2,67 +2,68 @@
 {% block title %}Compliance · Alderson Fleet{% endblock %}
 {% block module %}Compliance{% endblock %}
 {% block heading %}Compliance{% endblock %}
-{% block note %}<p class="note">{{ comp_voice }} {{ post.title }} · {{ comp_note }}. A requirement only turns green when fresh evidence exists — a server that is offline or a stale scan stays “waiting for data”.</p>{% endblock %}
+{% block note %}<p class="page-sub">{{ post.title }} — {{ post.summary.pass }} passing, {{ post.summary.fail }} failing, {{ post.summary.not_verified }} waiting for data. Green means fresh evidence; offline servers or old scans stay waiting.</p>{% endblock %}
 
 {% block tools %}
-<div class="seg" role="group" aria-label="Framework">
-  {% for f in frameworks %}
-    <a class="seg-item {% if f.id == framework %}is-active{% endif %}" href="/compliance?framework={{ f.id }}">{{ f.title | fw_short }}</a>
-  {% endfor %}
+<div class="comp-head-tools">
+  <div class="seg" role="group" aria-label="Framework">
+    {% for f in frameworks %}
+      <a class="seg-item {% if f.id == framework %}is-active{% endif %}" href="/compliance?framework={{ f.id }}">{{ f.title | fw_short }}</a>
+    {% endfor %}
+  </div>
+  <div class="comp-exports">
+    <a class="btn btn-sm" href="/compliance/export.csv?framework={{ framework }}">CSV</a>
+    <a class="btn btn-sm" href="/compliance/export.json?framework={{ framework }}">JSON</a>
+  </div>
 </div>
 {% endblock %}
 
 {% block content %}
-<div class="facts">
-  <div class="fact"><span class="fact-label">Passing</span><span class="fact-value text-good">{{ post.summary.pass }}</span></div>
-  <div class="fact"><span class="fact-label">Failing</span><span class="fact-value text-bad">{{ post.summary.fail }}</span></div>
-  <div class="fact"><span class="fact-label">Waiting for data</span><span class="fact-value text-warn">{{ post.summary.not_verified }}</span></div>
-  <div class="fact"><span class="fact-label">Not applicable</span><span class="fact-value">{{ post.summary.not_applicable }}</span></div>
-  <div class="fact"><span class="fact-label">Requirements</span><span class="fact-value">{{ post.requirements | length }}</span></div>
-</div>
+<section class="ap-kpis comp-kpis" aria-label="Compliance summary">
+  <article class="ap-kpi"><div class="ap-kpi-head"><span>Passing</span></div><div class="ap-kpi-value text-good">{{ post.summary.pass }}</div><div class="ap-kpi-sub">requirements with fresh evidence</div></article>
+  <article class="ap-kpi"><div class="ap-kpi-head"><span>Failing</span></div><div class="ap-kpi-value text-bad">{{ post.summary.fail }}</div><div class="ap-kpi-sub">requirements with a failing control</div></article>
+  <article class="ap-kpi"><div class="ap-kpi-head"><span>Waiting for data</span></div><div class="ap-kpi-value text-warn">{{ post.summary.not_verified }}</div><div class="ap-kpi-sub">offline server or stale scan</div></article>
+  <article class="ap-kpi"><div class="ap-kpi-head"><span>Not applicable</span></div><div class="ap-kpi-value">{{ post.summary.not_applicable }}</div><div class="ap-kpi-sub">no control applies</div></article>
+  <article class="ap-kpi"><div class="ap-kpi-head"><span>Requirements</span></div><div class="ap-kpi-value">{{ post.requirements | length }}</div><div class="ap-kpi-sub">in this framework</div></article>
+</section>
 
-<div class="toolbar-row">
-  <a class="btn btn-xs" href="/compliance/export.csv?framework={{ framework }}">Download evidence (CSV)</a>
-  <a class="btn btn-xs" href="/compliance/export.json?framework={{ framework }}">Download evidence (JSON)</a>
-</div>
-
-<section class="section-block" aria-label="Requirements"><div class="card">
-  <div class="section-head">
-    <h2>Requirements</h2>
-    <span class="section-meta">{{ post.title }}</span>
+<section class="ap-panel comp-panel" aria-label="Requirements">
+  <div class="ap-panel-head">
+    <div><h2 class="ap-panel-title">Requirements</h2><p class="ap-panel-sub">{{ post.title }} · controls and latest evidence</p></div>
   </div>
+  <div class="comp-ev-head"><span>Scope</span><span>Control</span><span>Result</span><span>Evidence</span></div>
   <div class="req-list">
     {% for r in post.requirements %}
-    <article class="req">
-      <div class="req-head">
-        <span class="req-id mono">{{ r.id }}</span>
+    <article class="comp-req">
+      <div class="comp-req-head">
+        <span class="comp-req-id mono">{{ r.id }}</span>
         <span class="res-chip {{ r.status }}">{{ r.status | res_word }}</span>
-        <h3 class="req-title">{{ r.title }}</h3>
+        <h3 class="comp-req-title">{{ r.title }}</h3>
       </div>
-      <div class="req-evidence">
+      <div class="comp-req-ev">
         {% for c in r.checks %}
-          <div class="ev-row">
-            <span class="mono xsmall muted">{{ c.host }}</span>
-            <span class="mono xsmall">{{ c.check_id }}</span>
+          <div class="comp-ev-row">
+            <span class="comp-ev-host mono">{{ c.host }}</span>
+            <span class="comp-ev-check mono">{{ c.check_id }}</span>
             <span class="res-chip {{ c.result }} res-xs">{{ c.result | res_word }}</span>
-            <span class="muted xsmall">{{ c.evidence_text }}</span>
+            <span class="comp-ev-text">{{ c.evidence_text }}</span>
           </div>
         {% endfor %}
         {% for d in r.derived %}
-          <div class="ev-row">
-            <span class="mono xsmall muted">fleet</span>
-            <span class="mono xsmall">{{ d.name }}</span>
+          <div class="comp-ev-row">
+            <span class="comp-ev-host mono">fleet</span>
+            <span class="comp-ev-check mono">{{ d.name }}</span>
             <span class="res-chip {{ d.status }} res-xs">{{ d.status | res_word }}</span>
-            <span class="muted xsmall">{{ d.detail }}</span>
+            <span class="comp-ev-text">{{ d.detail }}</span>
           </div>
         {% endfor %}
         {% if not r.checks and not r.derived %}
-          <span class="muted xsmall">No controls are mapped to this requirement yet.</span>
+          <div class="comp-no-ev">No controls are mapped to this requirement yet.</div>
         {% endif %}
       </div>
     </article>
     {% endfor %}
   </div>
-</div></section>
-<p class="hint">The control-to-requirement mapping is an internal working map (see docs/compliance-mapping.md). Have the control owner review it before handing it to an auditor.</p>
+</section>
+<p class="hint comp-hint">The control-to-requirement mapping is an internal working map. Have the control owner review it before handing it to an auditor.</p>
 {% endblock %}

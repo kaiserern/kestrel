@@ -833,17 +833,28 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
 
     # ------------------------------------------------------------------ cases
     @app.get("/cases", response_class=HTMLResponse)
-    def cases_page(request: Request, status: str = "open"):
+    def cases_page(request: Request, status: str = ""):
         user = require_page_user(request)
-        where = "WHERE status = %s" if status else ""
+        where = "WHERE c.status = %s" if status else ""
         params = (status,) if status else ()
         rows = store.query(
             f"SELECT c.id, c.ts, c.title, c.severity, c.status, c.agent_id, ag.host, c.alert_count, c.updated_at "
-            f"FROM cases c LEFT JOIN agents ag ON ag.agent_id = c.agent_id {where.replace('WHERE status', 'WHERE c.status')} "
-            "ORDER BY c.updated_at DESC LIMIT 200",
+            f"FROM cases c LEFT JOIN agents ag ON ag.agent_id = c.agent_id {where} "
+            "ORDER BY c.updated_at DESC LIMIT 500",
             params,
         )
-        return page(request, "cases.html", {"cases": rows, "status": status})
+        if status == "open":
+            columns = [{"key": "open", "label": "Open", "cases": rows}]
+        elif status == "resolved":
+            columns = [{"key": "resolved", "label": "Resolved", "cases": rows}]
+        else:
+            opened = [c for c in rows if c["status"] == "open"]
+            resolved = [c for c in rows if c["status"] == "resolved"]
+            columns = [
+                {"key": "open", "label": "Open", "cases": opened},
+                {"key": "resolved", "label": "Resolved", "cases": resolved},
+            ]
+        return page(request, "cases.html", {"cases": rows, "status": status, "columns": columns})
 
     @app.get("/cases/{case_id}", response_class=HTMLResponse)
     def case_page(request: Request, case_id: int):

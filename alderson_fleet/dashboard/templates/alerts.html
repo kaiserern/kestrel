@@ -2,74 +2,85 @@
 {% block title %}Alerts · Alderson Fleet{% endblock %}
 {% block module %}Alerts{% endblock %}
 {% block heading %}Alerts{% endblock %}
-{% block note %}<p class="note">{{ total }} alert{{ '' if total == 1 else 's' }} match this view, newest first. Open one to see why it fired, what to check and what else happened around it. “Raised by Alderson model” means a classifier judged the line, not a fixed rule: <a class="link" href="/settings#model">how it works</a>.</p>{% endblock %}
+{% block note %}<p class="page-sub">{{ total }} alert{{ '' if total == 1 else 's' }} in this view, newest first. Open one to read the evidence and what to check.</p>{% endblock %}
+{% block tools %}<a class="btn btn-sm" href="/settings#model">How alerts are raised</a>{% endblock %}
 
 {% block content %}
-<form method="get" action="/alerts" class="filter-row">
-  <select name="status" class="input input-sm" aria-label="Status">
-    <option value="">any status</option>
-    {% for s in ['new', 'acked', 'snoozed', 'false_positive', 'resolved'] %}
-      <option value="{{ s }}" {% if filters.status == s %}selected{% endif %}>{{ s.replace('_', ' ') }}</option>
-    {% endfor %}
-  </select>
-  <select name="severity" class="input input-sm" aria-label="Severity">
-    <option value="">any severity</option>
-    {% for s in ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'] %}
-      <option value="{{ s }}" {% if filters.severity == s %}selected{% endif %}>{{ s | sev_word }}</option>
-    {% endfor %}
-  </select>
-  <select name="category" class="input input-sm" aria-label="Category">
-    <option value="">any category</option>
-    {% for c in cats %}<option value="{{ c.category }}" {% if filters.category == c.category %}selected{% endif %}>{{ c.category | cat_label }}</option>{% endfor %}
-  </select>
-  <select name="agent" class="input input-sm" aria-label="Server">
-    <option value="">any server</option>
-    {% for a in agents %}<option value="{{ a.agent_id }}" {% if filters.agent == a.agent_id %}selected{% endif %}>{{ a.host }}</option>{% endfor %}
-  </select>
-  <input class="input input-sm grow" name="q" value="{{ filters.q }}" placeholder="search title, description, IP or raw text" aria-label="Search">
-  <button class="btn btn-secondary" type="submit">Filter</button>
-</form>
+<section class="ap-panel ap-filter-panel" aria-label="Alert filters">
+  <form method="get" action="/alerts" class="al-filters">
+    <div class="al-field"><label for="f-status">Status</label>
+      <select id="f-status" name="status" class="input input-sm">
+        <option value="">Any status</option>
+        {% for s in ['new', 'acked', 'snoozed', 'false_positive', 'resolved'] %}
+          <option value="{{ s }}" {% if filters.status == s %}selected{% endif %}>{{ s.replace('_', ' ') }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="al-field"><label for="f-severity">Severity</label>
+      <select id="f-severity" name="severity" class="input input-sm">
+        <option value="">Any severity</option>
+        {% for s in ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'] %}
+          <option value="{{ s }}" {% if filters.severity == s %}selected{% endif %}>{{ s | sev_word }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="al-field"><label for="f-category">Category</label>
+      <select id="f-category" name="category" class="input input-sm">
+        <option value="">Any category</option>
+        {% for c in cats %}<option value="{{ c.category }}" {% if filters.category == c.category %}selected{% endif %}>{{ c.category | cat_label }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="al-field"><label for="f-agent">Server</label>
+      <select id="f-agent" name="agent" class="input input-sm">
+        <option value="">Any server</option>
+        {% for a in agents %}<option value="{{ a.agent_id }}" {% if filters.agent == a.agent_id %}selected{% endif %}>{{ a.host }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="al-field al-field-q"><label for="f-q">Search</label>
+      <input id="f-q" class="input input-sm" name="q" value="{{ filters.q }}" placeholder="Title, description, IP or raw text">
+    </div>
+    <div class="al-field al-field-action"><span class="al-label-sp">Apply</span><button class="btn btn-primary" type="submit">Filter alerts</button></div>
+  </form>
+</section>
 
-<section class="section-block" aria-label="Alerts"><div class="card">
+<section class="ap-panel ap-alerts-panel" aria-label="Alerts list">
   {% if not alerts %}
-    <div class="empty">Nothing matches this filter. <a class="link" href="/alerts">Clear the filters</a> to see every alert.</div>
+    <div class="empty">Nothing matches this filter. <a class="text-link" href="/alerts">Clear the filters</a> to see every alert.</div>
   {% else %}
-  <ul class="alert-list">
+  <ul class="al-list">
     {% for a in alerts %}
-    <li class="alert-row">
-      <div class="alert-level-col">
-        <span class="sev-chip {{ a.severity | lower }}">{{ a.severity }}</span>
-        <span class="level-pill">level {{ a.rule_level or a.severity | lower }}</span>
-        <div class="alert-meta">{{ a.ts | ago }}</div>
-      </div>
-      <div class="alert-main">
-        <div class="alert-title"><a href="/alerts/{{ a.id }}">{{ a.title }}</a></div>
-        <div class="alert-meta">
-          <a href="/hosts/{{ a.agent_id }}">{{ a.host or a.agent_id }}</a>
-          · {{ a.category | cat_label }}
-          {% if a.entity_id %} · target <span class="mono">{{ a.entity_id }}</span>{% endif %}
-          {% if a.case_id %} · <a href="/cases/{{ a.case_id }}">case #{{ a.case_id }}</a>{% endif %}
+    <li class="al-row">
+      <div class="al-row-head">
+        <div class="al-row-tags">
+          <span class="sev-tag {{ a.severity | lower }}">{{ a.severity }}</span>
+          <span class="level-pill">level {{ a.rule_level or a.severity | lower }}</span>
+          <span class="al-when">{{ a.ts | ago }}</span>
         </div>
-        {% if a.description %}
-        <p class="alert-desc">{{ a.description }}</p>
-        {% endif %}
-        {% if a.raw %}
-        <div class="evidence-label">Evidence line</div>
+        <div class="al-row-right">
+          <span class="alert-status {{ a.status }}">{{ a.status.replace('_', ' ') }}</span>
+          <a class="btn btn-xs btn-secondary" href="/alerts/{{ a.id }}">Details</a>
+        </div>
+      </div>
+      <h3 class="al-title"><a href="/alerts/{{ a.id }}">{{ a.title }}</a></h3>
+      <div class="al-meta">
+        <a href="/hosts/{{ a.agent_id }}">{{ a.host or a.agent_id }}</a>
+        <span>·</span> {{ a.category | cat_label }}
+        {% if a.entity_id %}<span>·</span> target <span class="mono">{{ a.entity_id }}</span>{% endif %}
+        {% if a.case_id %}<span>·</span> <a href="/cases/{{ a.case_id }}">case #{{ a.case_id }}</a>{% endif %}
+      </div>
+      {% if a.description %}<p class="al-desc">{{ a.description }}</p>{% endif %}
+      {% if a.raw %}
+      <div class="al-evidence">
+        <span class="al-ev-label">Evidence line</span>
         <pre class="evidence-block">{{ a.raw }}</pre>
-        {% endif %}
-        <div class="rule-meta">
-          Raised by {{ a | origin }}
-          {% if a.rule_product %} · product {{ a.rule_product }}{% endif %}
-          {% if a.rule_tags %} · tags {{ a.rule_tags }}{% endif %}
-        </div>
       </div>
-      <div class="alert-side">
-        <span class="alert-status {{ a.status }}">{{ a.status.replace('_', ' ') }}</span>
-        <a class="btn btn-xs btn-secondary" href="/alerts/{{ a.id }}">Details</a>
+      {% endif %}
+      <div class="al-row-foot">
+        <span class="rule-meta">Raised by {{ a | origin }}{% if a.rule_product %} · product {{ a.rule_product }}{% endif %}{% if a.rule_tags %} · tags {{ a.rule_tags }}{% endif %}</span>
         {% if user.role != 'viewer' %}
-        <form method="post" action="/alerts/{{ a.id }}/action" class="alert-actions">
+        <form method="post" action="/alerts/{{ a.id }}/action" class="al-actions">
           <input type="hidden" name="csrf" value="{{ csrf }}">
-          {% if a.status == 'new' %}<button class="btn btn-xs" name="action" value="ack" type="submit">Acknowledge</button>{% endif %}
+          {% if a.status == 'new' %}<button class="btn btn-xs btn-secondary" name="action" value="ack" type="submit">Acknowledge</button>{% endif %}
           {% if a.status in ['new', 'acked', 'snoozed'] %}
             <button class="btn btn-xs" name="action" value="resolve" type="submit">Resolve</button>
             <button class="btn btn-xs btn-quiet" name="action" value="false_positive" type="submit">Not a threat</button>
@@ -84,11 +95,11 @@
   </ul>
   {% if pages > 1 %}
   <nav class="pager" aria-label="Pages">
-    {% if page_no > 1 %}<a class="btn btn-quiet btn-xs" href="?page_no={{ page_no - 1 }}&status={{ filters.status }}&severity={{ filters.severity }}&category={{ filters.category }}&agent={{ filters.agent }}&q={{ filters.q }}">← newer</a>{% endif %}
-    <span class="mono small muted">page {{ page_no }} of {{ pages }}</span>
-    {% if page_no < pages %}<a class="btn btn-quiet btn-xs" href="?page_no={{ page_no + 1 }}&status={{ filters.status }}&severity={{ filters.severity }}&category={{ filters.category }}&agent={{ filters.agent }}&q={{ filters.q }}">older →</a>{% endif %}
+    {% if page_no > 1 %}<a class="btn btn-sm" href="?page_no={{ page_no - 1 }}&status={{ filters.status }}&severity={{ filters.severity }}&category={{ filters.category }}&agent={{ filters.agent }}&q={{ filters.q }}">← Newer</a>{% endif %}
+    <span class="mono small muted">Page {{ page_no }} of {{ pages }}</span>
+    {% if page_no < pages %}<a class="btn btn-sm" href="?page_no={{ page_no + 1 }}&status={{ filters.status }}&severity={{ filters.severity }}&category={{ filters.category }}&agent={{ filters.agent }}&q={{ filters.q }}">Older →</a>{% endif %}
   </nav>
   {% endif %}
   {% endif %}
-</div></section>
+</section>
 {% endblock %}

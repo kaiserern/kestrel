@@ -2,42 +2,49 @@
 {% block title %}Cases · Alderson Fleet{% endblock %}
 {% block module %}Cases{% endblock %}
 {% block heading %}Cases{% endblock %}
-{% block note %}<p class="note">A case gathers every alert about the same server and target while it is still open, so you can finish it in one place. Open a case to see the full evidence, the rule behind each alert and the notes from the people who worked it.</p>{% endblock %}
+{% block note %}<p class="page-sub">Cases group alerts from the same server, category and target. Open a case to read the evidence and team notes.</p>{% endblock %}
 
 {% block tools %}
 <div class="seg" role="group" aria-label="Case filter">
-  <a class="seg-item {% if status == 'open' %}is-active{% endif %}" href="/cases?status=open">open</a>
-  <a class="seg-item {% if status == 'resolved' %}is-active{% endif %}" href="/cases?status=resolved">resolved</a>
-  <a class="seg-item {% if not status %}is-active{% endif %}" href="/cases">all</a>
+  <a class="seg-item {% if status == 'open' %}is-active{% endif %}" href="/cases?status=open">Open</a>
+  <a class="seg-item {% if status == 'resolved' %}is-active{% endif %}" href="/cases?status=resolved">Resolved</a>
+  <a class="seg-item {% if not status %}is-active{% endif %}" href="/cases">All</a>
 </div>
 {% endblock %}
 
 {% block content %}
-<section class="section-block" aria-label="Cases"><div class="card">
-  {% if not cases %}
-    <div class="empty">No cases in this view. That is good news.</div>
-  {% else %}
-  <ul class="alert-list">
-    {% for c in cases %}
-    <li class="alert-row">
-      <div class="alert-level-col">
-        <span class="sev-chip {{ c.severity | lower }}">{{ c.severity }}</span>
-        <span class="level-pill">{{ c.severity | sev_word }}</span>
-        <div class="alert-meta">#{{ c.id }}</div>
-      </div>
-      <div class="alert-main">
-        <div class="alert-title"><a class="link" href="/cases/{{ c.id }}">{{ c.title }}</a></div>
-        <div class="alert-meta">
-          {% if c.host or c.agent_id %}<a href="/hosts/{{ c.agent_id }}">{{ c.host or c.agent_id }}</a> · {% endif %}
-          {{ c.alert_count }} alert{{ '' if c.alert_count == 1 else 's' }} · updated {{ c.updated_at | ago }}
+<section class="case-board" aria-label="Case board">
+  {% for col in columns %}
+  <div class="case-col case-col-{{ col.key }}">
+    <div class="case-col-head">
+      <span class="case-col-title"><i class="case-dot {{ col.key }}"></i>{{ col.label }}</span>
+      <span class="case-col-count">{{ col.cases | length }}</span>
+    </div>
+    <div class="case-cards">
+      {% if not col.cases %}
+        <div class="case-empty">No {{ col.label | lower }} cases.</div>
+      {% else %}
+      {% for c in col.cases %}
+      <a class="case-card" href="/cases/{{ c.id }}">
+        <div class="case-card-top">
+          <span class="sev-tag {{ c.severity | lower }}">{{ c.severity }}</span>
+          <span class="case-card-id">#{{ c.id }}</span>
         </div>
-      </div>
-      <div class="alert-side">
-        <span class="alert-status {{ c.status }}">{{ c.status }}</span>
-      </div>
-    </li>
-    {% endfor %}
-  </ul>
-  {% endif %}
-</div></section>
+        <div class="case-card-title">{{ c.title }}</div>
+        <div class="case-card-meta">
+          {% if c.host or c.agent_id %}<span class="case-host">{{ c.host or c.agent_id }}</span>{% endif %}
+          <span>{{ c.alert_count }} alert{{ '' if c.alert_count == 1 else 's' }}</span>
+          <span>{{ c.updated_at | ago }}</span>
+        </div>
+        <div class="case-card-foot">
+          <span class="case-status"><i class="case-dot {{ c.status }}"></i>{{ c.status }}</span>
+          <span class="case-open">Open case →</span>
+        </div>
+      </a>
+      {% endfor %}
+      {% endif %}
+    </div>
+  </div>
+  {% endfor %}
+</section>
 {% endblock %}
