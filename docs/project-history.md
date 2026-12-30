@@ -469,6 +469,10 @@ each CTI snapshot refresh.
 
 - Settings → AI analyst now shows only two short chip groups by default: AI core (4 roles) and AI extended (4 roles). The complete 13-role list sits behind “See all 13 roles and what each one does”, grouped into AI core, AI extended, engine/folded and not active. Mobile is no longer a long plain text wall.
 
+### v0.11.4 — Mobile Settings / AI panel fit
+
+- Fixed the mobile Settings page where the long profile `<select>` forced the layout viewport to 492px (zoomed-out tiny UI): grid children/fields now have `min-width:0`, selects are capped to 100%, and mobile select/button/checkbox tap targets and text sizes are larger. Mobile AI settings panel now fits 390px without overflow.
+
 ---
 
 *Sources: git history of `kaiserern/alderson-fleet` through v0.9.0 (following `c1114b5`),
