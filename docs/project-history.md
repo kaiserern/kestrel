@@ -473,6 +473,11 @@ each CTI snapshot refresh.
 
 - Fixed the mobile Settings page where the long profile `<select>` forced the layout viewport to 492px (zoomed-out tiny UI): grid children/fields now have `min-width:0`, selects are capped to 100%, and mobile select/button/checkbox tap targets and text sizes are larger. Mobile AI settings panel now fits 390px without overflow.
 
+### v0.11.5 — Mobile select and checkbox polish
+
+- Shortened AI profile option labels (`core — 4 AI roles`, `extended — adds 4 optional roles`) with a clear one-line helper underneath; the mobile select no longer wraps or clips.
+- Added `color-scheme: dark` and orange accent to native selects/checkboxes so the checkbox is not a bright white browser default. Tests remain 242 passed.
+
 ---
 
 *Sources: git history of `kaiserern/alderson-fleet` through v0.9.0 (following `c1114b5`),
