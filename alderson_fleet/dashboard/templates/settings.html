@@ -378,6 +378,14 @@
         <div class="ai-field"><label for="ai-timeout">Waiting time per answer (seconds)</label>
           <input class="input input-sm" id="ai-timeout" name="ai_timeout_sec" type="number" min="5" max="120" value="{{ ai.endpoint.ai_timeout_sec }}">
         </div>
+        <div class="ai-field"><label for="ai-auto">Read new cases by itself (cases per hour)</label>
+          <input class="input input-sm" id="ai-auto" name="ai_auto_per_hour" type="number" min="0" max="60" value="{{ ai.auto_per_hour }}">
+          <p class="hint" style="margin:4px 0 0">0 is off. Otherwise the AI analyst reads new cases with a High or Critical alert, Critical first, at most this many per hour. Each case costs several model calls.</p>
+        </div>
+        <div class="ai-field"><label for="response-protected">Never block these addresses</label>
+          <input class="input" id="response-protected" name="response_protected" value="{{ ai.protected }}" placeholder="198.51.100.7 198.51.100.0/24" autocomplete="off" spellcheck="false">
+          <p class="hint" style="margin:4px 0 0">Your own public addresses, partners and customers. This counts for every block, also one a person starts.</p>
+        </div>
         <button class="btn btn-primary" name="action" value="save" type="submit">Save AI settings</button>
         <button class="btn btn-secondary" name="action" value="test" type="submit">Save and test the connection</button>
         {% if ai.endpoint.ai_api_key %}<button class="btn btn-secondary" name="action" value="clear_key" type="submit">Remove API key</button>{% endif %}

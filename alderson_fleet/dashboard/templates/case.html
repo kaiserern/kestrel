@@ -179,6 +179,44 @@
   {% endif %}
 </div></section>
 {% endif %}
+{% if actions.rows or actions.ips %}
+<section class="section-block" id="actions" aria-label="Actions"><div class="card">
+  <div class="section-head"><h2>Actions</h2><span class="section-meta">{{ actions.rows | length }}</span></div>
+  <p class="note">Block a public address on this server for a short time. Analysts and the AI can only propose; an administrator approves. The block ends by itself.</p>
+  {% if not actions.allowed %}<p class="hint">Blocking is turned off for this server's group. An administrator can turn it on in the group settings (active_response).</p>
+  {% elif actions.candidates and user.role in ('analyst', 'admin') %}
+  <form method="post" action="/cases/{{ case.id }}/block" class="inline-form wrap">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <select class="input input-sm" name="target" aria-label="Address to block">{% for ip in actions.candidates %}<option>{{ ip }}</option>{% endfor %}</select>
+    <button class="btn btn-secondary" type="submit">Propose a block</button>
+  </form>
+  {% endif %}
+  <ul class="row-list">
+    {% for r in actions.rows %}
+    <li class="row-item stack-sm">
+      <div class="row-line">
+        <span class="mono small muted">{{ r.ts | ts }}</span>
+        <span class="grow"><span>Block IP</span> <a class="link mono" href="/ip?q={{ r.target | urlencode }}">{{ r.target }}</a> <span class="small muted">{{ r.ttl_sec // 60 }} min</span></span>
+        <span class="level-pill">{{ r.label }}</span>
+      </div>
+      <div class="alert-meta"><span>Proposed by</span> {{ r.actor }}{% if r.decided_by %} · <span>decided by</span> {{ r.decided_by }} · {{ r.decided_at | ts }}{% endif %}</div>
+      {% if r.reason %}<div class="small">{{ r.reason }}</div>{% endif %}
+      {% if r.error %}<div class="hint">{{ r.error }}</div>{% endif %}
+      {% if r.status == 'proposed' and user.role in ('analyst', 'admin') or r.live and user.role == 'admin' %}
+      <form method="post" class="inline-form">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        {% if r.live %}<button class="btn btn-secondary btn-sm" formaction="/actions/{{ r.id }}/undo" type="submit">Undo the block</button>
+        {% else %}
+        {% if user.role == 'admin' %}<button class="btn btn-danger btn-sm" formaction="/actions/{{ r.id }}/approve" type="submit">Approve and block</button>{% endif %}
+        <button class="btn btn-secondary btn-sm" formaction="/actions/{{ r.id }}/reject" type="submit">Turn down</button>
+        {% endif %}
+      </form>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+</div></section>
+{% endif %}
 <section class="section-block" aria-label="Notes"><div class="card">
   <div class="section-head"><h2>Notes</h2><span class="section-meta">{{ notes | length }}</span></div>
   <p class="note">Write down what you checked and what you did next, so the next person does not repeat the same work.</p>

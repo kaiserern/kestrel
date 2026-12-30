@@ -64,7 +64,7 @@ def test_role_catalog_has_thirteen_honest_roles():
     by_id = {r["id"]: r for r in catalog}
     assert by_id["triage"]["is_ai"] and by_id["triage"]["status"] == "AI · core"
     assert by_id["vulnerability"]["status"] == "AI · extended"
-    assert by_id["responder"]["status"] == "not in this release"
+    assert by_id["responder"]["status"] == "engine"
     assert by_id["commander"]["status"] == "engine"
     assert ai_roles.roles_for_profile("core") == ["triage", "correlation", "investigation", "reporter"]
     assert len(ai_roles.roles_for_profile("extended")) == 11

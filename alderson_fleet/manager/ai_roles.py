@@ -30,8 +30,8 @@ ROLE_CATALOG: list[dict] = [
      "profile": "extended", "description": "Writes a response plan for a person to carry out; it starts nothing itself."},
     {"id": "detection-engineer", "label": "Detection Engineer", "codename": "Forge", "kind": "ai",
      "profile": "extended", "description": "Drafts a rule or a tuning for this case; it is never switched on automatically."},
-    {"id": "responder", "label": "SecOps Verification", "codename": "Enforcer", "kind": "inactive",
-     "profile": "none", "description": "Not active in this release; no server-changing action is executed."},
+    {"id": "responder", "label": "SecOps Verification", "codename": "Enforcer", "kind": "engine",
+     "profile": "always", "description": "Checks on the server that an approved block works, and undoes it on request; no model call."},
 ]
 
 CORE_ROLES: tuple[str, ...] = ("triage", "correlation", "investigation", "reporter")
@@ -59,8 +59,6 @@ def role_label(role_id: str) -> str:
 
 
 def role_status(role: dict) -> str:
-    if role["kind"] == "inactive":
-        return "not in this release"
     if role["kind"] == "engine":
         return "engine"
     if role["profile"] == "extended":
@@ -150,7 +148,10 @@ ROLE_PROMPTS: dict[str, str] = {
         "Role: IR Lead. Write a response plan that a person will carry out; nothing runs automatically. "
         'Return JSON with "summary" (at most 500 characters: the goal and the urgency) and up to 5 "checks", '
         "each one step in order, at most 300 characters, with what it could break and how to undo it. "
-        "Only name addresses, accounts and servers that are in the evidence."
+        "Only name addresses, accounts and servers that are in the evidence. If blocking an attacking public "
+        'address for a short time would clearly help, add "actions": at most 3 objects '
+        '{"action": "block_ip", "target": "<IPv4 from the alerts>", "reason": "<one short sentence>"}. '
+        "These are only proposals: an administrator approves or rejects each one. Otherwise leave it out."
     ),
     "detection-engineer": (
         "Role: Detection Engineer. Propose one new rule or one tuning for this case; a person tests it "
@@ -185,5 +186,4 @@ def grouped_catalog() -> list[dict]:
         {"key": "core", "label": "AI core — runs by default", "roles": pick(kind="ai", profile="core")},
         {"key": "extended", "label": "AI extended — runs when the case has data", "roles": pick(kind="ai", profile="extended")},
         {"key": "engine", "label": "Deterministic engine", "roles": pick(kind="engine")},
-        {"key": "inactive", "label": "Not active in this release", "roles": pick(kind="inactive")},
     ]

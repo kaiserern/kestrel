@@ -2,6 +2,14 @@
 
 All notable changes to Alderson Fleet, newest first. The dashboard Changelog page reads this file.
 
+## [0.24.0] - 2026-12-31
+**Summary:** Block an address from the case page after approval, check that it works, undo it, and let the AI read urgent cases by itself.
+- The case page has an Actions section: the AI analyst (extended profile) and analysts propose a temporary block, an administrator approves or turns it down.
+- Only public addresses from the case's own alerts can be proposed. A never-block list, a limit of 20 blocks per hour and your own address are checked again at approval.
+- The agent asks the firewall whether the block is really there, and a block can be undone early. Update the agents for this check.
+- A proposal expires after 60 minutes, and a block the server does not fetch within 10 minutes is dropped instead of being carried out late.
+- Optional: the AI analyst reads new High and Critical cases by itself, up to a number per hour you choose. Off by default.
+
 ## [0.23.0] - 2026-12-31
 **Summary:** A lighter database: one table per day, fewer queries per log line and settings that fit an 8 GB machine.
 - Log lines are stored in one table per day, so cleaning up an old day takes a moment. Existing lines stay where they are, and a day that is not fully archived is never removed.

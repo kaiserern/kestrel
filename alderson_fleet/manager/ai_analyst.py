@@ -2,7 +2,7 @@
 
 The model reads a bounded, redacted evidence packet built by the manager and may
 ask for the few read-only lookups in ``ai_tools``. It has no database credentials,
-writes no SQL and cannot change a server. Results
+writes no SQL and cannot change a server; it can only propose a block that an administrator decides on. Results
 are advisory text stored in ``ai_runs`` / ``ai_steps`` and rendered for a human.
 """
 from __future__ import annotations
@@ -21,7 +21,7 @@ import psycopg
 
 from ..common import redact
 from ..store import Store
-from . import ai_tools, playbooks
+from . import ai_tools, playbooks, response
 from .audit import log_action
 from .ai_roles import BASE_SYSTEM_PROMPT, EXTENDED_ROLES, LOOKUP_PROMPT, LOOKUP_ROLES, ROLE_PROMPTS, SKILLS, roles_for_profile
 
@@ -36,6 +36,7 @@ MAX_LOOKUPS_PER_ROUND = 3
 MAX_RUN_SEC = 1200  # start_run gives up on a run after 30 minutes, so stop well before that
 SETTING_KEYS = ("ai_base_url", "ai_model", "ai_api_key", "ai_timeout_sec")  # also the names in meta
 TECHNIQUE_RE = re.compile(r"\bT\d{4}(?:\.\d{3})?\b")
+AUTO_ACTOR = "auto-triage"
 AI_POOL = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ai-analyst")
 
 
@@ -49,6 +50,12 @@ def prefs(store: Store) -> dict:
     if profile not in ("core", "extended"):
         profile = "core"
     return {"enabled": enabled, "profile": profile}
+
+
+def auto_per_hour(store: Store) -> int:
+    """Cases the analyst may read by itself per hour; 0 is off."""
+    value = str(store.get_meta("ai_auto_per_hour", "0") or "0")
+    return min(int(value), 60) if value.isdecimal() else 0
 
 
 def with_ai(store: Store, settings):
@@ -123,6 +130,7 @@ def status(store: Store, settings) -> dict:
         "profile": p["profile"],
         "configured": configured(settings),
         "model": getattr(settings, "ai_model", "") if configured(settings) else "",
+        "auto_per_hour": auto_per_hour(store),
     }
 
 
@@ -285,6 +293,8 @@ def _clean_step(role: str, raw, valid_ids: set[int]) -> dict:
         "findings": _clean_findings(raw, valid_ids),
         "checks": _clean_checks(raw),
         "content": content,
+        "actions": [a for a in raw["actions"] if isinstance(a, dict)][:3]
+        if role == "response-planner" and isinstance(raw.get("actions"), list) else [],
     }
 
 
@@ -558,6 +568,7 @@ def run_graph(store: Store, settings, run_id: int, case_id: int, profile: str) -
                     "checks": cleaned["checks"],
                     "content": cleaned["content"][:2000],
                 }
+                _propose(store, settings, run_id, case_id, cleaned.get("actions") or [])
             if role == "triage" and cleaned["summary"]:
                 first_summary = cleaned["summary"]
         latency = int((time.monotonic() - started) * 1000)
@@ -594,6 +605,39 @@ def run_graph(store: Store, settings, run_id: int, case_id: int, profile: str) -
         except Exception:  # noqa: BLE001
             log.exception("could not write ai.run audit event")
         return row
+
+
+def _propose(store: Store, settings, run_id: int, case_id: int, actions: list[dict]) -> None:
+    """The model's proposals; response.propose refuses any address that is not in the case's own alerts."""
+    for a in actions:
+        if a.get("action") != "block_ip":
+            continue
+        try:
+            response.propose(store, settings, case_id, str(a.get("target") or ""), _redacted(a.get("reason"), 300),
+                             "AI analyst", run_id=run_id)
+        except ValueError as exc:
+            log.info("proposal of run %s not kept: %s", run_id, exc)
+
+
+def auto_triage(store: Store, settings) -> int | None:
+    """Start at most one run for a fresh High or Critical case nobody looked at with the AI yet."""
+    limit = auto_per_hour(store)
+    if not limit or not prefs(store)["enabled"] or not configured(with_ai(store, settings)):
+        return None
+    # one at a time, and a pause after an error: a model that is down must not use up the budget
+    if store.scalar(
+            "SELECT count(*) FILTER (WHERE ts > now() - interval '1 hour') >= %s "
+            "OR coalesce(bool_or(status IN ('queued', 'running') AND ts > now() - interval '30 minutes'), false) "
+            "OR coalesce(bool_or(status = 'error' AND ts > now() - interval '15 minutes'), false) "
+            "FROM ai_runs WHERE requested_by = %s AND ts > now() - interval '1 hour'", (limit, AUTO_ACTOR)):
+        return None
+    # two minutes, so the first alerts of an attack are together in the case
+    case = store.query_one(
+        "SELECT c.id FROM cases c JOIN case_alerts ca ON ca.case_id = c.id JOIN alerts a ON a.id = ca.alert_id "
+        "WHERE c.status = 'open' AND c.created_at BETWEEN now() - interval '24 hours' AND now() - interval '2 minutes' "
+        "AND a.severity IN ('CRITICAL', 'HIGH') AND NOT EXISTS (SELECT 1 FROM ai_runs r WHERE r.case_id = c.id) "
+        "GROUP BY c.id ORDER BY bool_or(a.severity = 'CRITICAL') DESC, c.id DESC LIMIT 1")
+    return start_run(store, settings, case["id"], AUTO_ACTOR)["id"] if case else None
 
 
 def _worker(store: Store, settings, run_id: int, case_id: int, profile: str) -> None:

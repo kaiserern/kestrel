@@ -16,6 +16,7 @@ from ..config import Settings
 from ..store import WIB, Store, ts_to_dt
 from .correlation import AUTH_FAIL_RE, AUTH_OK_RE
 from .detection import load_content
+from .response import LIVE_SQL
 
 BACKFILL_STEP = 5000  # event ids per transaction
 MAX_IPS_PER_LINE = 20
@@ -110,7 +111,7 @@ def summary(store: Store, settings: Settings, ip: str, days: int = 0) -> dict:
             (ip, days, days)),
         "ioc": ip in load_content(settings)["iocs"]["ips"],
         "blocks": store.query(
-            "SELECT r.ts, r.status, r.ttl_sec, r.actor, coalesce(g.host, r.agent_id) AS host FROM response_actions r "
+            f"SELECT r.id, r.ts, r.status, r.ttl_sec, r.actor, {LIVE_SQL} AS live, coalesce(g.host, r.agent_id) AS host FROM response_actions r "
             "LEFT JOIN agents g ON g.agent_id = r.agent_id WHERE r.action = 'block_ip' AND r.target = %s "
             "ORDER BY r.ts DESC LIMIT 20", (ip,)),
         "backfill": int(store.get_meta("ip_backfill_next") or 0),

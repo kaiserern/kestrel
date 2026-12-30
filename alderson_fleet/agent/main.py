@@ -897,9 +897,10 @@ class Agent:
 
     def execute_active_response(self, payload: dict) -> dict:
         ar = self.group_cfg("active_response")
-        if not ar.get("enabled"):
-            return {"ok": False, "error": "active response not allowed"}
         action = payload.get("action")
+        # undoing our own block stays possible after the group was switched off
+        if action != "unblock_ip" and (not ar.get("enabled") or action not in (ar.get("allowed_actions") or [])):
+            return {"ok": False, "error": "active response not allowed"}
         max_ttl = int(ar.get("max_ttl_sec") or 900)
         if action == "block_ip":
             out = active.block_ip(str(payload.get("target") or ""), int(payload.get("ttl_sec") or 300), max_ttl)

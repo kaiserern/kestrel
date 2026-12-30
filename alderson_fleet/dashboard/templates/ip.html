@@ -91,7 +91,7 @@
   <div class="section-head"><h2>Block history</h2></div>
   <ul class="row-list small">
     {% for b in f.blocks %}
-    <li class="row-item"><span class="mono small muted">{{ b.ts | ts }}</span><span class="grow">{{ b.host }}</span><span class="mono small">{{ b.status }}</span><span class="mono small">{{ (b.ttl_sec or 0) // 60 }} min</span><span class="small muted">{{ b.actor }}</span></li>
+    <li class="row-item"><span class="mono small muted">{{ b.ts | ts }}</span><span class="grow">{{ b.host }}</span><span class="mono small">{{ b.status }}</span><span class="mono small">{{ (b.ttl_sec or 0) // 60 }} min</span><span class="small muted">{{ b.actor }}</span>{% if b.live and user.role == 'admin' %}<form method="post" action="/actions/{{ b.id }}/undo" class="inline-form"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn btn-secondary btn-sm" type="submit">Undo the block</button></form>{% endif %}</li>
     {% endfor %}
   </ul>
 </div></section>

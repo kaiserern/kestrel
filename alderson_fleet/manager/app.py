@@ -30,7 +30,7 @@ from . import ai_analyst
 from . import alerts as alert_svc
 from . import compliance as compliance_svc
 from ..changelog import load_changelog
-from . import incidents, ipforensics, maintenance, notify, reports, reporting as report_svc, security
+from . import incidents, ipforensics, maintenance, notify, reports, reporting as report_svc, response as response_svc, security
 from .audit import log_action
 from .ingest import ingest_events
 from .scoring import Sidecar
@@ -318,17 +318,8 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
         result = result if isinstance(result, dict) else {}
         ok = agent_svc.finish_task(store, agent["agent_id"], task_id, str(payload.get("status") or "failed"), result)
         store.execute("UPDATE agents SET last_seen_at = now() WHERE agent_id = %s", (agent["agent_id"],))
-        action_id = str(result.get("response_action_id") or "")
-        if payload.get("type") == "active_response" and action_id.isdecimal() and len(action_id) < 19:
-            store.execute(
-                "UPDATE response_actions SET status = %s, detail = %s WHERE id = %s AND agent_id = %s",
-                (
-                    "executed" if payload.get("status") == "done" else "failed",
-                    json.dumps(result)[:2000],
-                    int(action_id),
-                    agent["agent_id"],
-                ),
-            )
+        if payload.get("type") == "active_response":
+            response_svc.record_result(store, agent["agent_id"], task_id, payload.get("status") == "done", result)
         return {"ok": ok}
 
     async def _read_json(request: Request) -> dict:
@@ -1031,8 +1022,38 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
         ai["can_run"] = user["role"] in ("analyst", "admin")
         return page(request, "case.html", {
             "case": case, "notes": notes, "alerts": alerts, "summary": summary,
-            "ai": ai, "ai_steps": ai_steps,
+            "ai": ai, "ai_steps": ai_steps, "actions": response_svc.for_case(store, settings, case),
         })
+
+    @app.post("/cases/{case_id}/block")
+    def case_block(request: Request, case_id: int, target: str = Form(""), csrf: str = Form("")):
+        user = require_page_user(request)
+        check_csrf(request, user, csrf)
+        require_role(user, "analyst")
+        try:
+            response_svc.propose(store, settings, case_id, target, "", user["username"], ip=client_ip(request))
+            result = "notice=Block+proposed"
+        except ValueError as exc:
+            result = f"error={urllib.parse.quote_plus(str(exc))}"
+        return RedirectResponse(f"/cases/{case_id}?{result}#actions", status_code=303)
+
+    @app.post("/actions/{action_id}/{verb}")
+    def action_decide(request: Request, action_id: int, verb: str, csrf: str = Form("")):
+        user = require_page_user(request)
+        check_csrf(request, user, csrf)
+        require_role(user, "analyst" if verb == "reject" else "admin")
+        row = store.query_one("SELECT case_id, target FROM response_actions WHERE id = %s", (action_id,))
+        if not row or verb not in ("approve", "reject", "undo"):
+            raise HTTPException(status_code=404, detail="action not found")
+        try:
+            response_svc.decide(store, settings, action_id, verb, user["username"], client_ip(request))
+            result = "notice=" + {"approve": "Block+sent+to+the+server", "reject": "Proposal+turned+down",
+                                  "undo": "Undo+sent+to+the+server"}[verb]
+        except ValueError as exc:
+            result = f"error={urllib.parse.quote_plus(str(exc))}"
+        where = f"/cases/{row['case_id']}?{result}#actions" if row["case_id"] else \
+            f"/ip?q={urllib.parse.quote_plus(row['target'] or '')}&{result}"
+        return RedirectResponse(where, status_code=303)
 
     @app.post("/cases/{case_id}/ai-run")
     def case_ai_run(request: Request, case_id: int, csrf: str = Form("")):
@@ -1338,7 +1359,8 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
                 "cluster_leader": cluster_svc.scheduler_leader(store),
                 "node_id": getattr(app.state, "node_id", "") or cluster_svc.node_identity(settings),
                 "wazuh_api_port": settings.wazuh_api_port,
-                "ai": {**ai_analyst.status(store, settings), "endpoint": ai_analyst.with_ai(store, settings), "roles": ai_role_catalog(), "groups": ai_role_groups()},
+                "ai": {**ai_analyst.status(store, settings), "endpoint": ai_analyst.with_ai(store, settings), "roles": ai_role_catalog(), "groups": ai_role_groups(),
+                       "protected": store.get_meta("response_protected", "")},
             },
         )
         resp.headers["Cache-Control"] = "no-store"
@@ -1419,6 +1441,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
     def settings_ai(request: Request, ai_enabled: str = Form("0"), ai_profile: str = Form("core"),
                     ai_base_url: str | None = Form(None), ai_model: str | None = Form(None),
                     ai_api_key: str = Form(""), ai_timeout_sec: str | None = Form(None),
+                    ai_auto_per_hour: str | None = Form(None), response_protected: str | None = Form(None),
                     action: str = Form("save"), csrf: str = Form("")):
         user = require_page_user(request)
         check_csrf(request, user, csrf)
@@ -1439,10 +1462,21 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
         # the key is never sent back to the browser, so an empty field means "keep"
         if ai_api_key.strip():
             values["ai_api_key"] = ai_api_key
+        extra = {}
         try:
+            if ai_auto_per_hour is not None:
+                if not (ai_auto_per_hour.isascii() and ai_auto_per_hour.isdecimal() and int(ai_auto_per_hour[:4]) <= 60):
+                    raise ValueError("Cases per hour must be a number between 0 and 60")
+                extra["ai_auto_per_hour"] = str(int(ai_auto_per_hour))
+            if response_protected is not None:
+                extra["response_protected"] = response_svc.clean_protected(response_protected)
             changed = ai_analyst.save_ai(store, settings, values)
         except ValueError as exc:
             return back("error", str(exc))
+        for key, value in extra.items():
+            if value != store.get_meta(key, "0" if key == "ai_auto_per_hour" else ""):
+                store.set_meta(key, value)
+                changed.append(key)
         ready = ai_analyst.configured(ai_analyst.with_ai(store, settings))
         store.set_meta("ai_enabled", "1" if enabled and ready else "0")
         store.set_meta("ai_profile", profile)
@@ -1651,34 +1685,10 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
         user = require_page_user(request)
         check_csrf(request, user, csrf)
         require_role(user, "admin")
-        cfg = agent_svc.group_config(store, agent_id).get("config") or {}
-        ar = cfg.get("active_response") or {}
-        if not ar.get("enabled"):
-            raise HTTPException(status_code=403, detail="active response is not allowed for this group")
-        if "block_ip" not in (ar.get("allowed_actions") or []):
-            raise HTTPException(status_code=403, detail="block_ip is not allowed")
-        max_ttl = int(ar.get("max_ttl_sec") or 900)
-        ttl_sec = max(30, min(int(ttl_sec or 300), max_ttl))
-        import ipaddress
-
         try:
-            addr = ipaddress.ip_address(target.strip())
-            if addr.version != 4 or not addr.is_global:  # the agent's nft set is ipv4_addr
-                raise ValueError("only public IPv4 addresses can be blocked")
+            response_svc.block_now(store, settings, agent_id, target, ttl_sec, user["username"], client_ip(request))
         except ValueError as exc:
-            raise HTTPException(status_code=400, detail=f"invalid target: {exc}")
-        action = store.insert(
-            "INSERT INTO response_actions(agent_id, action, target, ttl_sec, actor, status) "
-            "VALUES (%s, 'block_ip', %s, %s, %s, 'dispatched')",
-            (agent_id, str(addr), ttl_sec, user["username"]),
-        )
-        agent_svc.create_task(
-            store, agent_id, "active_response",
-            {"action": "block_ip", "target": str(addr), "ttl_sec": ttl_sec, "response_action_id": action["id"]},
-            created_by=user["username"], ip=client_ip(request),
-        )
-        log_action(store, "response.block_ip", actor=user["username"], ip=client_ip(request), object=f"{agent_id}/{addr}",
-                   detail={"ttl": ttl_sec})
+            return RedirectResponse(f"/hosts/{agent_id}?error={urllib.parse.quote_plus(str(exc))}", status_code=303)
         return RedirectResponse(f"/hosts/{agent_id}?notice=block+IP+sent", status_code=303)
 
     # ------------------------------------------------------------------ JSON api for tooling
