@@ -14,16 +14,13 @@ from .security import token, token_hash
 
 DEFAULT_GROUP_CONFIG = {
     "collect": {
-        "journald_units": [
-            "sshd.service", "ssh.service", "sudo", "auditd", "cron.service", "systemd-logind",
-            "chronyd.service", "chrony", "dnf", "firewalld",
-        ],
-        # Journald already carries sshd/sudo/cron/auditd records; tailing the audit
-        # log as well duplicated every line and produced ~80 events/second on a busy
-        # host. Add files per group (or per host) where a service only writes to a file.
-        "files": [],
-        "docker": False,
-        "send_interval_sec": 10,
+        # Full VM log collection by default: every journald unit, every readable
+        # text log under /var/log (recursive), and every Docker JSON log. Binary
+        # journal/rotation files and compressed archives are skipped.
+        "journald_units": ["*"],
+        "files": ["/var/log/**/*"],
+        "docker": True,
+        "send_interval_sec": 5,
     },
     "fim": {
         "enabled": True,

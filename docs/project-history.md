@@ -490,3 +490,9 @@ each CTI snapshot refresh.
 `docs/pilot-test-report-2026-12-27.md`, `docs/scaling.md`,
 `docs/vuln-scanner.md`, `docs/detection.md`, `docs/wazuh-vuln-comparison.md`,
 `docs/design/dashboard-redesign.md`, and release notes v0.2.0–v0.8.1.*
+
+### v0.13.0 — Production readiness: throughput and full collectors
+
+- Detection decoder/rule indexes plus a `ProcessPoolExecutor` (six workers on the 6 vCPU VM) took the measured ingest path to 2,342.6 EPS with ML off and 1,599.8 EPS with ML sampling every 1,000 events, both with zero request errors.
+- Agent log collectors now cover every journald unit (`*`), all readable `/var/log` text logs (recursive) and Docker JSON logs; binary journal, compressed files, symlinks and the agent's own log are skipped, and first reads are capped per file.
+- Added `ALDFLEET_INGEST_ML_MODE=all|sample|off` with sequence-based sampling; FIM stays on its safe default paths. Tests now **246 passed** after adding collector regression tests.

@@ -2,7 +2,10 @@
 from __future__ import annotations
 
 import logging
+import multiprocessing
+import os
 import time
+from concurrent.futures import ProcessPoolExecutor
 from datetime import datetime, timezone
 
 import psycopg
@@ -17,6 +20,57 @@ from .scoring import Sidecar
 
 MAX_EVENTS_PER_BATCH = 2000
 log = logging.getLogger(__name__)
+_DETECT_POOL: ProcessPoolExecutor | None = None
+_DETECT_POOL_SIZE = 0
+
+
+def _detect_worker(payload: tuple):
+    """Run detect_event in a worker process; returns one list per event."""
+    from ..config import Settings
+    from .detection import detect_event
+    ioc_file, agent_id, items = payload
+    settings = Settings(ioc_file=ioc_file)
+    return [detect_event(settings, agent_id, item) for item in items]
+
+
+def _detect_pool() -> tuple[ProcessPoolExecutor | None, int]:
+    global _DETECT_POOL, _DETECT_POOL_SIZE
+    try:
+        workers = int(os.environ.get("ALDFLEET_DETECT_WORKERS", "0") or "0")
+    except ValueError:
+        workers = 0
+    if workers <= 1:
+        return None, 1
+    if _DETECT_POOL is None or _DETECT_POOL_SIZE != workers:
+        if _DETECT_POOL is not None:
+            _DETECT_POOL.shutdown(wait=False, cancel_futures=True)
+        _DETECT_POOL = ProcessPoolExecutor(
+            max_workers=workers,
+            mp_context=multiprocessing.get_context("spawn"),
+        )
+        _DETECT_POOL_SIZE = workers
+    return _DETECT_POOL, workers
+
+
+def _detect_batch(settings: Settings, agent_id: str, items: list[dict]) -> list[list[dict]]:
+    """Evaluate rules/IoC for a batch; uses worker processes when enabled."""
+    if not items:
+        return []
+    pool, workers = _detect_pool()
+    if pool is None or len(items) < 64:
+        return [detect_event(settings, agent_id, item) for item in items]
+    ioc_file = getattr(settings, "ioc_file", "") or ""
+    chunk_size = (len(items) + workers - 1) // workers
+    chunks = [items[i : i + chunk_size] for i in range(0, len(items), chunk_size)]
+    try:
+        futures = [pool.submit(_detect_worker, (ioc_file, agent_id, chunk)) for chunk in chunks]
+        out: list[list[dict]] = []
+        for future in futures:
+            out.extend(future.result())
+        return out
+    except Exception:  # worker died or pool unavailable: never drop events/alerts
+        log.exception("parallel detection failed; falling back to in-process detection")
+        return [detect_event(settings, agent_id, item) for item in items]
 
 
 def _normalize(raw_event: dict) -> dict | None:
@@ -70,20 +124,30 @@ def ingest_events(store: Store, settings: Settings, sidecar: Sidecar, agent_id: 
         store.execute("UPDATE agents SET last_seen_at = now() WHERE agent_id = %s", (agent_id,))
         return {"accepted": 0, "dup": dup, "max_seq": max(seqs or [0]), "alerts": 0, "unscored": 0}
 
-    decisions: list[dict | None]
-    try:
-        decisions = sidecar.score_batch(Sidecar.request_items(fresh, settings.tenant))
-    except Exception as exc:  # sidecar down: store as unscored, never drop the event
-        decisions = [None] * len(fresh)
-        store.set_meta("sidecar_last_error", f"{type(exc).__name__}: {str(exc)[:200]}")
-        store.set_meta("sidecar_last_error_ts", str(time.time()))
-        _mark_sidecar_meta()
+    mode = str(getattr(settings, "ingest_ml_mode", "all") or "all").lower()
+    decisions: list[dict | None] = [None] * len(fresh)
+    if mode == "all":
+        score_indexes = list(range(len(fresh)))
+    elif mode == "sample":
+        every = max(1, int(getattr(settings, "ingest_ml_sample_every", 100) or 100))
+        score_indexes = [i for i, e in enumerate(fresh) if (int(e["seq"]) % every == 0 if e["seq"] else i % every == 0)]
     else:
-        # Two meta writes per ingest request is pure overhead at fleet request rates.
-        if _sidecar_meta_due():
-            store.set_meta("sidecar_last_error", "")
-            store.set_meta("sidecar_last_ok_ts", str(time.time()))
+        score_indexes = []
+    if score_indexes:
+        try:
+            scored = sidecar.score_batch(Sidecar.request_items([fresh[i] for i in score_indexes], settings.tenant))
+            for idx, decision in zip(score_indexes, scored):
+                decisions[idx] = decision
+        except Exception as exc:  # sidecar down: store as unscored, never drop the event
+            store.set_meta("sidecar_last_error", f"{type(exc).__name__}: {str(exc)[:200]}")
+            store.set_meta("sidecar_last_error_ts", str(time.time()))
             _mark_sidecar_meta()
+        else:
+            # Two meta writes per ingest request is pure overhead at fleet request rates.
+            if _sidecar_meta_due():
+                store.set_meta("sidecar_last_error", "")
+                store.set_meta("sidecar_last_ok_ts", str(time.time()))
+                _mark_sidecar_meta()
 
     cols = {
         "ts": [], "seq": [], "source": [], "surface": [], "category": [], "entity_id": [], "tier": [],
@@ -135,9 +199,10 @@ def ingest_events(store: Store, settings: Settings, sidecar: Sidecar, agent_id: 
     # alert lost after that point is lost for good. A database outage here fails the request,
     # the agent sends the batch again and the cooldown drops the alerts already created.
     alerts_created = 0
-    for item in scored_events:
+    detected_batches = _detect_batch(settings, agent_id, [{**item, "agent_id": agent_id} for item in scored_events])
+    for item, detected in zip(scored_events, detected_batches):
         payload = alert_from_event(store, settings, agent_id, item)
-        for alert in ([payload] if payload else []) + detect_event(settings, agent_id, {**item, "agent_id": agent_id}):
+        for alert in ([payload] if payload else []) + detected:
             try:
                 alerts_created += create_alert(store, settings, alert) is not None
             except psycopg.DataError:  # this one alert can never be stored: do not block the batch

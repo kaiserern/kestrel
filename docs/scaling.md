@@ -68,6 +68,37 @@ sustained 300 EPS is the real constraint: 300 × 86,400 × 0.66 KB ≈ 17 GB/day
 `/var/log/audit/audit.log` on a busy host (~80 events/s each) — journald already carries
 auditd, sudo and sshd.
 
+## 2c. Measured on 0.13.0 — high-throughput target (1,500–4,000 EPS)
+
+Same 6 vCPU lab host, isolated bench manager + bench database, production manager and
+sidecar still running. `scripts/bench_fleet.py --agents 20 --eps 100 --interval 0.5`
+asks for **4,000 EPS** (40 requests/s, 100 events per request); the first minutes of a
+fresh process pool are slower because six workers load the rule/decoder content.
+
+| Mode | Accepted | Errors | p50 | p95 | Effective |
+|---|---|---|---|---|---|
+| `ALDFLEET_INGEST_ML_MODE=off`, 6 detection workers | 24,400 in 10.4 s | 0 | 0.83 s | 1.17 s | **2,342.6 EPS** |
+| `sample` every 1,000 events, 6 workers | 20,800 in 13.0 s | 0 | 1.13 s | 2.05 s | **1,599.8 EPS** |
+
+The target range starts at 1,500 EPS; both measured modes clear it. The shared 6 vCPU
+host tops out around 2.3k EPS with scoring fully off, so the upper 4,000 EPS end needs a
+second manager and more sidecar workers (or a larger host), not a single-process tweak.
+Detection is the CPU-bound part: decoder indexes remove per-event scans of all decoders,
+and the process pool spreads detection across `ALDFLEET_DETECT_WORKERS`. ML is the other
+ceiling — per-event scoring on this box is tens of events/s, so the default production
+setting is `sample` with `ALDFLEET_ML_SAMPLE_EVERY=1000`; set `off` for pure ingest
+throughput or `all` only when the event rate is small.
+
+Full-VM log collection is now the agent default (`journald_units: ["*"]`,
+`files: ["/var/log/**/*"]`, `docker: true`). That reaches application logs, PostgreSQL,
+web servers, `sysstat`, fail2ban and container stdout without per-host config. Size the
+database for the extra volume: `/var/log` can be large (1.8 GB on the lab VM including
+the binary journal; the collector skips the journal, compressed files, symlinks and the
+agent's own log, and caps the first read to 32 KB/300 lines per file). For a busy office
+fleet use a separate log volume or shorten retention for chatty groups; use
+`collect.files` / `collect.journald_units` group overrides only if a host genuinely needs
+a subset. Docker collection covers `/var/lib/docker/containers/*/*-json.log`.
+
 ## 3. Knobs, in order
 
 1. **`collect.send_interval_sec`** (group config, default 10): 20–30 s on chatty groups halves
@@ -87,10 +118,12 @@ auditd, sudo and sshd.
    `ALDFLEET_EVENT_RETENTION_DAYS` decided up front, nginx with the repo config
    (`deploy/nginx/alderson-fleet.conf`, TLS + `/v1/` burst tuning) and
    `ALDFLEET_COOKIE_SECURE=1` in `manager.env`.
-2. **Groups**: one per OS/role (`ubuntu24`, `rhel9`, `web`, `db`). Keep `collect.files` empty —
-   journald already carries sshd/sudo/cron/auditd records; tailing `/var/log/audit/audit.log`
-   as well produced ~80 events/s on a busy host. Add specific files per group where a service
-   only logs to a file.
+2. **Groups**: one per OS/role (`ubuntu24`, `rhel9`, `web`, `db`). The default group now
+   collects every journald unit, every readable `/var/log` text log recursively and Docker
+   logs; it reaches application/web/database/container logs that journald alone misses. On a
+   chatty host size the database or retention first, and use group-level `collect.files` /
+   `collect.journald_units` overrides only when a subset is required (for example a busy
+   `/var/log/audit/audit.log`).
 3. **Enroll in batches of 20–25** (one group at a time) from the manager host:
    `sudo bash deploy/rollout-agents.sh --hosts hosts.txt --group ubuntu24 --manager-url https://fleet.office.internal --ssh-user root --batch 25 --apply`
    — one-use token per host, repo tarball copied over ssh, `install-agent.sh` run on the

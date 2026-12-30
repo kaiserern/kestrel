@@ -2,6 +2,14 @@
 
 All notable changes to Alderson Fleet, newest first. The dashboard Changelog page reads this file.
 
+## [0.13.0] - 2026-12-30
+**Summary:** Production-readiness upgrade for high event throughput and full VM log coverage.
+- Detection now runs in a configurable process pool (`ALDFLEET_DETECT_WORKERS=6` on the 6 vCPU lab host) with per-program rule/decoder indexes; measured **2,342.6 EPS** with ML off and **1,599.8 EPS** with ML sampling every 1,000 events (20 agents x 100 events / 0.5 s, 0 errors).
+- Agents collect every journald unit (`*`), every readable text log under `/var/log` recursively, and every Docker JSON log. Binary journal, compressed archives, symlinks and the agent's own log are skipped; per-file reads are capped to avoid startup floods.
+- Added `ALDFLEET_INGEST_ML_MODE=all|sample|off` and `ALDFLEET_ML_SAMPLE_EVERY`; `sample` picks events by sequence number instead of scoring one event per batch.
+- FIM defaults stay on safe paths (`/etc`, `/usr/bin`, `/usr/sbin`, `/root/.ssh`, `/var/spool/cron`); broad `/opt` or `/usr/local` walks are not enabled by default.
+- Added regression tests for wildcard journald, recursive `/var/log` collection, symlink/compressed-file skips and default full-collect config.
+
 ## [0.12.0] - 2026-12-30
 **Summary:** Added a Changelog page to the dashboard so every release from the first public version to now is visible inside the product.
 - New **Changelog** link in the sidebar under System.

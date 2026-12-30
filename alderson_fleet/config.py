@@ -81,6 +81,8 @@ class Settings:
     ai_model: str = ""
     ai_api_key: str = ""
     ai_timeout_sec: int = 20
+    ingest_ml_mode: str = "all"
+    ingest_ml_sample_every: int = 100
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -119,6 +121,9 @@ class Settings:
         cfg.ai_model = _env("ALDFLEET_AI_MODEL", "") or ""
         cfg.ai_api_key = _env("ALDFLEET_AI_API_KEY", "") or ""
         cfg.ai_timeout_sec = int(_env("ALDFLEET_AI_TIMEOUT_SEC", cfg.ai_timeout_sec))
+        mode = (_env("ALDFLEET_INGEST_ML_MODE", cfg.ingest_ml_mode) or "all").strip().lower()
+        cfg.ingest_ml_mode = mode if mode in ("all", "sample", "off") else "all"
+        cfg.ingest_ml_sample_every = max(1, int(_env("ALDFLEET_ML_SAMPLE_EVERY", cfg.ingest_ml_sample_every)))
         cfg.site = _env("ALDFLEET_SITE", cfg.site)
         cfg.tenant = _env("ALDFLEET_TENANT", cfg.tenant)
         cfg.agent_stale_sec = int(_env("ALDFLEET_AGENT_STALE_SEC", cfg.agent_stale_sec))

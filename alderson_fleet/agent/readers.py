@@ -88,15 +88,44 @@ def read_new_lines(spool: Spool, path: str, max_bytes: int = 2_000_000, max_line
     return lines
 
 
+_SKIP_LOG_EXT = (".gz", ".xz", ".bz2", ".zst", ".zip", ".lz4", ".sqlite", ".db", ".journal", ".rpm", ".deb", ".so")
+
+
+def _is_collectable_log(path: str) -> bool:
+    low = path.lower()
+    if any(low.endswith(ext) for ext in _SKIP_LOG_EXT):
+        return False
+    if "/var/log/journal/" in low or low.endswith(("/wtmp", "/btmp", "/lastlog")):
+        return False
+    if low == "/var/log/alderson-fleet/agent.log":
+        return False
+    return True
+
+
+def _glob_files(pattern: str) -> list[str]:
+    if "**" not in pattern:
+        return sorted(p for p in glob.glob(pattern) if os.path.isfile(p) and _is_collectable_log(p))
+    # Avoid expanding the binary journal store or other skipped subtrees at all.
+    prefix = pattern.split("**", 1)[0].rstrip("/") or "/"
+    found: list[str] = []
+    for root, dirs, files in os.walk(prefix):
+        dirs[:] = sorted(d for d in dirs if not (os.path.join(root, d) == "/var/log/journal" or os.path.join(root, d) == "/var/log/private"))
+        for name in sorted(files):
+            path = os.path.join(root, name)
+            if not os.path.islink(path) and _is_collectable_log(path):
+                found.append(path)
+    return found
+
+
 def tail_files(spool: Spool, patterns: list[str], kind: str = "file") -> list[dict]:
     events = []
     seen: set[str] = set()
     for pattern in patterns:
-        for path in sorted(glob.glob(pattern)):
-            if path in seen or not os.path.isfile(path):
+        for path in _glob_files(pattern):
+            if path in seen:
                 continue
             seen.add(path)
-            for line in read_new_lines(spool, path):
+            for line in read_new_lines(spool, path, max_bytes=32_000, max_lines=300):
                 events.append({"source": f"file:{path}", "raw": line, "ts": time.time(), "kind": kind})
     return events
 
@@ -108,7 +137,7 @@ def tail_docker(spool: Spool) -> list[dict]:
     for pattern in patterns:
         for path in sorted(glob.glob(pattern)):
             container = Path(path).parent.name[:12]
-            for line in read_new_lines(spool, path):
+            for line in read_new_lines(spool, path, max_bytes=32_000, max_lines=300):
                 raw = line
                 try:
                     obj = json.loads(line)
@@ -147,9 +176,11 @@ def journal_terms(units: list[str]) -> list[str]:
     A unit name matches both the systemd unit and the syslog identifier: on RHEL sshd
     logs as `sshd.service`/`sshd`, on Ubuntu as `ssh.service` and sudo/auditd have no
     unit of their own (identifier only). `-u` alone misses those, so use field matches
-    joined with `+` (OR between terms).
+    joined with `+` (OR between terms). A single `*` or `all` means every journal entry.
     """
     terms: list[str] = []
+    if any(str(raw or "").strip().lower() in ("*", "all") for raw in units or []):
+        return []
     for raw in units:
         unit = str(raw or "").strip()
         if not unit:
@@ -179,11 +210,13 @@ def tail_journald(spool: Spool, units: list[str], max_lines: int = 5000) -> list
     else:
         cmd.append("--since=-5 minutes")
     terms = journal_terms(units)
-    if not terms:
+    all_units = any(str(raw or "").strip().lower() in ("*", "all") for raw in units or [])
+    if not terms and not all_units:
         return []
-    cmd.append(terms[0])
-    for term in terms[1:]:
-        cmd += ["+", term]
+    if terms:
+        cmd.append(terms[0])
+        for term in terms[1:]:
+            cmd += ["+", term]
     try:
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     except OSError:

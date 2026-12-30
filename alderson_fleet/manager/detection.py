@@ -15,6 +15,7 @@ import logging
 import os
 import re
 import threading
+import time
 from pathlib import Path
 
 import yaml
@@ -32,7 +33,8 @@ _HTTP_LINE_RE = re.compile(r'"[A-Z]+ \S+ HTTP/\d(?:\.\d)?"')
 _SHA256_RE = re.compile(r"\b[a-fA-F0-9]{64}\b")
 
 _lock = threading.Lock()
-_cache: dict = {"key": None, "content": None}
+_cache: dict = {"key": None, "content": None, "checked": 0.0, "paths": None}
+_CONTENT_TTL = 1.0
 
 
 class _Safe(dict):
@@ -375,25 +377,82 @@ def _ioc_paths(settings: Settings | None) -> list[Path]:
     return paths
 
 
+def _index_content(content: dict) -> dict:
+    """Pre-split enabled rules so hot-path detection does not scan all 300+ rules."""
+    builtin: list[dict] = []
+    wazuh_any: list[dict] = []
+    wazuh_by_program: dict[str, list[dict]] = {}
+    for rule in content["rules"]:
+        if not rule.get("enabled", True):
+            continue
+        if rule.get("source") != "wazuh":
+            builtin.append(rule)
+            continue
+        product = rule.get("product") or ""
+        if not product or product.startswith(("normalized-", "wazuh-")):
+            wazuh_any.append(rule)
+        elif product in _PRODUCT_PROGRAMS:
+            for prog in _PRODUCT_PROGRAMS[product]:
+                wazuh_by_program.setdefault(prog, []).append(rule)
+    content["_builtin_rules"] = builtin
+    content["_wazuh_any"] = wazuh_any
+    content["_wazuh_by_program"] = wazuh_by_program
+    dec_by_prog: dict[str, list[dict]] = {}
+    dec_wild: list[dict] = []
+    for dec in content["decoders"]:
+        progs = dec.get("programs") or []
+        if "*" in progs:
+            dec_wild.append(dec)
+        for prog in progs:
+            if prog != "*":
+                dec_by_prog.setdefault(prog, []).append(dec)
+    # preserve original decoder order for each program
+    order = {id(d): i for i, d in enumerate(content["decoders"])}
+    for prog in dec_by_prog:
+        dec_by_prog[prog] = sorted(dec_by_prog[prog] + dec_wild, key=lambda d: order.get(id(d), 0))
+    content["_decoders_by_program"] = dec_by_prog
+    content["_decoders_wildcard"] = dec_wild
+    return content
+
+
 def load_content(settings: Settings | None = None) -> dict:
     """Return compiled decoders/rules/iocs; reload when a file changes."""
+    extra = ""
+    if settings is not None:
+        extra = getattr(settings, "ioc_file", "") or ""
+    extra = extra or os.environ.get("ALDFLEET_IOC_FILE", "")
+    now = time.monotonic()
+    with _lock:
+        if (_cache["content"] is not None and _cache.get("extra") == extra
+                and (now - _cache["checked"]) < _CONTENT_TTL):
+            return _cache["content"]
     paths = [DETECTION_DIR / "decoders.yaml", DETECTION_DIR / "rules.yaml", DETECTION_DIR / "wazuh_rules.yaml"]
     ioc_paths = _ioc_paths(settings)
-    stamp = []
-    for p in paths + ioc_paths:
-        try:
-            st = p.stat()
-            stamp.append((str(p), st.st_mtime_ns, st.st_size))
-        except OSError:
-            stamp.append((str(p), 0, 0))
-    key = tuple(stamp)
+    path_key = tuple(str(p) for p in paths + ioc_paths)
     with _lock:
-        if _cache["key"] == key and _cache["content"] is not None:
+        if (_cache["content"] is not None and _cache["paths"] == path_key
+                and (now - _cache["checked"]) < _CONTENT_TTL):
             return _cache["content"]
-        content = _compile(paths)
+        stamp = []
+        for p in paths + ioc_paths:
+            try:
+                st = p.stat()
+                stamp.append((str(p), st.st_mtime_ns, st.st_size))
+            except OSError:
+                stamp.append((str(p), 0, 0))
+        key = tuple(stamp)
+        if _cache["key"] == key and _cache["content"] is not None:
+            _cache["checked"] = now
+            _cache["paths"] = path_key
+            _cache["extra"] = extra
+            return _cache["content"]
+        content = _index_content(_compile(paths))
         content["iocs"] = _load_iocs(ioc_paths)
         _cache["key"] = key
         _cache["content"] = content
+        _cache["checked"] = now
+        _cache["paths"] = path_key
+        _cache["extra"] = extra
         return content
 
 
@@ -413,17 +472,16 @@ def content_stats(settings: Settings | None = None) -> dict:
 
 
 def _decode(content: dict, program: str, message: str) -> tuple[str, dict]:
-    for dec in content["decoders"]:
-        if "*" not in dec["programs"] and program not in dec["programs"]:
-            continue
+    decoders = content.get("_decoders_by_program", {}).get(program, content.get("_decoders_wildcard", content["decoders"]))
+    for dec in decoders:
         match = dec["regex"].search(message or "")
         if match:
             return dec["name"], {k: (v or "") for k, v in match.groupdict().items()}
     return "", {}
 
 
-def _conditions_ok(match: dict, ctx: dict) -> bool:
-    low = {k: str(v).lower() for k, v in ctx.items()}
+def _conditions_ok(match: dict, ctx: dict, low: dict | None = None) -> bool:
+    low = low if low is not None else {k: str(v).lower() for k, v in ctx.items()}
     for field, expected in match["equals"].items():
         if low.get(field, "") != expected:
             return False
@@ -512,13 +570,11 @@ def detect_event(settings: Settings, agent_id: str, event: dict) -> list[dict]:
             "log.level": fields.get("level") or "",
         }
         ctx = _Safe({**base_ctx, **wazuh_ctx})
+        low_ctx = {k: str(v).lower() for k, v in ctx.items()}
         out: list[dict] = []
-        for rule in content["rules"]:
-            if not rule.get("enabled", True):
-                continue
+        rules = content["_builtin_rules"] + content["_wazuh_any"] + content["_wazuh_by_program"].get(program, [])
+        for rule in rules:
             if rule.get("source") == "wazuh":
-                if not _wazuh_product_ok(rule.get("product") or "", program):
-                    continue
                 wazuh = rule.get("wazuh")
                 if not wazuh:
                     continue
@@ -530,7 +586,7 @@ def detect_event(settings: Settings, agent_id: str, event: dict) -> list[dict]:
             else:
                 if rule["decoder"] != "*" and rule["decoder"] != decoder_name:
                     continue
-                if not _conditions_ok(rule["match"], ctx):
+                if not _conditions_ok(rule["match"], ctx, low_ctx):
                     continue
             entity = str(ctx.get(rule["entity_field"], "") or "") if rule["entity_field"] else ""
             if not entity and rule.get("source") == "wazuh":
