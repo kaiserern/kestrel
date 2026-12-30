@@ -465,6 +465,10 @@ each CTI snapshot refresh.
 - Compliance rebuilt with five summary cards, labeled Scope/Control/Result/Evidence columns and aligned requirement rows.
 - Typography contrast and micro-label sizes raised; `Not a threat` is a real bordered button; page padding is consistent across dashboard routes. Full suite remains **242 passed**.
 
+### v0.11.3 — Compact role catalog
+
+- Settings → AI analyst now shows only two short chip groups by default: AI core (4 roles) and AI extended (4 roles). The complete 13-role list sits behind “See all 13 roles and what each one does”, grouped into AI core, AI extended, engine/folded and not active. Mobile is no longer a long plain text wall.
+
 ---
 
 *Sources: git history of `kaiserern/alderson-fleet` through v0.9.0 (following `c1114b5`),
