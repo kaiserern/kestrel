@@ -285,6 +285,112 @@ def agent_sca_detail(store: Store, agent_id: str) -> dict:
     return {"scan": scan, "results": results}
 
 
+def filter_posture(post: dict, *, status: str = "", host: str = "", q: str = "") -> dict:
+    """Filter a compliance posture for the page and exports.
+
+    Filters are applied to requirement rows and their evidence rows. When a
+    server or search term narrows the evidence, the requirement status is
+    recomputed from the remaining evidence so a host report reflects that
+    host instead of the whole fleet.
+    """
+    status = str(status or "").strip().lower()
+    host = str(host or "").strip()
+    q = str(q or "").strip().lower()
+    out_reqs = []
+    for req in post.get("requirements", []):
+        checks = list(req.get("checks") or [])
+        derived = list(req.get("derived") or [])
+        if host:
+            if host.lower() in ("fleet", "(fleet)"):
+                checks = []
+            else:
+                checks = [c for c in checks if str(c.get("host") or "") == host]
+                derived = []
+            if not checks and not derived:
+                continue
+        if q:
+            title_match = q in str(req.get("id") or "").lower() or q in str(req.get("title") or "").lower()
+            if not title_match:
+                checks = [c for c in checks if q in " ".join(str(c.get(k) or "") for k in
+                         ("host", "check_id", "title", "severity", "result", "policy_id", "policy_version", "evidence_text")).lower()]
+                derived = [d for d in derived if q in " ".join(str(d.get(k) or "") for k in ("name", "status", "detail")).lower()]
+                if not checks and not derived:
+                    continue
+        new_status = _aggregate([c.get("result", "not_verified") for c in checks], derived)
+        if not checks and not derived:
+            new_status = "not_verified"
+        if status and new_status != status:
+            continue
+        item = dict(req)
+        item["checks"] = checks
+        item["derived"] = derived
+        item["status"] = new_status
+        out_reqs.append(item)
+    summary = {"pass": 0, "fail": 0, "not_verified": 0, "not_applicable": 0}
+    for req in out_reqs:
+        summary[req["status"]] = summary.get(req["status"], 0) + 1
+    result = dict(post)
+    result["requirements"] = out_reqs
+    result["summary"] = summary
+    return result
+
+
+def posture_hosts(post: dict) -> list[str]:
+    hosts: set[str] = set()
+    has_fleet = False
+    for req in post.get("requirements", []):
+        for c in req.get("checks") or []:
+            if c.get("host"):
+                hosts.add(str(c["host"]))
+        if req.get("derived"):
+            has_fleet = True
+    values = sorted(hosts)
+    if has_fleet:
+        values.append("fleet")
+    return values
+
+
+def evidence_rows_from_post(post: dict, framework: str) -> list[dict]:
+    rows = []
+    for req in post.get("requirements", []):
+        if req.get("checks"):
+            for chk in req["checks"]:
+                rows.append({
+                    "framework": framework,
+                    "requirement": req["id"],
+                    "requirement_title": req["title"],
+                    "requirement_status": req["status"],
+                    "agent_id": chk["agent_id"],
+                    "host": chk["host"],
+                    "check_id": chk["check_id"],
+                    "check_title": chk["title"],
+                    "result": chk["result"],
+                    "severity": chk["severity"],
+                    "policy_id": chk["policy_id"],
+                    "policy_version": chk["policy_version"],
+                    "checked_at": chk["checked_at"],
+                    "evidence": chk["evidence_text"],
+                })
+        for d in req.get("derived", []):
+            rows.append({
+                "framework": framework,
+                "requirement": req["id"],
+                "requirement_title": req["title"],
+                "requirement_status": req["status"],
+                "agent_id": "",
+                "host": "(fleet)",
+                "check_id": d["name"],
+                "check_title": d["name"],
+                "result": d["status"],
+                "severity": "",
+                "policy_id": "",
+                "policy_version": "",
+                "checked_at": "",
+                "evidence": d["detail"],
+            })
+    return rows
+
+
 def evidence_rows(store: Store, settings: Settings, framework: str) -> list[dict]:
     """Flatten posture into CSV/JSON evidence rows with control identifiers."""
     post = posture(store, settings, framework)

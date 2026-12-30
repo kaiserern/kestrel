@@ -2,6 +2,14 @@
 
 All notable changes to Alderson Fleet, newest first. The dashboard Changelog page reads this file.
 
+## [0.14.0] - 2026-12-30
+**Summary:** Alerts becomes a top-level menu with category submenus, compliance gains filters, and both views export designed reports.
+- Alerts is now its own sidebar menu with All alerts plus category submenus generated from the categories present in alerts and their counts.
+- Alerts has an Export report panel for the current view or category: PDF, Word and CSV with summary charts, an audit/executive/custom template, and optional custom title, subtitle, prepared-by and footer text.
+- Compliance adds requirement-status, server and search filters; the summary cards and requirement list update for the filtered view.
+- Compliance export now offers PDF, Excel, Word and CSV with charts, filters applied to the report, and audit/executive/custom templates.
+- Added openpyxl, reportlab, python-docx and Pillow runtime dependencies plus regression tests for navigation, filters, templates and generated files.
+
 ## [0.13.0] - 2026-12-30
 **Summary:** Production-readiness upgrade for high event throughput and full VM log coverage.
 - Detection now runs in a configurable process pool (`ALDFLEET_DETECT_WORKERS=6` on the 6 vCPU lab host) with per-program rule/decoder indexes; measured **2,342.6 EPS** with ML off and **1,599.8 EPS** with ML sampling every 1,000 events (20 agents x 100 events / 0.5 s, 0 errors).

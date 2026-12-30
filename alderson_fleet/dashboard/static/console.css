@@ -1289,3 +1289,63 @@ body.app{color-scheme:dark}
  .ch-summary{font-size:11.5px}
  .ch-items li{font-size:11px}
 }
+
+
+/* alerts top-level menu with category submenus */
+.rail .nav-group-alerts{gap:3px;padding-bottom:9px;border-bottom:1px solid #241d18}
+.rail .nav-group-alerts .nav-label{color:#c18c61}
+.rail .nav-group-alerts .nav-item-lead{color:#f4e9de;font-size:12.8px;font-weight:600}
+.rail .nav-sub{display:flex;flex-direction:column;gap:1px;margin:1px 0 0 10px;padding:2px 0 2px 9px;border-left:1px solid #2b231c}
+.rail .nav-subitem{display:flex;align-items:center;gap:8px;min-width:0;padding:4px 7px;border-radius:4px;color:#9d9082;font-size:11.2px;line-height:1.35;text-decoration:none;transition:color .15s ease,background .15s ease}
+.rail .nav-subitem span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rail .nav-subitem:hover{color:#f4e9de;background:rgba(255,255,255,.03)}
+.rail .nav-subitem.active{color:#ffb27e;background:rgba(255,122,42,.10);font-weight:600}
+.rail .nav-sub-n{margin-left:auto;flex:none;font-family:var(--mono);font-size:8.5px;color:#7f7164}
+.rail .nav-subitem.active .nav-sub-n{color:#ffb27e}
+
+/* compliance + alerts export panels and filters */
+.comp-filter-panel{margin-bottom:12px;padding:13px 15px}
+.comp-filters{grid-template-columns:190px minmax(180px,260px) minmax(240px,1fr) auto}
+.filter-summary{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:10px;padding-top:9px;border-top:1px solid #241d18;color:#a99b8d;font-size:10px}
+.filter-summary .mono{font-size:8.5px;letter-spacing:.08em;text-transform:uppercase;color:#8f8174}
+.filter-chip{display:inline-flex;align-items:center;padding:3px 7px;border:1px solid #332a22;border-radius:999px;background:#171310;color:#d3c5b6;font-family:var(--mono);font-size:9px}
+.export-panel{margin:14px 0 18px;padding:14px 15px;border:1px solid #2b231d;border-radius:10px;background:#120f0d}
+.export-panel .ap-panel-title{font-size:14px}
+.export-form{display:flex;flex-direction:column;gap:10px}
+.export-grid{display:flex;align-items:flex-end;justify-content:space-between;gap:14px;flex-wrap:wrap}
+.export-template{min-width:210px;max-width:260px;flex:1 1 210px}
+.export-actions{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.export-actions .btn{min-height:33px;height:33px;padding:5px 12px;font-size:11px;white-space:nowrap}
+.export-custom{margin-top:1px;padding:9px 11px;border:1px solid #2b231d;border-radius:8px;background:#0e0c0a}
+.export-custom summary{cursor:pointer;font-family:var(--mono);font-size:9px;letter-spacing:.08em;text-transform:uppercase;color:#b4a595;list-style:none}
+.export-custom summary::-webkit-details-marker{display:none}
+.export-custom summary::before{content:"+ ";color:#ff9d5c}
+.export-custom[open] summary::before{content:"– "}
+.export-custom-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-top:10px}
+.export-note{margin:9px 0 0;font-size:10.5px;line-height:1.55;color:#9c8e80;max-width:100ch}
+.export-panel + .ap-panel, .export-panel + .comp-panel{margin-top:14px}
+@media (max-width:900px){
+ .rail .nav-group-alerts{flex-basis:100%;padding-bottom:6px;border-bottom:1px solid #241d18}
+ .rail .nav-sub{flex-direction:row;flex-wrap:wrap;gap:4px;margin:2px 0 0;padding:0;border-left:0}
+ .rail .nav-subitem{padding:4px 7px;border:1px solid #2a231d;border-radius:6px;font-size:10px;max-width:100%}
+ .rail .nav-sub-n{font-size:8px}
+ .comp-filters{grid-template-columns:1fr 1fr;align-items:end}
+ .export-grid{align-items:stretch}
+ .export-template{max-width:none;flex:1 1 100%}
+ .export-actions{width:100%}
+ .export-actions .btn{flex:1 1 140px}
+ .export-custom-grid{grid-template-columns:1fr 1fr}
+}
+@media (max-width:560px){
+ .comp-filters{grid-template-columns:1fr}
+ .export-custom-grid{grid-template-columns:1fr}
+ .export-actions .btn{flex:1 1 100%}
+}
+
+/* compliance evidence rows must collapse before the readability layer's 4-column rule */
+@media (max-width:900px){
+ .comp-ev-row{grid-template-columns:minmax(0,1fr) auto;gap:4px 8px}
+ .comp-ev-check{grid-column:1 / -1;order:2}
+ .comp-ev-row .res-chip{order:1;justify-self:end}
+ .comp-ev-text{grid-column:1 / -1;order:3}
+}

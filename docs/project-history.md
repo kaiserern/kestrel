@@ -496,3 +496,10 @@ each CTI snapshot refresh.
 - Detection decoder/rule indexes plus a `ProcessPoolExecutor` (six workers on the 6 vCPU VM) took the measured ingest path to 2,342.6 EPS with ML off and 1,599.8 EPS with ML sampling every 1,000 events, both with zero request errors.
 - Agent log collectors now cover every journald unit (`*`), all readable `/var/log` text logs (recursive) and Docker JSON logs; binary journal, compressed files, symlinks and the agent's own log are skipped, and first reads are capped per file.
 - Added `ALDFLEET_INGEST_ML_MODE=all|sample|off` with sequence-based sampling; FIM stays on its safe default paths. Tests now **246 passed** after adding collector regression tests.
+
+### v0.14.0 — Alerts category menu, compliance filters, designed exports
+
+- Alerts moved out of Operations into a top-level sidebar section with an All alerts lead link and a live category submenu (category labels and counts from the alerts table).
+- Alerts page exports the current category/filter view as PDF, Word or CSV; PDF and Word include severity/status charts, an audit/executive/custom template and optional custom report text.
+- Compliance page gained requirement-status, server and search filters that update the KPI cards and requirement list; exports now support PDF, Excel, Word and CSV with the same filters, charts and template choices.
+- Added reporting dependencies and regression tests for navigation, filters, export formats and custom template handling.
