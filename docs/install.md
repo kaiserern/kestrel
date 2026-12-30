@@ -102,6 +102,7 @@ curl -s http://127.0.0.1:8100/readyz | jq '{status, db, sidecar}'
 | `ALDFLEET_SCAN_RETENTION_DAYS` | 365 | SCA and vulnerability scans kept |
 | `ALDFLEET_AUDIT_RETENTION_DAYS` | 365 | operator audit log kept |
 | `ALDFLEET_BACKUP_DIR` | `/var/backups/alderson-fleet` | `pg_dump` destination |
+| `ALDFLEET_ARCHIVE_DIR` | `/var/lib/alderson-fleet/archive` | compressed log archive (§4) |
 | `ALDFLEET_STATE_DIR` | `/var/lib/alderson-fleet` | manager state; holds the generated `node_id` |
 | `ALDFLEET_COOKIE_SECURE` | 0 | set to 1 when the dashboard is behind HTTPS |
 | `ALDFLEET_DASHBOARD_URL` | – | base URL used for links inside notifications |
@@ -287,6 +288,28 @@ alderson-fleet manager restore-drill       # restore into a scratch DB, compare 
 ```
 
 `restore-drill` creates a scratch database, restores the newest dump, compares row counts for the core tables and drops the scratch database. JSON output contains `{"match": true, ...}`. Schedule both from cron or a systemd timer.
+
+### Log archive
+
+Every event is also copied into a compressed archive, one file per UTC day and agent. Each block
+has a checksum and refers to the block before it. The archive is written every 5 minutes on a
+busy fleet and at least once an hour on a quiet one, and yesterday is checked every day; a problem
+is sent to the alert channels. Nothing is deleted from the archive, and retention only removes
+events from PostgreSQL that are already in it.
+
+The Docker image contains the `alderson-logs` binary. On a systemd install, build it with
+`cargo build --release --locked` in `alderson-logs/`, copy `target/release/alderson-logs` to
+`/usr/local/bin/` and restart the manager. With two managers, put `ALDFLEET_ARCHIVE_DIR` on
+storage that both can reach.
+
+```bash
+python -m alderson_fleet manager archive-verify                      # everything; add --day 2026-12-30 for one day
+python -m alderson_fleet manager archive-restore --day 2026-12-30    # into the table events_restored
+```
+
+`events_restored` is replaced by the next restore; drop it when you are done. Copy the archive
+folder to another machine regularly (`rsync -a`; the files only grow): on the same disk it does
+not protect against losing that disk.
 
 ## 5. Tests and capacity
 

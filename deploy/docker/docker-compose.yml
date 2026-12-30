@@ -35,7 +35,7 @@ services:
     build:
       context: ../..
       dockerfile: deploy/docker/Dockerfile.sidecar
-    image: alderson-fleet-sidecar:${ALDFLEET_VERSION:-0.20.0}
+    image: alderson-fleet-sidecar:${ALDFLEET_VERSION:-0.21.0}
     restart: unless-stopped
     logging: *logging
     mem_limit: 1536m
@@ -45,7 +45,7 @@ services:
     build:
       context: ../..
       dockerfile: deploy/docker/Dockerfile.sidecar
-    image: alderson-fleet-sidecar:${ALDFLEET_VERSION:-0.20.0}
+    image: alderson-fleet-sidecar:${ALDFLEET_VERSION:-0.21.0}
     restart: unless-stopped
     logging: *logging
     mem_limit: 1536m
@@ -55,7 +55,7 @@ services:
     build:
       context: ../..
       dockerfile: deploy/docker/Dockerfile.manager
-    image: alderson-fleet-manager:${ALDFLEET_VERSION:-0.20.0}
+    image: alderson-fleet-manager:${ALDFLEET_VERSION:-0.21.0}
     restart: unless-stopped
     logging: *logging
     depends_on:
@@ -93,6 +93,7 @@ services:
     volumes:
       - alderson-backups:/var/backups/alderson-fleet
       - alderson-state:/var/lib/alderson-fleet
+      - ${ALDFLEET_ARCHIVE_PATH:-alderson-archive}:/var/lib/alderson-archive
     ports:
       - "${MANAGER_BIND:-127.0.0.1}:${MANAGER_PORT:-8100}:8100"
 
@@ -120,3 +121,4 @@ volumes:
   alderson-pg:
   alderson-backups:
   alderson-state:
+  alderson-archive:

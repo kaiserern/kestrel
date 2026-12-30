@@ -154,7 +154,7 @@ say "[2/6] installing the agent into $PREFIX"
 install -d -m 0755 "$PREFIX"
 ( cd "$SRC" && tar --exclude=.venv --exclude=.git --exclude=__pycache__ --exclude=.pytest_cache \
     --exclude=.env.local --exclude=.env --exclude=deploy/docker/tls --exclude='*.pyc' --exclude=docs/screens --exclude=.agents \
-    --exclude=vuln-scanner/target --exclude=tools/feed-builder/feed-builder -cf - . ) | \
+    --exclude=vuln-scanner/target --exclude=alderson-logs/target --exclude=tools/feed-builder/feed-builder -cf - . ) | \
   ( cd "$PREFIX" && tar --no-same-owner --no-same-permissions -xf - )
 
 if [[ -n "$VULN_SCANNER" && -x "$VULN_SCANNER" ]]; then

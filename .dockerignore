@@ -9,3 +9,5 @@ deploy/docker/tls
 docs/design
 scripts
 deploy/ansible
+vuln-scanner/target
+alderson-logs/target

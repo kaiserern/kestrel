@@ -78,6 +78,8 @@ class Settings:
     node_id: str = ""
     node_url: str = ""
     state_dir: str = "/var/lib/alderson-fleet"
+    archive_dir: str = "/var/lib/alderson-fleet/archive"
+    archive_binary: str = ""
     feeds_dir: str = ""
     scanner_binary: str = ""
     node_stale_sec: int = 45
@@ -118,6 +120,8 @@ class Settings:
         cfg.node_id = _env("ALDFLEET_NODE_ID", "")
         cfg.node_url = _env("ALDFLEET_NODE_URL", "")
         cfg.state_dir = _env("ALDFLEET_STATE_DIR", cfg.state_dir)
+        cfg.archive_dir = _env("ALDFLEET_ARCHIVE_DIR", cfg.archive_dir)
+        cfg.archive_binary = _env("ALDFLEET_ARCHIVE_BINARY", cfg.archive_binary)
         cfg.feeds_dir = _env("ALDFLEET_FEEDS_DIR", cfg.feeds_dir)
         cfg.scanner_binary = _env("ALDFLEET_SCANNER_BINARY", cfg.scanner_binary)
         cfg.node_stale_sec = int(_env("ALDFLEET_NODE_STALE_SEC", cfg.node_stale_sec))

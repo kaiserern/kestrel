@@ -443,6 +443,20 @@
       <button class="btn btn-secondary" type="submit">Clean up old data now</button>
     </form>
     <p class="hint">Set these in the manager environment (<span class="mono">ALDFLEET_EVENT_RETENTION_DAYS</span> and friends). The default of 365 days matches the one-year audit-log requirement in PCI DSS 10.5.1.</p>
+    <div class="section-head" style="margin-top:20px"><h2>Log archive</h2><span class="section-meta">compressed · nothing is deleted from it</span></div>
+    {% if state.archive.installed %}
+    {% set stats = state.archive.stats %}
+    <ul class="row-list small">
+      <li class="row-item"><span class="grow">Last written</span><span class="mono">{{ stats.ts | ago if stats.ts else 'never' }}</span></li>
+      <li class="row-item"><span class="grow">Events archived</span><span class="mono">{{ '{:,}'.format(stats.rows or 0) }}</span></li>
+      <li class="row-item"><span class="grow">Size on disk</span><span class="mono">{{ (stats.bytes or 0) | filesizeformat }} / {{ (stats.raw_bytes or 0) | filesizeformat }}</span></li>
+      <li class="row-item"><span class="grow">Last check</span><span class="mono">{% if state.archive.check %}{{ state.archive.check.day }} · <span>{{ 'match' if state.archive.check.ok else 'mismatch' }}</span>{% else %}never{% endif %}</span></li>
+      <li class="row-item"><span class="grow">Folder</span><span class="mono xsmall">{{ state.archive.dir }}</span></li>
+    </ul>
+    {% if state.archive.error %}<p class="hint" role="alert"><span>The last run failed; it is tried again every 5 minutes.</span> <span class="mono">{{ state.archive.error }}</span></p>{% endif %}
+    {% else %}
+    <p class="hint">Not installed on this manager: logs are kept in PostgreSQL only.</p>
+    {% endif %}
   </div>
 
   <div>

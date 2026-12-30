@@ -19,4 +19,5 @@ skills-lock.json
 docs/assets/hero-preview.png
 
 vuln-scanner/target/
+alderson-logs/target/
 tools/feed-builder/feed-builder

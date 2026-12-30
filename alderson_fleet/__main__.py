@@ -165,6 +165,17 @@ def cmd_manager(args) -> int:
         out = restore_drill(settings, args.dump or None)
         print(json.dumps(out, indent=2, default=str))
         return 0 if out["match"] else 1
+    if args.subcommand == "archive-verify":
+        from .manager.archive import verify
+
+        out = verify(store, settings, args.day)
+        print(json.dumps(out, indent=2))
+        return 0 if out["ok"] else 1
+    if args.subcommand == "archive-restore":
+        from .manager.archive import restore
+
+        print(json.dumps({"table": "events_restored", "events": restore(settings, args.day, args.agent)}))
+        return 0
     return 2
 
 
@@ -189,7 +200,8 @@ def main(argv: list[str] | None = None) -> int:
     p_mgr = sub.add_parser("manager", help="manager commands")
     p_mgr.add_argument(
         "subcommand",
-        choices=["run", "create-admin", "token", "digest", "test-notify", "retention", "backup", "restore-drill"],
+        choices=["run", "create-admin", "token", "digest", "test-notify", "retention", "backup", "restore-drill",
+                 "archive-verify", "archive-restore"],
     )
     p_mgr.add_argument("--host", default="127.0.0.1")
     p_mgr.add_argument("--port", type=int, default=8100)
@@ -201,6 +213,8 @@ def main(argv: list[str] | None = None) -> int:
     p_mgr.add_argument("--if-absent", action="store_true", help="create-admin: keep an existing user's password")
     p_mgr.add_argument("--keep", type=int, default=7)
     p_mgr.add_argument("--dump", default="")
+    p_mgr.add_argument("--day", default="", help="archive-verify / archive-restore: YYYY-MM-DD in UTC")
+    p_mgr.add_argument("--agent", default="", help="archive-restore: this agent id only")
     p_mgr.add_argument("--group", default="default")
     p_mgr.add_argument("--ttl-hours", type=int, default=24)
     p_mgr.add_argument("--send", action="store_true", help="digest: also send to Telegram/Teams")

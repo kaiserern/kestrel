@@ -15,7 +15,8 @@ namespaces and still lose host fidelity. A lab-only agent container is provided 
 | `manager` | built from `Dockerfile.manager` (repo code, `postgresql-client-16` for `pg_dump`) | dashboard + API on `:8100`, migrations + admin on start | `${MANAGER_BIND:-127.0.0.1}:${MANAGER_PORT:-8100}` |
 | `nginx` (profile `tls`) | `nginx:1.27-alpine` | HTTPS reverse proxy, template rendered by envsubst | `${HTTP_PORT:-80}` → 80→443 redirect, `${HTTPS_PORT:-443}` → 443 |
 
-Volumes: `alderson-pg` (database), `alderson-backups`, `alderson-state`. Each sidecar is
+Volumes: `alderson-pg` (database), `alderson-backups`, `alderson-state`, `alderson-archive`
+(compressed logs; set `ALDFLEET_ARCHIVE_PATH` to keep them on another disk). Each sidecar is
 limited to 1.5 GB (it holds ~430–500 MB of state per worker).
 
 ## Quick start (plain HTTP on loopback, 3 minutes)

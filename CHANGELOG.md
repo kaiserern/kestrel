@@ -2,6 +2,14 @@
 
 All notable changes to Alderson Fleet, newest first. The dashboard Changelog page reads this file.
 
+## [0.21.0] - 2026-12-31
+**Summary:** Every log line is also kept in a compressed archive that notices damage.
+- New log archive next to the database: one compressed file per day and server, with checksums. Nothing is deleted from it.
+- Cleaning up old data only removes log lines that are already in the archive.
+- Yesterday's archive is checked every day against the database, and a problem is sent to the alert channels. Settings shows its size and the last check.
+- New commands: archive-verify checks the archive, archive-restore loads one day back into a separate table.
+- The disk warning also covers the disk of the archive.
+
 ## [0.20.0] - 2026-12-31
 **Summary:** Set up the AI model from the dashboard, and an AI analyst that can look things up by itself.
 - Settings: fill in the model address, model name, API key and waiting time, and test the connection. The key is never shown again, and changing the address removes it.

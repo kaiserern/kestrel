@@ -25,6 +25,7 @@ from .. import i18n
 from ..store import Store, fmt_clock, fmt_time, get_store, ts_to_dt, utcnow
 from ..version import __version__
 from . import agents as agent_svc
+from . import archive as archive_svc
 from . import ai_analyst
 from . import alerts as alert_svc
 from . import compliance as compliance_svc
@@ -79,6 +80,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
         app.state.background_tasks.append(asyncio.create_task(cluster_svc.heartbeat_loop(store, settings, node_id)))
         if settings.scheduler_enabled:
             app.state.background_tasks.append(asyncio.create_task(scheduler_svc.scheduler_loop(store, settings, node_id)))
+            app.state.background_tasks.append(asyncio.create_task(archive_svc.archive_loop(store, settings, node_id)))
 
     @app.on_event("shutdown")
     async def _stop_background() -> None:
@@ -1229,6 +1231,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
             "restore_ok": store.get_meta("last_restore_drill_ok"),
             "restore_ts": store.get_meta("last_restore_drill_ts"),
             "retention": store.get_meta("last_retention_ts"),
+            "archive": archive_svc.status(store, settings),
             "new_token": new_token,
             "new_secret": new_secret,
             "last_digest": store.get_meta("last_digest_ts"),

@@ -18,9 +18,11 @@ from ..store import Store, fmt_time, utcnow
 
 def run_retention(store: Store, settings: Settings) -> dict:
     counts = {}
+    archived = store.get_meta("archive_cursor")  # None: this manager has no log archive
     with store.conn() as c:
         counts["events"] = c.execute(
-            "DELETE FROM events WHERE ts < now() - (%s * interval '1 day')", (settings.event_retention_days,)
+            "DELETE FROM events WHERE ts < now() - (%s * interval '1 day') AND (%s::bigint IS NULL OR id <= %s::bigint)",
+            (settings.event_retention_days, archived, archived),
         ).rowcount
         counts["fim_changes"] = c.execute(
             "DELETE FROM fim_changes WHERE ts < now() - (%s * interval '1 day')", (settings.fim_change_retention_days,)
@@ -73,9 +75,9 @@ def check_disk(store: Store, settings: Settings) -> int:
     """Message the chat channels once when the disk passes 80% and once more at 90%. Returns the level."""
     from .notify import alert_language, email_ready, notify_digest, with_channels
 
-    # ponytail: sees the manager's own volume; a database on another disk needs its own check
-    path = next((p for p in (settings.state_dir, settings.backup_dir) if os.path.isdir(p)), "/")
-    disk = shutil.disk_usage(path)
+    # ponytail: sees the manager's own volumes; a database on another disk needs its own check
+    paths = [p for p in (settings.state_dir, settings.backup_dir, settings.archive_dir) if os.path.isdir(p)] or ["/"]
+    disk = max(map(shutil.disk_usage, paths), key=lambda d: d.used / ((d.used + d.free) or 1))
     pct = 100 * disk.used / ((disk.used + disk.free) or 1)
     level = 90 if pct >= 90 else 80 if pct >= 80 else 0
     last = int(store.get_meta("disk_alert_level") or 0)

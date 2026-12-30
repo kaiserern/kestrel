@@ -1149,3 +1149,11 @@ ATTR_ID.update({
     "saved · leave empty to keep it": "tersimpan · kosongkan kalau nggak diganti",
     "empty if the model needs no key": "kosongkan kalau modelnya nggak butuh key",
 })
+
+UI_ID.update({
+    "Log archive": "Arsip log", "compressed · nothing is deleted from it": "terkompresi · nggak ada yang dihapus",
+    "Last written": "Terakhir ditulis", "Events archived": "Event di arsip", "Size on disk": "Ukuran di disk",
+    "Last check": "Cek terakhir", "Folder": "Folder",
+    "The last run failed; it is tried again every 5 minutes.": "Proses terakhir gagal; dicoba lagi tiap 5 menit.",
+    "Not installed on this manager: logs are kept in PostgreSQL only.": "Belum terpasang di manager ini: log cuma disimpan di PostgreSQL.",
+})

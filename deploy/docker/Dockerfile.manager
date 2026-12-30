@@ -1,5 +1,11 @@
 # Alderson Fleet manager + dashboard container image.
-# Build from the repo root:  docker build -f deploy/docker/Dockerfile.manager -t alderson-fleet-manager:0.20.0 .
+# Build from the repo root:  docker build -f deploy/docker/Dockerfile.manager -t alderson-fleet-manager:0.21.0 .
+FROM rust:1-slim-bookworm AS logs
+WORKDIR /src
+COPY alderson-logs/Cargo.toml alderson-logs/Cargo.lock ./
+COPY alderson-logs/src ./src
+RUN cargo build --release --locked
+
 FROM python:3.12-slim-bookworm
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -7,7 +13,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PIP_NO_CACHE_DIR=1 \
     PIP_INDEX_URL=https://pypi.org/simple \
     ALDFLEET_BACKUP_DIR=/var/backups/alderson-fleet \
-    ALDFLEET_STATE_DIR=/var/lib/alderson-fleet
+    ALDFLEET_STATE_DIR=/var/lib/alderson-fleet \
+    ALDFLEET_ARCHIVE_DIR=/var/lib/alderson-archive
 
 # curl: healthcheck. postgresql-client-16 from PGDG so pg_dump/pg_restore match the
 # postgres:16 database container (Debian bookworm ships client 15, which refuses a 16 server).
@@ -24,6 +31,7 @@ WORKDIR /app
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 
+COPY --from=logs /src/target/release/alderson-logs /usr/local/bin/alderson-logs
 COPY alderson_fleet ./alderson_fleet
 COPY migrations ./migrations
 COPY CHANGELOG.md ./
@@ -31,7 +39,7 @@ COPY deploy/docker/entrypoint-manager.sh /usr/local/bin/entrypoint-manager.sh
 
 RUN chmod 0755 /usr/local/bin/entrypoint-manager.sh \
  && useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin --home-dir /var/lib/alderson-fleet alderson \
- && install -d -o alderson -g alderson -m 0750 /var/lib/alderson-fleet /var/backups/alderson-fleet
+ && install -d -o alderson -g alderson -m 0750 /var/lib/alderson-fleet /var/backups/alderson-fleet /var/lib/alderson-archive
 
 USER alderson
 EXPOSE 8100

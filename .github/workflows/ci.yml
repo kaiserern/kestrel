@@ -21,13 +21,23 @@ jobs:
       - run: pip install -r requirements-dev.txt
       # Importing manager/app.py builds the app, which needs a migrated database.
       - run: python -c "from alderson_fleet.store import get_store; get_store().migrate()"
+      - run: cargo build --release --locked
+        working-directory: alderson-logs
       - run: python -m pytest -q
   rust:
     runs-on: ubuntu-24.04
+    strategy:
+      matrix: {crate: [vuln-scanner, alderson-logs]}
     steps:
       - uses: actions/checkout@v4
       - run: cargo test --release --locked
-        working-directory: vuln-scanner
+        working-directory: ${{ matrix.crate }}
+  image:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -f deploy/docker/Dockerfile.manager -t manager .
+      - run: docker run --rm --entrypoint sh manager -c 'touch /var/lib/alderson-archive/x && alderson-logs verify /var/lib/alderson-archive'
   go:
     runs-on: ubuntu-24.04
     steps:
