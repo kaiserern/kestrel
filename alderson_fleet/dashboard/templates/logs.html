@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block title %}Log search · Alderson Fleet{% endblock %}
+{% block module %}Log search{% endblock %}
+{% block heading %}Log search{% endblock %}
+{% block note %}<p class="note">Search the original log lines of every server, including archived ones.</p>{% endblock %}
+
+{% block content %}
+<form method="get" action="/logs" class="filter-row">
+  <input type="hidden" name="go" value="1">
+  <input class="input input-sm grow mono" name="q" value="{{ q }}" maxlength="200" placeholder="failed password 10.20.3.15" aria-label="Words to find" aria-describedby="logs-help">
+  <select class="input input-sm" name="server" aria-label="Server">
+    <option value="">All servers</option>
+    {% for id, host in hosts.items() %}<option value="{{ id }}" {% if id == server %}selected{% endif %}>{{ host }}</option>{% endfor %}
+  </select>
+  <select class="input input-sm" name="category" aria-label="Log type">
+    <option value="">All log types</option>
+    {% for c in categories %}{% if c.category %}<option value="{{ c.category }}" {% if c.category == category %}selected{% endif %}>{{ c.category | cat_label }}</option>{% endif %}{% endfor %}
+  </select>
+  <input class="input input-sm" type="date" name="since" value="{{ since }}" aria-label="First day (WIB)">
+  <input class="input input-sm" type="date" name="until" value="{{ until }}" aria-label="Last day (WIB)">
+  <button class="btn btn-secondary" type="submit">Search</button>
+</form>
+<p class="hint" id="logs-help">Every word must be in the line. Use quotes for an exact phrase and * for the rest of a word, like pass*. Days are in WIB.</p>
+
+{% if f and not f.error %}
+{% if f.partial %}<p class="hint">Not everything in this period could be read. Choose one server or a shorter period, or continue with older logs.</p>{% endif %}
+{% if f.rows %}
+<section class="section-block" aria-label="Log lines"><div class="card">
+  <div class="section-head"><h2>Log lines</h2><span class="section-meta">newest first</span></div>
+  <ul class="row-list small">
+    {% for e in f.rows %}
+    <li class="row-item stack-sm">
+      <div class="row-line"><span class="mono small muted">{{ e.ts | ts }}</span><a class="link grow" href="/hosts/{{ e.agent_id | urlencode }}">{{ e.host }}</a><span class="small">{{ e.category | cat_label }}</span></div>
+      <pre class="evidence-block">{{ e.raw }}</pre>
+    </li>
+    {% endfor %}
+  </ul>
+</div></section>
+{% elif older %}<div class="empty">Nothing found so far. Older logs are not searched yet.</div>
+{% else %}<div class="empty">No log lines match in this period.</div>{% endif %}
+{% if older %}<div class="inline-form wrap" style="margin-top:14px"><a class="btn btn-secondary" href="/logs?{{ older }}">Older logs</a></div>
+{% elif paged %}<p class="hint">These are the oldest matches in this period.</p>{% endif %}
+{% endif %}
+{% endblock %}

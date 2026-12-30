@@ -8,7 +8,7 @@ import json
 import logging
 import urllib.parse
 import zlib
-from datetime import timedelta
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Annotated
 
@@ -22,7 +22,7 @@ from fastapi.staticfiles import StaticFiles
 from ..config import Settings
 from ..common import redact
 from .. import i18n
-from ..store import Store, fmt_clock, fmt_time, get_store, ts_to_dt, utcnow
+from ..store import WIB, Store, fmt_clock, fmt_time, get_store, ts_to_dt, utcnow
 from ..version import __version__
 from . import agents as agent_svc
 from . import archive as archive_svc
@@ -1197,6 +1197,42 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
         log_action(store, "ip.export", actor=user["username"], ip=client_ip(request), object=q,
                    detail={"format": fmt, "days": days})
         return _export_response(payload, fmt, "alderson-fleet-ip-" + q)
+
+    # ------------------------------------------------------------------ log search
+    @app.get("/logs", response_class=HTMLResponse)
+    def logs_page(request: Request, q: str = "", server: str = "", category: str = "", since: str = "",
+                  until: str = "", before: str = "", go: int = 0):
+        require_page_user(request)
+        today = utcnow().astimezone(WIB).date()
+        found, error, older = None, "", ""
+        try:
+            first = date.fromisoformat(since) if since else today - timedelta(days=1)
+            last = min(date.fromisoformat(until) if until else today, today)
+            at = tuple(int(n) for n in before.split(",")) if before else None
+            if first.year < 2000 or first > last or (at and (len(at) != 2 or not all(0 <= n < 2**62 for n in at))):
+                raise ValueError
+        except ValueError:
+            first, last, go = today - timedelta(days=1), today, 0
+            error = "Choose a valid period: the first day must not be after the last day."
+        hosts = {r["agent_id"]: r["host"] for r in store.query("SELECT agent_id, host FROM agents ORDER BY host")}
+        q, server, category = q.strip()[:200], server[:200], category.strip()[:40]
+        if go:
+            found = archive_svc.search(
+                store, settings, q, archive_svc.wib_midnight(first), archive_svc.wib_midnight(last + timedelta(days=1)),
+                [server] if server else [], category, at)
+            error = found["error"]
+            for r in found["rows"]:
+                r["host"] = hosts.get(r["agent_id"], r["agent_id"])
+                r["raw"] = redact(r["raw"] or "", maxlen=4000)
+            if found["next"]:
+                older = urllib.parse.urlencode({
+                    "q": q, "server": server, "category": category, "since": first, "until": last, "go": 1,
+                    "before": "{},{}".format(*found["next"])})
+        return page(request, "logs.html", {
+            "q": q, "server": server, "category": category, "since": first, "until": last, "hosts": hosts,
+            "paged": bool(before), "f": found, "older": older, "error": error,
+            "categories": store.query("SELECT DISTINCT category FROM ip_activity UNION SELECT DISTINCT category "
+                                      "FROM alerts ORDER BY 1")})
 
     @app.get("/audit", response_class=HTMLResponse)
     def audit_page(request: Request, q: str = "", page_no: int = 1):

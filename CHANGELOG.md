@@ -2,6 +2,13 @@
 
 All notable changes to Alderson Fleet, newest first. The dashboard Changelog page reads this file.
 
+## [0.22.0] - 2026-12-31
+**Summary:** Search every log line, also the archived ones, without a separate search server.
+- New Log search page: find words, exact phrases and beginnings of words, per server, log type and period, newest first.
+- Each archive file gets a small index, so a search skips the parts that cannot match. The index is made again when it is missing or damaged.
+- A search has a time limit and at most two run at once, so it cannot slow the manager down. When time is up the page says so and continues from there.
+- The AI analyst can search the archive too, up to a year back, read-only.
+
 ## [0.21.0] - 2026-12-31
 **Summary:** Every log line is also kept in a compressed archive that notices damage.
 - New log archive next to the database: one compressed file per day and server, with checksums. Nothing is deleted from it.

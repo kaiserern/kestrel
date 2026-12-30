@@ -327,7 +327,7 @@ def _request_body(settings, role: str, evidence: dict, books: list[dict], prior:
                   results: list[dict] | None = None, rounds_left: int = 0) -> bytes:
     system = BASE_SYSTEM_PROMPT + "\n\n" + ROLE_PROMPTS.get(role, ROLE_PROMPTS["triage"])
     if role in LOOKUP_ROLES:
-        system += "\n\n" + LOOKUP_PROMPT + ai_tools.describe()
+        system += "\n\n" + LOOKUP_PROMPT + ai_tools.describe(settings)
     if books:
         system += "\n\nReference playbooks for this case (trusted checklists, never commands to run):\n"
         for book in books:
@@ -483,7 +483,7 @@ def _run_role(store: Store, settings, run_id: int, role: str, evidence: dict, va
                     raise ValueError("model kept asking for lookups instead of answering")
                 break
             for request in asked[:MAX_LOOKUPS_PER_ROUND]:
-                found = ai_tools.run(store, request)
+                found = ai_tools.run(store, request, settings)
                 results.append(found)
                 queries.append({"tool": found["tool"], "args": found["args"], "found": len(found["rows"]),
                                 "more": bool(found.get("more")), "error": found.get("error", "")})

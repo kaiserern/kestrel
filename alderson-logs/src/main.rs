@@ -4,19 +4,24 @@
 //!   "ALG1" | header length u32 LE | header JSON | zstd data | block length u32 LE | "1GLA"
 //! The data is JSON lines, one per event. The header carries the SHA-256 of the unpacked data
 //! and of the previous header, so an edited or removed block shows up in `verify`.
-//! Nothing here deletes: a half-written tail is copied aside before the file is repaired.
+//! Nothing here deletes logs: a half-written tail is copied aside before the file is repaired.
+//!
+//! Next to it, <agent>.idx holds one bloom filter per block, so a search can skip most blocks.
+//! It is only a shortcut: blocks without a valid entry are read, and it is rebuilt when missing.
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, Write};
 use std::os::unix::fs::{DirBuilderExt, FileExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const MAGIC: &[u8; 4] = b"ALG1";
 const END: &[u8; 4] = b"1GLA";
+const INDEX: &[u8; 4] = b"ALX1";
 const BLOCK_RAW: usize = 4 << 20; // a block is closed once it holds this much
 const MAX_RAW: u64 = 64 << 20; // no valid block unpacks to more
 const LEVEL: i32 = 9;
@@ -152,15 +157,25 @@ fn open_tail(path: &Path) -> io::Result<(File, u64)> {
                 aside.write_all_at(&rest, 0)?;
                 aside.sync_all()?;
                 f.set_len(at)?;
+                drop_index(path)?;
                 return Ok((f, at));
             }
             Err(Fail::Bad(why)) => {
                 let aside = path.with_extension(format!("damaged-{}.alog", now()));
                 eprintln!("{}: {why}; kept as {}", path.display(), aside.display());
                 fs::rename(path, aside)?;
+                drop_index(path)?;
                 return Ok((create(path)?, 0));
             }
         }
+    }
+}
+
+/// The index belongs to the exact file it was made from; `index` makes it again.
+fn drop_index(path: &Path) -> io::Result<()> {
+    match fs::remove_file(path.with_extension("idx")) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
     }
 }
 
@@ -305,6 +320,9 @@ fn append(dir: &Path, input: impl BufRead) -> Res<serde_json::Value> {
             bytes += total as u64;
         }
         f.sync_all()?;
+        if let Err(e) = index(&path) {
+            eprintln!("{}: not indexed, searches read it in full: {e:?}", path.display());
+        }
         sync_dir(&folder)?;
     }
     Ok(serde_json::json!({"rows": rows, "skipped": skipped, "raw_bytes": raw_bytes, "bytes": bytes}))
@@ -385,6 +403,372 @@ fn cat(dir: &Path, day: &str, agent: Option<&str>, out: &mut impl Write) -> Res<
     if failed { Err("some blocks could not be read".into()) } else { Ok(()) }
 }
 
+/// The parts of an archived event that a search looks at or shows.
+#[derive(Deserialize)]
+struct Event {
+    id: i64,
+    ts: String,
+    agent_id: Option<String>,
+    source: Option<String>,
+    category: Option<String>,
+    entity_id: Option<String>,
+    raw: Option<String>,
+}
+
+impl Event {
+    /// ponytail: only A-Z is folded; other letters must be typed as they were logged.
+    fn text(&self) -> String {
+        let (raw, entity) = (self.raw.as_deref().unwrap_or(""), self.entity_id.as_deref().unwrap_or(""));
+        format!("{raw}\n{entity}").to_ascii_lowercase()
+    }
+}
+
+fn is_word(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b >= 0x80
+}
+
+fn key(word: &[u8]) -> u64 {
+    let mut h = word.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ *b as u64).wrapping_mul(0x100_0000_01b3));
+    h = (h ^ (h >> 32)).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    h ^ (h >> 29)
+}
+
+/// What the index knows about a text: words of 3 characters or more, and four numbers joined by
+/// dots, because the numbers of an IPv4 address say little one by one.
+fn keys(text: &[u8], out: &mut HashSet<u64>) {
+    let mut starts = [0usize; 4];
+    let (mut numbers, mut prev_end, mut i) = (0, usize::MAX, 0);
+    while i < text.len() {
+        if !is_word(text[i]) {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < text.len() && is_word(text[i]) {
+            i += 1;
+        }
+        if i - start >= 3 {
+            out.insert(key(&text[start..i]));
+        }
+        starts = [starts[1], starts[2], starts[3], start];
+        let joined = start > 0 && prev_end == start - 1 && text[start - 1] == b'.';
+        numbers = match text[start..i].iter().all(|b| b.is_ascii_digit()) {
+            true if joined => numbers + 1,
+            true => 1,
+            false => 0,
+        };
+        if numbers >= 4 {
+            out.insert(key(&text[starts[0]..i]));
+        }
+        prev_end = i;
+    }
+}
+
+/// The six bits of a key in a filter of `len` bytes.
+fn bits(key: u64, len: usize) -> impl Iterator<Item = (usize, u8)> {
+    let (a, b) = (key as u32, (key >> 32) as u32 | 1);
+    (0..6u32).map(move |i| {
+        let bit = a.wrapping_add(i.wrapping_mul(b)) as usize % (len * 8);
+        (bit / 8, 1 << (bit % 8))
+    })
+}
+
+/// A block as a search sees it; an empty filter means "read it".
+struct Part {
+    at: u64,
+    next: u64,
+    min_ts: i64,
+    max_ts: i64,
+    bloom: Vec<u8>,
+}
+
+/// One index entry: "ALX1" | body length u32 | at, next, min_ts, max_ts, filter | checksum | body length u32
+fn entry(p: &Part) -> Vec<u8> {
+    let mut body = Vec::with_capacity(32 + p.bloom.len());
+    for n in [p.at, p.next, p.min_ts as u64, p.max_ts as u64] {
+        body.extend_from_slice(&n.to_le_bytes());
+    }
+    body.extend_from_slice(&p.bloom);
+    let len = (body.len() as u32).to_le_bytes();
+    [&INDEX[..], &len[..], &body[..], &Sha256::digest(&body)[..8], &len[..]].concat()
+}
+
+/// The entry at the start of `data` and its size.
+fn parse_entry(data: &[u8]) -> Option<(Part, usize)> {
+    let len = u32::from_le_bytes(data.get(4..8)?.try_into().ok()?) as usize;
+    let body = data.get(8..8 + len)?;
+    let sum = data.get(8 + len..16 + len)?;
+    if &data[..4] != INDEX || len < 33 || data.len() < len + 20 || &Sha256::digest(body)[..8] != sum {
+        return None;
+    }
+    let n = |i: usize| u64::from_le_bytes(body[i * 8..i * 8 + 8].try_into().unwrap());
+    let part = Part { at: n(0), next: n(1), min_ts: n(2) as i64, max_ts: n(3) as i64, bloom: body[32..].to_vec() };
+    Some((part, len + 20))
+}
+
+/// Valid index entries from the start of the file, and the bytes they take.
+fn read_index(path: &Path, end: u64) -> (Vec<Part>, u64) {
+    let data = fs::read(path.with_extension("idx")).unwrap_or_default();
+    let (mut parts, mut used, mut at) = (Vec::new(), 0, 0);
+    while let Some((p, size)) = parse_entry(&data[used..]) {
+        if p.at != at || p.next <= at || p.next > end {
+            break;
+        }
+        at = p.next;
+        used += size;
+        parts.push(p);
+    }
+    (parts, used as u64)
+}
+
+/// Last entry of an index, without reading the rest: (archive offset it covers, index size).
+fn index_tail(path: &Path, end: u64) -> Option<(u64, u64)> {
+    let f = File::open(path.with_extension("idx")).ok()?;
+    let size = f.metadata().ok()?.len();
+    let mut len = [0u8; 4];
+    f.read_exact_at(&mut len, size.checked_sub(4)?).ok()?;
+    let total = u32::from_le_bytes(len) as u64 + 20;
+    let mut data = vec![0u8; total.min(size) as usize];
+    f.read_exact_at(&mut data, size.checked_sub(total)?).ok()?;
+    let (p, _) = parse_entry(&data)?;
+    (p.next <= end).then_some((p.next, size))
+}
+
+/// Add the blocks that are not in the index yet.
+fn index(path: &Path) -> Result<(), Fail> {
+    let f = File::open(path)?;
+    let end = f.metadata()?.len();
+    let (mut at, used) = index_tail(path, end).unwrap_or_else(|| {
+        let (parts, used) = read_index(path, end);
+        (parts.last().map_or(0, |p| p.next), used)
+    });
+    if at == end {
+        return Ok(());
+    }
+    let mut out = Vec::new();
+    while at < end {
+        let b = block_at(&f, at, end)?;
+        let mut found = HashSet::new();
+        for line in unpack(&f, &b)?.split(|c| *c == b'\n').filter(|l| !l.is_empty()) {
+            let e: Event = serde_json::from_slice(line).map_err(|e| Fail::Bad(e.to_string()))?;
+            keys(e.text().as_bytes(), &mut found);
+        }
+        let mut bloom = vec![0u8; found.len() * 10 / 8 + 1]; // 10 bits per key: about 1% false hits
+        let len = bloom.len();
+        for k in found {
+            bits(k, len).for_each(|(byte, bit)| bloom[byte] |= bit);
+        }
+        out.extend(entry(&Part { at, next: b.next, min_ts: b.head.min_ts, max_ts: b.head.max_ts, bloom }));
+        at = b.next;
+    }
+    let idx = create(&path.with_extension("idx"))?;
+    idx.set_len(used)?;
+    idx.write_all_at(&out, used)?;
+    idx.sync_all()?;
+    Ok(())
+}
+
+/// Blocks of a file; those the index does not cover come from their headers. False: unreadable part.
+fn parts(path: &Path) -> io::Result<(Vec<Part>, bool)> {
+    let f = File::open(path)?;
+    let end = f.metadata()?.len();
+    let (mut out, _) = read_index(path, end);
+    let mut at = out.last().map_or(0, |p| p.next);
+    while at < end {
+        match block_at(&f, at, end) {
+            Ok(b) => {
+                out.push(Part { at, next: b.next, min_ts: b.head.min_ts, max_ts: b.head.max_ts, bloom: Vec::new() });
+                at = b.next;
+            }
+            Err(Fail::Torn) => break, // being written right now
+            Err(Fail::Bad(_)) => return Ok((out, false)),
+        }
+    }
+    Ok((out, true))
+}
+
+/// Something to look for: whole words, or with a trailing * the start of one.
+struct Term {
+    text: String,
+    open: bool,
+}
+
+impl Term {
+    fn new(term: &str) -> Term {
+        let text = term.to_ascii_lowercase();
+        let short = text.trim_end_matches('*');
+        Term { open: short.len() < text.len(), text: short.to_string() }
+    }
+
+    fn keys(&self, out: &mut HashSet<u64>) {
+        let t = self.text.as_bytes();
+        // the unfinished last word can be any word in the log, so the index cannot help with it
+        let cut = if self.open { t.iter().rposition(|b| !is_word(*b)).map_or(0, |p| p + 1) } else { t.len() };
+        keys(&t[..cut], out);
+    }
+
+    fn is_in(&self, text: &str) -> bool {
+        let (t, all) = (self.text.as_bytes(), text.as_bytes());
+        let (Some(first), Some(last)) = (t.first(), t.last()) else { return true };
+        let mut from = 0;
+        while let Some(p) = text[from..].find(&self.text) {
+            let (start, end) = (from + p, from + p + t.len());
+            let left = start == 0 || !is_word(*first) || !is_word(all[start - 1]);
+            let right = self.open || end == all.len() || !is_word(*last) || !is_word(all[end]);
+            if left && right {
+                return true;
+            }
+            from = start + text[start..].chars().next().map_or(1, char::len_utf8);
+        }
+        false
+    }
+}
+
+/// `days`: UTC day and its last second, newest first. `before`: (second, id) where the last page ended.
+#[derive(Deserialize)]
+struct Query {
+    days: Vec<(String, i64)>,
+    from: i64,
+    before: (i64, i64),
+    agents: Vec<String>,
+    category: String,
+    terms: Vec<String>,
+    limit: usize,
+    seconds: u64,
+}
+
+struct Hits<'a> {
+    q: &'a Query,
+    terms: Vec<Term>,
+    rows: BTreeMap<(i64, i64), Event>, // keyed, so an event that is both live and archived counts once
+    dropped: bool,
+}
+
+impl Hits<'_> {
+    fn oldest(&self) -> (i64, i64) {
+        self.rows.keys().next().copied().unwrap_or((i64::MIN, 0))
+    }
+
+    fn full(&self) -> bool {
+        self.rows.len() >= self.q.limit
+    }
+
+    fn offer(&mut self, ts: i64, e: Event) {
+        let (q, at) = (self.q, (ts, e.id));
+        if ts < q.from || at >= q.before || (self.full() && at < self.oldest()) {
+            self.dropped |= ts >= q.from && at < q.before;
+            return;
+        }
+        if !q.category.is_empty() && e.category.as_deref() != Some(q.category.as_str()) {
+            return;
+        }
+        let text = e.text();
+        if self.terms.iter().all(|t| t.is_in(&text)) {
+            self.rows.insert(at, e);
+            if self.rows.len() > q.limit {
+                self.rows.pop_first();
+                self.dropped = true;
+            }
+        }
+    }
+}
+
+fn second_of_day(ts: &str) -> Option<i64> {
+    let n = |from: usize| ts.get(from..from + 2)?.parse::<i64>().ok();
+    Some(n(11)? * 3600 + n(14)? * 60 + n(17)?)
+}
+
+/// Newest matches first. `live`: events not archived yet, as "epoch TAB event JSON" lines.
+/// `next` in the answer is where the following page starts; everything newer has been searched.
+/// ponytail: one thread, one block in memory; add threads when the VM has cores to spare.
+fn search(dir: &Path, q: &Query, live: impl BufRead) -> Res<serde_json::Value> {
+    let terms: Vec<Term> = q.terms.iter().map(|t| Term::new(t)).collect();
+    let mut want = HashSet::new();
+    terms.iter().for_each(|t| t.keys(&mut want));
+    let names: Vec<String> = q.agents.iter().map(|a| file_name(a)).collect();
+    let mut hits = Hits { q, terms, rows: BTreeMap::new(), dropped: false };
+    for line in live.lines() {
+        let line = line?;
+        let (ts, json) = line.split_once('\t').ok_or("bad live row")?;
+        hits.offer(ts.parse()?, serde_json::from_str(json)?);
+    }
+    let started = Instant::now();
+    let late = || started.elapsed() >= Duration::from_secs(q.seconds);
+    let (mut read, mut skipped, mut unreadable) = (0u64, 0u64, 0u64);
+    let mut stopped = None;
+    'days: for (day, last) in &q.days {
+        if !valid_day(day) || !dir.join(day).is_dir() {
+            continue;
+        }
+        if hits.full() && *last < hits.oldest().0 {
+            hits.dropped = true;
+            break;
+        }
+        if read > 0 && late() {
+            stopped = Some((*last + 1, 0));
+            break;
+        }
+        let mut todo = Vec::new();
+        for path in files(dir, Some(day))? {
+            let name = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+            if !names.is_empty() && !names.iter().any(|n| name == *n || name.starts_with(&format!("{n}.damaged-"))) {
+                continue;
+            }
+            let (found, whole) = parts(&path)?;
+            unreadable += !whole as u64;
+            for p in found {
+                let len = p.bloom.len();
+                let maybe = len == 0 || want.iter().all(|k| bits(*k, len).all(|(byte, bit)| p.bloom[byte] & bit != 0));
+                if maybe && p.min_ts <= q.before.0 && p.max_ts >= q.from {
+                    todo.push((p.max_ts, p.at, path.clone()));
+                } else {
+                    skipped += 1;
+                }
+            }
+        }
+        todo.sort_by_key(|t| Reverse(t.0));
+        for (max_ts, at, path) in todo {
+            if hits.full() && max_ts < hits.oldest().0 {
+                hits.dropped = true;
+                break 'days;
+            }
+            if read > 0 && late() {
+                stopped = Some((max_ts + 1, 0));
+                break 'days;
+            }
+            read += 1;
+            let raw = File::open(&path).map_err(Fail::from).and_then(|f| {
+                let end = f.metadata()?.len();
+                unpack(&f, &block_at(&f, at, end)?)
+            });
+            let Ok(raw) = raw else {
+                unreadable += 1;
+                continue;
+            };
+            for line in raw.split(|c| *c == b'\n').filter(|l| !l.is_empty()) {
+                let Ok(e) = serde_json::from_slice::<Event>(line) else { continue };
+                if let Some(s) = second_of_day(&e.ts) {
+                    hits.offer(last - 86_399 + s, e);
+                }
+            }
+        }
+    }
+    let full = hits.dropped.then(|| hits.oldest());
+    // Out of time: keep only what is newer than the point reached, the next page goes on from there.
+    // When not even one second was finished there is no such point, and the answer stays partial.
+    let reached = stopped.filter(|s| *s < q.before);
+    if let Some(s) = reached {
+        hits.rows.retain(|at, _| *at >= s);
+    }
+    let next = if stopped.is_some() && reached.is_none() { None } else { reached.max(full) };
+    let rows: Vec<_> = hits.rows.into_iter().rev().map(|((ts, id), e)| {
+        serde_json::json!({"ts": ts, "id": id, "agent_id": e.agent_id, "source": e.source,
+                           "category": e.category, "entity_id": e.entity_id, "raw": e.raw})
+    }).collect();
+    Ok(serde_json::json!({"rows": rows, "next": next, "timed_out": stopped.is_some(),
+                          "read": read, "skipped": skipped, "unreadable": unreadable}))
+}
+
 fn run() -> Res<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -394,7 +778,19 @@ fn run() -> Res<()> {
         ["verify", dir, day] => println!("{}", verify(Path::new(dir), Some(day))?),
         ["cat", dir, day] => cat(Path::new(dir), day, None, &mut io::stdout().lock())?,
         ["cat", dir, day, agent] => cat(Path::new(dir), day, Some(agent), &mut io::stdout().lock())?,
-        _ => return Err("usage: alderson-logs append DIR | verify DIR [DAY] | cat DIR DAY [AGENT]".into()),
+        ["index", dir] => {
+            for path in files(Path::new(dir), None)? {
+                if let Err(e) = index(&path) {
+                    eprintln!("{}: not indexed: {e:?}", path.display());
+                }
+            }
+        }
+        ["search", dir, query] => {
+            println!("{}", search(Path::new(dir), &serde_json::from_str(query)?, io::stdin().lock())?)
+        }
+        _ => {
+            return Err("usage: alderson-logs append DIR | verify DIR [DAY] | cat DIR DAY [AGENT] | index DIR | search DIR QUERY".into())
+        }
     }
     Ok(())
 }
@@ -417,7 +813,7 @@ mod tests {
     }
 
     fn batch(ids: std::ops::Range<i64>, agent: &str) -> Vec<u8> {
-        ids.map(|i| format!("2026-12-30\t{}\t{i}\t{agent}\t{{\"id\":{i},\"raw\":\"a \\\\\"b\\\\\" c\"}}\n", 1000 + i))
+        ids.map(|i| format!("2026-12-30\t{}\t{i}\t{agent}\t{{\"id\":{i},\"ts\":\"2026-12-30T00:16:40+00:00\",\"raw\":\"a \\\\\"b\\\\\" c\"}}\n", 1000 + i))
             .collect::<String>()
             .into_bytes()
     }
@@ -456,7 +852,61 @@ mod tests {
         assert_eq!(rows(&dir), (49, 1));
         append(&dir, &batch(50..90, "a")[..]).unwrap();
         assert_eq!(rows(&dir), (89, 0));
-        assert_eq!(fs::read_dir(dir.join("2026-12-30")).unwrap().count(), 2); // the 30 bytes are kept
+        assert_eq!(fs::read_dir(dir.join("2026-12-30")).unwrap().count(), 3); // archive, index and the 30 bytes
+    }
+
+    const DAY: i64 = 1_798_588_800; // 2026-12-30 00:00 UTC
+
+    fn log(id: i64, raw: &str) -> String {
+        let (ts, clock) = (DAY + id, format!("{:02}:{:02}:{:02}", id / 3600, id / 60 % 60, id % 60));
+        let event = serde_json::json!({"id": id, "ts": format!("2026-12-30T{clock}+00:00"), "category": "auth", "raw": raw});
+        format!("2026-12-30\t{ts}\t{id}\tweb-1\t{event}\n")
+    }
+
+    fn ask(dir: &Path, terms: &[&str], limit: usize, before: (i64, i64)) -> serde_json::Value {
+        let q = Query {
+            days: vec![("2026-12-30".into(), DAY + 86_399)], from: DAY, before, agents: vec!["web-1".into()],
+            category: "auth".into(), terms: terms.iter().map(|t| t.to_string()).collect(), limit, seconds: 60,
+        };
+        search(dir, &q, &b""[..]).unwrap()
+    }
+
+    fn ids(v: &serde_json::Value) -> Vec<i64> {
+        v["rows"].as_array().unwrap().iter().map(|r| r["id"].as_i64().unwrap()).collect()
+    }
+
+    #[test]
+    fn search_finds_words_and_skips_blocks() {
+        let dir = folder("search");
+        let end = (i64::MAX, 0);
+        for (id, raw) in [(1, "Failed password for Root from 10.0.0.1 port 22"), (2, "ok from 10.0.0.15"),
+                          (3, "open /etc/passwd by root"), (4, "nothing here")] {
+            append(&dir, log(id, raw).as_bytes()).unwrap();
+        }
+        let v = ask(&dir, &["10.0.0.1"], 10, end);
+        assert_eq!((ids(&v), v["skipped"].as_u64()), (vec![1], Some(3)));
+        assert_eq!(ids(&ask(&dir, &["10.0.0.1*"], 10, end)), [2, 1]);
+        assert_eq!(ids(&ask(&dir, &["ROOT"], 10, end)), [3, 1]);
+        assert_eq!(ids(&ask(&dir, &["/etc/passwd"], 10, end)), [3]);
+        assert_eq!(ids(&ask(&dir, &["failed password", "pass*", "0.0.1"], 10, end)), [1]);
+        assert!(ids(&ask(&dir, &["pass"], 10, end)).is_empty());
+        // pages: nothing twice, nothing lost
+        let first = ask(&dir, &[], 3, end);
+        let next: (i64, i64) = serde_json::from_value(first["next"].clone()).unwrap();
+        let second = ask(&dir, &[], 3, next);
+        assert_eq!((ids(&first), ids(&second)), (vec![4, 3, 2], vec![1]));
+        assert!(second["next"].is_null());
+        // without an index, or with a damaged one, the answer is the same
+        let idx = dir.join("2026-12-30/web-1.idx");
+        let mut data = fs::read(&idx).unwrap();
+        data[40] ^= 1;
+        fs::write(&idx, data).unwrap();
+        assert_eq!(ids(&ask(&dir, &["10.0.0.1"], 10, end)), [1]);
+        drop_index(&dir.join("2026-12-30/web-1.alog")).unwrap();
+        assert_eq!(ids(&ask(&dir, &["10.0.0.1"], 10, end)), [1]);
+        // and the next write makes it again
+        append(&dir, log(5, "bye").as_bytes()).unwrap();
+        assert_eq!(ask(&dir, &["10.0.0.1"], 10, end)["skipped"].as_u64(), Some(4));
     }
 
     #[test]

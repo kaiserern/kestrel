@@ -1157,3 +1157,23 @@ UI_ID.update({
     "The last run failed; it is tried again every 5 minutes.": "Proses terakhir gagal; dicoba lagi tiap 5 menit.",
     "Not installed on this manager: logs are kept in PostgreSQL only.": "Belum terpasang di manager ini: log cuma disimpan di PostgreSQL.",
 })
+
+UI_ID.update({
+    "Log search": "Cari log", "Log search · Alderson Fleet": "Cari log · Alderson Fleet",
+    "Search the original log lines of every server, including archived ones.": "Cari baris log asli dari semua server, termasuk yang sudah di arsip.",
+    "All log types": "Semua jenis log", "Older logs": "Log yang lebih lama", "newest first": "yang terbaru di atas",
+    "Every word must be in the line. Use quotes for an exact phrase and * for the rest of a word, like pass*. Days are in WIB.": "Semua kata harus ada di barisnya. Pakai tanda kutip buat frasa persis, dan * buat sambungan kata, misalnya pass*. Tanggalnya pakai WIB.",
+    "Not everything in this period could be read. Choose one server or a shorter period, or continue with older logs.": "Belum semua log di periode ini kebaca. Pilih satu server atau periode yang lebih pendek, atau lanjut ke log yang lebih lama.",
+    "Nothing found so far. Older logs are not searched yet.": "Sejauh ini belum ketemu. Log yang lebih lama belum dicari.",
+    "No log lines match in this period.": "Nggak ada baris log yang cocok di periode ini.",
+    "These are the oldest matches in this period.": "Ini hasil paling lama di periode ini.",
+    "Choose a valid period: the first day must not be after the last day.": "Pilih periode yang benar: hari pertama nggak boleh setelah hari terakhir.",
+    "Log search needs alderson-logs, which is not installed on this manager.": "Pencarian log butuh alderson-logs, dan itu belum terpasang di manager ini.",
+    "Two searches are already running. Try again in a moment.": "Lagi ada dua pencarian yang jalan. Coba lagi sebentar.",
+    "The search took too long. Choose one server or a shorter period.": "Pencariannya kelamaan. Pilih satu server atau periode yang lebih pendek.",
+    "The search failed. Details are in the manager log.": "Pencariannya gagal. Detailnya ada di log manager.",
+})
+ATTR_ID.update({
+    "Words to find": "Kata yang dicari", "Log type": "Jenis log", "Log lines": "Baris log",
+    "First day (WIB)": "Hari pertama (WIB)", "Last day (WIB)": "Hari terakhir (WIB)",
+})

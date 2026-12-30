@@ -8,22 +8,27 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import shutil
 import subprocess
+import threading
 import time
 from contextlib import contextmanager
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import psycopg
 
 from ..config import Settings
-from ..store import Store, utcnow
+from ..store import WIB, Store, utcnow
 from . import cluster
 
 log = logging.getLogger(__name__)
 BATCH = 50_000  # rows; held in memory by the binary
 INTERVAL_SEC = 300
+SEARCH_SEC = 15
+LIVE_ROWS = 5000  # log lines per search taken from PostgreSQL because they are not archived yet
+_searches = threading.BoundedSemaphore(2)  # each one uses a full core
 MAX_WAIT_SEC = 3600  # small batches compress badly, so a quiet fleet is archived once an hour
 
 CHECK_TEXT = {
@@ -156,6 +161,90 @@ def verify(store: Store, settings: Settings, day: str = "") -> dict:
     return result
 
 
+def parse_terms(text: str) -> list[str]:
+    """Words and "exact phrases"; a trailing * stands for the rest of a word."""
+    found = [a or b for a, b in re.findall(r'"([^"]+)"|([^\s"]+)', text.replace("\x00", "")[:200])]
+    return [t for t in (" ".join(f.split()) for f in found) if t.strip("*")][:10]
+
+def wib_midnight(day: date) -> int:
+    return int(datetime(day.year, day.month, day.day, tzinfo=WIB).timestamp())
+
+def search(store: Store, settings: Settings, text: str, start: int, end: int, agents: list[str] = (),
+           category: str = "", before: tuple[int, int] | None = None, limit: int = 50) -> dict:
+    """Newest log lines with every term, from epoch second ``start`` up to ``end``.
+
+    The archive answers for everything up to the archive cursor, PostgreSQL for what came after.
+    The result has rows, next (pass it as ``before`` for older lines), partial, and error.
+    """
+    out = {"rows": [], "next": None, "partial": False, "error": ""}
+    if not binary(settings):
+        return {**out, "error": "Log search needs alderson-logs, which is not installed on this manager."}
+    terms = parse_terms(text)
+    before = min(before or (end, 0), (end, 0))
+    if not _searches.acquire(timeout=5):
+        return {**out, "error": "Two searches are already running. Try again in a moment."}
+    try:
+        with store.conn() as c:
+            c.execute("SET TRANSACTION READ ONLY")
+            c.execute(f"SET LOCAL statement_timeout = '{SEARCH_SEC}s'")
+            # Read first: what is archived from here on is found twice and counted once.
+            cursor = c.execute("SELECT value FROM meta WHERE key = 'archive_cursor'").fetchone()
+            live = c.execute(
+                "SELECT floor(extract(epoch FROM e.ts))::bigint AS at, to_json(e)::text AS event FROM events e "
+                "WHERE e.id > %(cursor)s AND e.ts >= to_timestamp(%(start)s) AND e.ts < to_timestamp(%(before)s + 1) "
+                "AND (%(agents)s::text[] = '{}' OR e.agent_id = ANY(%(agents)s::text[])) "
+                "AND (%(category)s::text = '' OR e.category = %(category)s) "
+                "AND NOT EXISTS (SELECT 1 FROM unnest(%(terms)s::text[]) t "
+                "WHERE strpos(lower(coalesce(e.raw, '') || chr(10) || coalesce(e.entity_id, '')), t) = 0) "
+                "ORDER BY e.ts DESC, e.id DESC LIMIT %(rows)s",
+                {"cursor": int(cursor["value"]) if cursor else 0, "start": start, "before": before[0],
+                 "agents": list(agents), "category": category, "rows": LIVE_ROWS,
+                 "terms": [t.rstrip("*").lower() for t in terms]}).fetchall()
+        capped = len(live) == LIVE_ROWS
+        if capped:  # older lines were left out, so do not search past the last complete second
+            start = live[-1]["at"] + 1
+        days = []
+        day = datetime.fromtimestamp(min(before[0], int(time.time()) + 86400), timezone.utc).date()
+        while (last := int(datetime(day.year, day.month, day.day, tzinfo=timezone.utc).timestamp()) + 86399) >= start:
+            if Path(settings.archive_dir, day.isoformat()).is_dir():
+                days.append((day.isoformat(), last))
+            day -= timedelta(days=1)
+        query = json.dumps({"days": days, "from": start, "before": before, "agents": list(agents),
+                            "category": category, "terms": terms, "limit": limit, "seconds": SEARCH_SEC})
+        proc = _run(settings, "search", settings.archive_dir, query)
+        try:
+            raw, err = proc.communicate("".join(f"{r['at']}\t{r['event']}\n" for r in live).encode(), timeout=SEARCH_SEC * 3)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.communicate()
+            raise
+        if proc.returncode:
+            raise RuntimeError(f"alderson-logs search: {err.decode(errors='replace')[:300]}")
+        found = json.loads(raw)
+    except (psycopg.errors.QueryCanceled, subprocess.TimeoutExpired):
+        return {**out, "error": "The search took too long. Choose one server or a shorter period."}
+    except (psycopg.Error, OSError, RuntimeError, ValueError):
+        log.exception("log search failed")
+        return {**out, "error": "The search failed. Details are in the manager log."}
+    finally:
+        _searches.release()
+    if found["unreadable"]:
+        log.error("log search: %s unreadable parts in the archive, run archive-verify", found["unreadable"])
+    stuck = False
+    if capped and not found["next"]:
+        stuck = (start, 0) >= tuple(before)  # one second holds more than LIVE_ROWS lines
+        found["next"] = None if stuck else [start, 0]
+    return {**out, "rows": found["rows"], "next": found["next"],
+            "partial": found["timed_out"] or stuck or bool(found["unreadable"])}
+
+def _index(settings: Settings) -> None:
+    """Make the search index of files that have none, such as those written by 0.21."""
+    with _locked(settings):
+        if Path(settings.archive_dir).is_dir():
+            _out, err = _run(settings, "index", settings.archive_dir).communicate()
+            if err:
+                log.warning("log archive index: %s", err.decode(errors="replace")[:1000])
+
 def daily_check(store: Store, settings: Settings) -> None:
     """Check yesterday (UTC) once, and tell the chat channels when something is wrong."""
     yesterday = (utcnow().date() - timedelta(days=1)).isoformat()
@@ -163,6 +252,7 @@ def daily_check(store: Store, settings: Settings) -> None:
         return
     if json.loads(store.get_meta("archive_check") or "{}").get("day") == yesterday:
         return
+    _index(settings)
     result = verify(store, settings, yesterday)
     if not result["ok"]:
         from .notify import alert_language, notify_digest, with_channels

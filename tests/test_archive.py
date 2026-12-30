@@ -1,13 +1,14 @@
 """Log archive: every event ends up in it once, damage is noticed, a day can be loaded back."""
 import json
 import shutil
+import time
 from dataclasses import replace
 from pathlib import Path
 
 import psycopg
 import pytest
 
-from alderson_fleet.manager import archive
+from alderson_fleet.manager import ai_tools, archive
 from alderson_fleet.manager.maintenance import run_retention
 
 BIN = Path(__file__).resolve().parent.parent / "alderson-logs/target/release/alderson-logs"
@@ -72,3 +73,32 @@ def test_damage_is_reported_and_retention_waits(store, cfg):
     path.write_bytes(data)
     result = archive.verify(store, cfg)
     assert not result["ok"] and len(result["bad"]) == 1 and json.dumps(result)
+
+def test_search_reads_archive_and_newest_events(store, cfg):
+    now = int(time.time())
+    add(store, 3, age="2 days", raw="Failed password from 10.0.0.1 port ")
+    archive_all(store, cfg)
+    store.execute("INSERT INTO events(agent_id, ts, category, raw) VALUES ('db-1', now(), 'auth', 'login 10.0.0.1 ok'), "
+                  "('db-1', now(), 'auth', 'login 10.0.0.15 TOKEN=abc123')")
+
+    def find(text, **kw):
+        return archive.search(store, cfg, text, now - 5 * 86400, now + 60, **kw)
+
+    found = find("10.0.0.1")
+    assert [r["agent_id"] for r in found["rows"]] == ["db-1", "web-1", "web-1", "web-1"] and not found["next"]
+    assert len(find("10.0.0.1*")["rows"]) == 5
+    assert len(find('"FAILED password" 10.0.0.1', agents=["web-1"])["rows"]) == 3
+    assert len(find("", category="auth")["rows"]) == 2
+    first = find("10.0.0.1", limit=3)
+    rest = find("10.0.0.1", limit=3, before=tuple(first["next"]))
+    assert [r["id"] for r in first["rows"] + rest["rows"]] == [r["id"] for r in found["rows"]]
+    # an event that is in both places counts once
+    store.set_meta("archive_cursor", "0")
+    assert len(find("10.0.0.1")["rows"]) == 4
+
+    out = ai_tools.run(store, {"tool": "log_archive", "args": {"target": "10.0.0.1", "hours": 100}}, cfg)
+    assert len(out["rows"]) == 4 and "log_archive" in ai_tools.describe(cfg)
+    assert "abc123" not in json.dumps(ai_tools.run(store, {"tool": "log_archive", "args": {"text": "10.0.0.15"}}, cfg))
+
+def test_search_terms():
+    assert archive.parse_terms('ssh "Failed  password" pass* * "') == ["ssh", "Failed password", "pass*"]
