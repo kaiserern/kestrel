@@ -13,7 +13,7 @@ import psycopg
 from ..common import classify, clean_text
 from ..config import Settings
 from ..store import Store, ts_to_dt, utcnow
-from . import ipforensics
+from . import custom_rules, ipforensics
 from .alerts import alert_from_event, create_alert
 from .correlation import correlate
 from .detection import detect_event
@@ -209,9 +209,10 @@ def ingest_events(store: Store, settings: Settings, sidecar: Sidecar, agent_id: 
     # the agent sends the batch again and the cooldown drops the alerts already created.
     alerts_created = 0
     detected_batches = _detect_batch(settings, agent_id, [{**item, "agent_id": agent_id} for item in scored_events])
+    own_rules = custom_rules.enabled(store)
     for item, detected in zip(scored_events, detected_batches):
         payload = alert_from_event(store, settings, agent_id, item)
-        for alert in ([payload] if payload else []) + detected:
+        for alert in ([payload] if payload else []) + detected + custom_rules.match(own_rules, agent_id, item):
             try:
                 alerts_created += create_alert(store, settings, alert) is not None
             except psycopg.DataError:  # this one alert can never be stored: do not block the batch

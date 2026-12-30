@@ -33,6 +33,9 @@ It is off by default. Existing installs keep working exactly as before: no model
 
 4. Optional: **Read new cases by itself** starts a run for new open cases with a High or Critical alert, Critical first, up to the number per hour you set (0 = off). It waits two minutes so the alerts of one attack are together, runs one case at a time, and pauses 15 minutes after a failed run.
 
+5. Optional: **Daily hunt** (off by default) searches the logs of all servers once a day after 02:00 WIB, without a case. Findings go to the alert channels. **Hunt now** on the **Hunts and rules** page starts one by hand.
+6. Optional: the price per million tokens, sent and received. The **Hunts and rules** page and the period report then show an estimated cost.
+
 When AI is off, the case page hides the AI section and the manager makes no network calls to a model.
 
 ## 13-role catalog
@@ -52,10 +55,16 @@ Only roles tagged `AI · core` or `AI · extended` call a model. `engine` roles 
 | CTI Analyst | AI · extended |
 | Threat Hunter | AI · extended |
 | IR Lead | AI · extended; writes a plan, starts nothing |
-| Detection Engineer | AI · extended; drafts a rule, never enables it |
+| Detection Engineer | AI · extended; proposes a rule, never enables it |
 | SecOps Verification | engine; checks an approved action on the server and undoes it, no model call |
 
+## Your own rules
+
+A rule on the **Hunts and rules** page raises an alert when a log line contains all of its texts and none of the excluded ones. Capitals do not matter, and there are no patterns. The Detection Engineer role and analysts propose rules; each one is first counted against the last 24 hours of logs (or 1 hour when that takes too long). Only an administrator turns a rule on or off. At most 100 can be on. High is the highest severity a rule can have.
+
 ## Run records and failures
+
+A hunt is an `ai_runs` row without a case; only one runs at a time.
 
 `ai_runs` stores one row per case run (`queued`, `running`, `ok`, `partial`, `error`) with model, latency, usage, entities, techniques and alert count. `ai_steps` stores one row per role with its own status, summary, findings, checks, report draft and error. Only one active run per case is allowed. A failed role is recorded; the page stays usable. An audit event `ai.run` records actor, case, profile, status and latency.
 

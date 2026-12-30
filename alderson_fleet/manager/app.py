@@ -30,7 +30,7 @@ from . import ai_analyst
 from . import alerts as alert_svc
 from . import compliance as compliance_svc
 from ..changelog import load_changelog
-from . import incidents, ipforensics, maintenance, notify, reports, reporting as report_svc, response as response_svc, security
+from . import custom_rules, incidents, insights, ipforensics, maintenance, notify, reports, reporting as report_svc, response as response_svc, security
 from .audit import log_action
 from .ingest import ingest_events
 from .scoring import Sidecar
@@ -1220,6 +1220,69 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
                    detail={"format": fmt, "days": days})
         return _export_response(payload, fmt, "alderson-fleet-ip-" + q)
 
+    # ------------------------------------------------------------------ hunts, own rules, period report
+    @app.get("/ai", response_class=HTMLResponse)
+    def insights_page(request: Request):
+        require_page_user(request)
+        return page(request, "insights.html", {
+            "usage": insights.usage(store), "hunt": insights.prefs(store), "hunts": insights.hunts(store),
+            "rules": custom_rules.listing(store),
+            "categories": [r["category"] for r in store.query(
+                "SELECT DISTINCT category FROM ip_activity UNION SELECT DISTINCT category FROM alerts ORDER BY 1") if r["category"]],
+        })
+
+    @app.post("/ai/hunt")
+    def hunt_now(request: Request, csrf: str = Form("")):
+        user = require_page_user(request)
+        check_csrf(request, user, csrf)
+        require_role(user, "analyst")
+        try:
+            insights.start_hunt(store, settings, user["username"])
+            result = "notice=Hunt+started,+refresh+this+page+in+a+few+minutes"
+        except ValueError as exc:
+            result = f"error={urllib.parse.quote_plus(str(exc))}"
+        return RedirectResponse(f"/ai?{result}#hunts", status_code=303)
+
+    @app.post("/rules")
+    def rule_add(request: Request, title: str = Form(""), severity: str = Form(""), category: str = Form(""),
+                 words: str = Form(""), exclude: str = Form(""), csrf: str = Form("")):
+        user = require_page_user(request)
+        check_csrf(request, user, csrf)
+        require_role(user, "analyst")
+        try:
+            custom_rules.propose(store, {"title": title, "severity": severity, "category": category, "words": words,
+                                         "exclude": exclude}, user["username"], client_ip(request))
+            result = "notice=Rule+proposed"
+        except ValueError as exc:
+            result = f"error={urllib.parse.quote_plus(str(exc))}"
+        return RedirectResponse(f"/ai?{result}#rules", status_code=303)
+
+    @app.post("/rules/{rule_id}/{verb}")
+    def rule_decide(request: Request, rule_id: int, verb: str, csrf: str = Form("")):
+        user = require_page_user(request)
+        check_csrf(request, user, csrf)
+        require_role(user, "admin" if verb in ("enable", "disable") else "analyst")
+        if verb != "test" and verb not in custom_rules.MOVES:
+            raise HTTPException(404)
+        try:
+            custom_rules.decide(store, rule_id, verb, user["username"], client_ip(request))
+            result = "notice=" + {"enable": "Rule+turned+on", "disable": "Rule+turned+off", "reject": "Rule+turned+down",
+                                  "test": "Rule+tested+on+old+logs"}[verb]
+        except ValueError as exc:
+            result = f"error={urllib.parse.quote_plus(str(exc))}"
+        return RedirectResponse(f"/ai?{result}#rules", status_code=303)
+
+    @app.get("/report/period")
+    def period_report(request: Request, fmt: str = "pdf", days: int = 30):
+        user = require_page_user(request)
+        if fmt not in ("pdf", "docx") or not 1 <= days <= 366:
+            raise HTTPException(404)
+        lang = request_language(request)
+        payload = report_svc.build_period_report(fmt, insights.period(store, days, lang), lang)
+        log_action(store, "report.export", actor=user["username"], ip=client_ip(request), object="period",
+                   detail={"format": fmt, "days": days})
+        return _export_response(payload, fmt, f"alderson-fleet-report-{days}d")
+
     # ------------------------------------------------------------------ log search
     @app.get("/logs", response_class=HTMLResponse)
     def logs_page(request: Request, q: str = "", server: str = "", category: str = "", since: str = "",
@@ -1361,7 +1424,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
                 "node_id": getattr(app.state, "node_id", "") or cluster_svc.node_identity(settings),
                 "wazuh_api_port": settings.wazuh_api_port,
                 "ai": {**ai_analyst.status(store, settings), "endpoint": ai_analyst.with_ai(store, settings), "roles": ai_role_catalog(), "groups": ai_role_groups(),
-                       "protected": store.get_meta("response_protected", "")},
+                       "protected": store.get_meta("response_protected", ""), "hunt": insights.prefs(store)},
             },
         )
         resp.headers["Cache-Control"] = "no-store"
@@ -1443,6 +1506,8 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
                     ai_base_url: str | None = Form(None), ai_model: str | None = Form(None),
                     ai_api_key: str = Form(""), ai_timeout_sec: str | None = Form(None),
                     ai_auto_per_hour: str | None = Form(None), response_protected: str | None = Form(None),
+                    ai_hunt_daily: str | None = Form(None), ai_price_in: str | None = Form(None),
+                    ai_price_out: str | None = Form(None),
                     action: str = Form("save"), csrf: str = Form("")):
         user = require_page_user(request)
         check_csrf(request, user, csrf)
@@ -1471,11 +1536,16 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
                 extra["ai_auto_per_hour"] = str(int(ai_auto_per_hour))
             if response_protected is not None:
                 extra["response_protected"] = response_svc.clean_protected(response_protected)
+            if ai_hunt_daily is not None:
+                extra["ai_hunt_daily"] = "1" if ai_hunt_daily == "1" else "0"
+            for key, price in (("ai_price_in", ai_price_in), ("ai_price_out", ai_price_out)):
+                if price is not None:
+                    extra[key] = insights.clean_price(price)
             changed = ai_analyst.save_ai(store, settings, values)
         except ValueError as exc:
             return back("error", str(exc))
         for key, value in extra.items():
-            if value != store.get_meta(key, "0" if key == "ai_auto_per_hour" else ""):
+            if value != store.get_meta(key, "0" if key in ("ai_auto_per_hour", "ai_hunt_daily") else ""):
                 store.set_meta(key, value)
                 changed.append(key)
         ready = ai_analyst.configured(ai_analyst.with_ai(store, settings))

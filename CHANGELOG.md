@@ -2,6 +2,14 @@
 
 All notable changes to Alderson Fleet, newest first. The dashboard Changelog page reads this file.
 
+## [0.26.0] - 2026-12-31
+**Summary:** The AI analyst can hunt by itself and propose rules, you can write your own rules, and there is a report for a period.
+- New page Hunts and rules under AI Analyst. The daily hunt is off until you turn it on in the AI settings; findings go to your alert channels.
+- Your own rules: a log line that contains all of the texts raises an alert. Every rule is tested on old logs first, and only an administrator turns it on.
+- The Detection Engineer role now proposes such a rule instead of a Sigma draft.
+- AI tokens of the last 30 days, with an estimated cost when you fill in the price.
+- Security report over 7, 30 or 90 days as PDF or Word.
+
 ## [0.25.1] - 2026-12-31
 **Summary:** Closing and reopening a case works again.
 - In 0.25.0 the Close this case and Reopen case buttons only showed an error, because the new action form used the same address.

@@ -21,7 +21,7 @@ import psycopg
 
 from ..common import redact
 from ..store import Store
-from . import ai_tools, playbooks, response
+from . import ai_tools, custom_rules, playbooks, response
 from .audit import log_action
 from .ai_roles import BASE_SYSTEM_PROMPT, EXTENDED_ROLES, LOOKUP_PROMPT, LOOKUP_ROLES, ROLE_PROMPTS, SKILLS, roles_for_profile
 
@@ -287,12 +287,16 @@ def _clean_step(role: str, raw, valid_ids: set[int]) -> dict:
     if role in ("reporter", "detection-engineer"):
         content = str(raw.get("content") or raw.get("report") or "").strip()[:8000]
         summary = summary[:500]
+    rule = raw.get("rule") if role == "detection-engineer" and isinstance(raw.get("rule"), dict) else {}
+    if rule:
+        content = json.dumps(rule, ensure_ascii=False, indent=2)[:8000]
     return {
         "summary": summary,
         "severity": severity,
         "findings": _clean_findings(raw, valid_ids),
         "checks": _clean_checks(raw),
         "content": content,
+        "rule": rule,
         "actions": [a for a in raw["actions"] if isinstance(a, dict)][:3]
         if role == "response-planner" and isinstance(raw.get("actions"), list) else [],
     }
@@ -569,6 +573,11 @@ def run_graph(store: Store, settings, run_id: int, case_id: int, profile: str) -
                     "content": cleaned["content"][:2000],
                 }
                 _propose(store, settings, run_id, case_id, cleaned.get("actions") or [])
+                if cleaned.get("rule"):
+                    try:
+                        custom_rules.propose(store, cleaned["rule"], "AI analyst", case_id=case_id, run_id=run_id)
+                    except ValueError as exc:
+                        log.info("rule of run %s not kept: %s", run_id, exc)
             if role == "triage" and cleaned["summary"]:
                 first_summary = cleaned["summary"]
         latency = int((time.monotonic() - started) * 1000)

@@ -110,7 +110,7 @@ def steps_for(category: str, entity_id: str = "") -> list[str]:
 
 def origin(alert: dict) -> str:
     """What raised this alert, in words."""
-    by_rule = {"wazuh": "Wazuh CTI ruleset", "ioc": "Threat intel IoC match"}.get(alert.get("rule_source") or "")
+    by_rule = {"wazuh": "Wazuh CTI ruleset", "ioc": "Threat intel IoC match", "custom": "Your own rule"}.get(alert.get("rule_source") or "")
     if by_rule:
         return by_rule
     if alert.get("tier") == "correlation":

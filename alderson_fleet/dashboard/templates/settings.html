@@ -386,6 +386,17 @@
           <input class="input" id="response-protected" name="response_protected" value="{{ ai.protected }}" placeholder="198.51.100.7 198.51.100.0/24" autocomplete="off" spellcheck="false">
           <p class="hint" style="margin:4px 0 0">Your own public addresses, partners and customers. This counts for every block, also one a person starts.</p>
         </div>
+        <div class="ai-field"><label for="ai-hunt">Daily hunt</label>
+          <select class="input input-sm" id="ai-hunt" name="ai_hunt_daily"><option value="0">Off</option><option value="1" {% if ai.hunt.daily %}selected{% endif %}>On</option></select>
+          <p class="hint" style="margin:4px 0 0">Once a day after 02:00 WIB the AI analyst searches the logs of all servers for signs that no alert caught. Findings go to your alert channels.</p>
+        </div>
+        <div class="ai-field"><label for="ai-price-in">Price per million tokens sent</label>
+          <input class="input input-sm" id="ai-price-in" name="ai_price_in" value="{{ ai.hunt.price_in }}" inputmode="decimal" autocomplete="off">
+        </div>
+        <div class="ai-field"><label for="ai-price-out">Price per million tokens received</label>
+          <input class="input input-sm" id="ai-price-out" name="ai_price_out" value="{{ ai.hunt.price_out }}" inputmode="decimal" autocomplete="off">
+          <p class="hint" style="margin:4px 0 0">Optional, in any currency. Only used to estimate the cost.</p>
+        </div>
         <button class="btn btn-primary" name="action" value="save" type="submit">Save AI settings</button>
         <button class="btn btn-secondary" name="action" value="test" type="submit">Save and test the connection</button>
         {% if ai.endpoint.ai_api_key %}<button class="btn btn-secondary" name="action" value="clear_key" type="submit">Remove API key</button>{% endif %}

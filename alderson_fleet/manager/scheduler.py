@@ -16,7 +16,7 @@ from datetime import datetime
 
 from ..config import Settings
 from ..store import Store, fmt_clock
-from . import ai_analyst, cluster, incidents, ipforensics, response
+from . import ai_analyst, cluster, incidents, insights, ipforensics, response
 from .audit import log_action
 from .maintenance import check_disk, ensure_partitions
 
@@ -142,6 +142,7 @@ def tick(store: Store, settings: Settings, node_id: str, now: datetime | None = 
     attempt("disk check", check_disk, store, settings)
     attempt("response actions", response.sweep, store)
     attempt("auto triage", ai_analyst.auto_triage, store, settings)
+    attempt("daily hunt", insights.daily_hunt, store, settings)
     return [job for job in due_jobs(store, settings, now) if attempt(job, run_job, store, settings, job)]
 
 

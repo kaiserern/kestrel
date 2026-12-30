@@ -1229,3 +1229,49 @@ UI_ID.update({
 UI_ID.update({f"The limit of {n} per hour for this action is reached": f"Batas {n} kali per jam buat tindakan ini sudah tercapai"
               for n in (3, 5, 10, 20)})
 ATTR_ID.update({"Action and target": "Tindakan dan target"})
+
+# 0.26: hunts, own rules, period report
+UI_ID.update({
+    "Hunts and rules": "Hunting & rule", "Hunts and rules · Alderson Fleet": "Hunting & rule · Alderson Fleet",
+    "What the AI analyst looked for by itself, your own detection rules, what the AI costs, and a report for a period.": "Hasil AI nyari sendiri, rule deteksi buatan lu, biaya AI, dan laporan per periode.",
+    "AI runs, 30 days": "AI jalan, 30 hari", "Tokens sent": "Token dikirim", "Tokens received": "Token diterima", "Estimated cost": "Perkiraan biaya",
+    "Fill in the price per million tokens in the AI settings to see the cost.": "Isi harga per sejuta token di Pengaturan AI biar biayanya kelihatan.",
+    "Period report": "Laporan periode", "Alerts, cases, actions, hunts and AI use in one document.": "Alert, kasus, tindakan, hunting, dan pemakaian AI dalam satu dokumen.",
+    "Last 7 days": "7 hari terakhir", "Last 30 days": "30 hari terakhir", "Last 90 days": "90 hari terakhir",
+    "Your own rules": "Rule sendiri", "Your own rule": "Rule sendiri",
+    "A rule raises an alert when a log line contains all of its texts. The AI analyst and analysts can propose one; only an administrator turns it on.": "Rule bikin alert kalau satu baris log berisi semua teksnya. AI dan analis bisa ngusulin, yang nyalain cuma admin.",
+    "Proposed": "Diusulkan", "On": "Nyala", "Off": "Mati", "Contains all of:": "Berisi semua:", "but none of:": "tapi tanpa:",
+    "Log type:": "Jenis log:", "Log type": "Jenis log", "All log types": "Semua jenis log", "proposed by": "diusulkan", "Open the case": "Buka kasusnya",
+    "Test on old logs:": "Tes ke log lama:", "matching lines in": "baris cocok dalam", "hours": "jam",
+    "The test on old logs took too long. Choose a log type or a longer text.": "Tes ke log lama kelamaan. Pilih jenis log atau pakai teks yang lebih panjang.",
+    "Alerts in 7 days:": "Alert 7 hari:", "Turn off": "Matikan", "Turn on": "Nyalakan", "Test again": "Tes lagi", "Turn down": "Tolak",
+    "No rules yet.": "Belum ada rule.", "Add a rule": "Tambah rule", "Name": "Nama",
+    "The line must contain all of these": "Barisnya harus berisi semua ini",
+    "One text per line, exactly as it is in the log. Capitals do not matter.": "Satu teks per baris, persis kayak di log. Huruf besar kecil nggak ngaruh.",
+    "Skip the line if it contains one of these": "Lewati kalau barisnya berisi salah satu ini", "Test and propose": "Tes dan usulkan",
+    "Hunts": "Hunting", "every day after 02:00 WIB": "tiap hari setelah 02:00 WIB", "daily hunt is off": "hunting harian mati",
+    "The AI analyst searches the logs for signs that no alert caught. AI-generated guidance: verify the evidence.": "AI nyari tanda-tanda di log yang belum ketangkep alert. Ini panduan dari AI, cek lagi buktinya.",
+    "Hunt now": "Hunting sekarang", "The AI analyst is off. An administrator can turn it on in Settings.": "AI analyst lagi mati. Admin bisa nyalain di Pengaturan.",
+    "Waiting": "Menunggu", "Running": "Lagi jalan", "Finished": "Selesai", "Failed": "Gagal", "No hunts yet.": "Belum ada hunting.",
+    "Next checks": "Yang perlu dicek", "What it looked up": "Yang dicari AI",
+    "Daily hunt": "Hunting harian",
+    "Once a day after 02:00 WIB the AI analyst searches the logs of all servers for signs that no alert caught. Findings go to your alert channels.": "Sekali sehari setelah 02:00 WIB, AI nyari di log semua server tanda-tanda yang belum ketangkep alert. Kalau ada temuan, dikirim ke channel alert.",
+    "Price per million tokens sent": "Harga per sejuta token dikirim", "Price per million tokens received": "Harga per sejuta token diterima",
+    "Optional, in any currency. Only used to estimate the cost.": "Opsional, mata uang bebas. Cuma buat perkiraan biaya.",
+    "(off until an administrator turns it on under Hunts and rules)": "(mati sampai admin nyalain di Hunting & rule)",
+    "Proposes a rule for this case; only an administrator can switch it on.": "Ngusulin rule buat kasus ini; yang bisa nyalain cuma admin.",
+    "Hunt started, refresh this page in a few minutes": "Hunting jalan, refresh halaman ini beberapa menit lagi",
+    "Rule proposed": "Rule sudah diusulkan", "Rule turned on": "Rule nyala", "Rule turned off": "Rule mati", "Rule turned down": "Rule ditolak",
+    "Rule tested on old logs": "Rule sudah dites ke log lama",
+    "The price must be a plain number, like 0.15 or 2500": "Harganya harus angka biasa, misalnya 0.15 atau 2500",
+    "Turn on the AI analyst in Settings first": "Nyalain dulu AI analyst di Pengaturan", "A hunt is already running": "Hunting lagi jalan",
+    "The rule needs a name": "Rule-nya harus dikasih nama", "Unknown log type": "Jenis log nggak dikenal",
+    "At least one piece of text must be 5 characters or longer": "Minimal satu teks harus 5 huruf atau lebih",
+    "This rule already exists or was turned down before": "Rule ini sudah ada atau pernah ditolak",
+    "Too many proposed rules are waiting; decide on those first": "Usulan rule kebanyakan, putusin dulu yang ada",
+    "This rule no longer exists": "Rule ini sudah nggak ada", "Too many rules are on; turn one off first": "Rule yang nyala kebanyakan, matikan satu dulu",
+    "Someone else already changed this rule": "Rule ini sudah diubah orang lain",
+})
+UI_ID.update({f"Use at most {n} pieces of text, each 3 to 200 characters on its own line": f"Maksimal {n} teks, masing-masing 3 sampai 200 huruf, satu per baris"
+              for n in (6, 10)})
+ATTR_ID.update({"Period": "Periode", "Period report": "Laporan periode", "Your own rules": "Rule sendiri", "Hunts": "Hunting"})

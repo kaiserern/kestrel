@@ -138,7 +138,7 @@
               </ul>
             {% endif %}
             {% if step.content %}
-              <details style="margin-top:8px"><summary class="small">{% if step.role == 'detection-engineer' %}Draft rule <span class="muted">(not active, test it first)</span>{% else %}Draft report <span class="muted">(not saved as a note)</span>{% endif %}</summary><pre class="evidence-block" style="white-space:pre-wrap">{{ step.content }}</pre></details>
+              <details style="margin-top:8px"><summary class="small">{% if step.role == 'detection-engineer' %}Draft rule <span class="muted">(off until an administrator turns it on under Hunts and rules)</span>{% else %}Draft report <span class="muted">(not saved as a note)</span>{% endif %}</summary><pre class="evidence-block" style="white-space:pre-wrap">{{ step.content }}</pre></details>
             {% endif %}
           {% endif %}
           {% if step.queries %}

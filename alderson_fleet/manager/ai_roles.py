@@ -29,7 +29,7 @@ ROLE_CATALOG: list[dict] = [
     {"id": "response-planner", "label": "IR Lead", "codename": "Strategist", "kind": "ai",
      "profile": "extended", "description": "Writes a response plan for a person to carry out; it starts nothing itself."},
     {"id": "detection-engineer", "label": "Detection Engineer", "codename": "Forge", "kind": "ai",
-     "profile": "extended", "description": "Drafts a rule or a tuning for this case; it is never switched on automatically."},
+     "profile": "extended", "description": "Proposes a rule for this case; only an administrator can switch it on."},
     {"id": "responder", "label": "SecOps Verification", "codename": "Enforcer", "kind": "engine",
      "profile": "always", "description": "Checks on the server that an approved action worked, and undoes it on request; no model call."},
 ]
@@ -38,11 +38,12 @@ CORE_ROLES: tuple[str, ...] = ("triage", "correlation", "investigation", "report
 EXTENDED_ROLES: tuple[str, ...] = ("vulnerability", "compliance", "platform", "threat-intel",
                                    "threat-hunter", "response-planner", "detection-engineer")
 # triage works from the case alone, and the report only sums up what the others found
-LOOKUP_ROLES: frozenset[str] = frozenset(CORE_ROLES + EXTENDED_ROLES) - {"triage", "reporter"}
+LOOKUP_ROLES: frozenset[str] = frozenset(CORE_ROLES + EXTENDED_ROLES + ("hunt",)) - {"triage", "reporter"}
 SKILLS: dict[str, str] = {
     "correlation": "skill-linking",
     "investigation": "skill-forensics",
     "threat-hunter": "skill-hunting",
+    "hunt": "skill-hunting",
     "response-planner": "skill-response",
     "detection-engineer": "skill-detection",
 }
@@ -144,6 +145,13 @@ ROLE_PROMPTS: dict[str, str] = {
         'outcome), up to 5 "findings" with alert_ids where an alert supports them, and up to 5 "checks". '
         "Say when the needed log is not collected."
     ),
+    "hunt": (  # the Threat Hunter without a case
+        "Role: Threat Hunter, daily hunt. There is no case. Choose one or two ideas from the hunting playbook that "
+        "earlier_hunts did not cover, look them up across the servers, and report only what the results show. Return "
+        'JSON with "summary" (at most 500 characters: what you looked for and the outcome), up to 5 "findings" '
+        '(each {"text": what was seen, on which server and when, "alert_ids": [ids from the evidence, may be empty]}) '
+        'and up to 5 "checks". Leave findings empty when nothing suspicious was seen. Say when the needed log is not collected.'
+    ),
     "response-planner": (
         "Role: IR Lead. Write a response plan that a person will carry out; nothing runs automatically. "
         'Return JSON with "summary" (at most 500 characters: the goal and the urgency) and up to 5 "checks", '
@@ -156,9 +164,13 @@ ROLE_PROMPTS: dict[str, str] = {
         "These are only proposals: an administrator approves or rejects each one. Otherwise leave it out."
     ),
     "detection-engineer": (
-        "Role: Detection Engineer. Propose one new rule or one tuning for this case; a person tests it "
-        'first. Return JSON with "summary" (at most 500 characters: what it catches and what it could '
-        'wrongly match) and "content" (the rule as short Sigma YAML, or an empty string if no rule is needed).'
+        "Role: Detection Engineer. Propose at most one new rule for this case; an administrator tests it "
+        'and decides. Return JSON with "summary" (at most 500 characters: what it catches and what it could '
+        'wrongly match, or which existing rule needs tuning) and, only if a new rule helps, "rule": {"title": "...", '
+        '"severity": "HIGH, MEDIUM or LOW", "category": "<log type from the alerts, or empty>", "words": [1 to 6 pieces '
+        'of text that must all be in one log line], "exclude": [at most 10 pieces of text that must not be in it]}. '
+        "The words are plain text, not patterns: copy them exactly from a log line, at least 3 characters each and one "
+        "of them longer, and leave out addresses, process numbers and times that change."
     ),
 }
 

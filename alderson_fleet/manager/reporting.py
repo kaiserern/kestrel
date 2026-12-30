@@ -81,9 +81,23 @@ REPORT_ID = {
     "failed": "gagal", "successful": "berhasil", "Last": "Terakhir", "days": "hari", "All stored logs": "Semua log yang tersimpan",
     "On the known-bad list": "Masuk daftar IP bahaya", "Not on the known-bad list": "Nggak ada di daftar IP bahaya",
     "Log lines per server": "Baris log per server", "Log lines per type": "Baris log per jenis",
+    "Security report": "Laporan keamanan", "Critical and high": "Kritis dan tinggi", "Cases opened": "Kasus dibuka",
+    "Cases closed": "Kasus ditutup", "Servers": "Server", "Case": "Kasus", "Action": "Tindakan", "Hunt": "Hunting",
+    "Rule": "Rule", "AI use": "Pemakaian AI", "runs": "kali jalan", "tokens sent": "token dikirim",
+    "tokens received": "token diterima", "estimated cost": "perkiraan biaya", "decided by": "diputuskan",
+    "Block IP": "Blokir IP", "Stop process": "Stop proses", "Quarantine file": "Karantina file",
+    "Disable user": "Matikan user", "Isolate server": "Isolasi server", "Open": "Terbuka", "Enabled": "Nyala",
+    "Disabled": "Mati", "Rejected": "Ditolak", "Proposed": "Diusulkan", "Verified": "Berhasil", "Executed": "Dikirim",
+    "Failed": "Gagal", "Expired": "Kedaluwarsa", "Rolled back": "Dibatalkan", "Unknown": "Belum pasti",
     "Not every original log line is included.": "Nggak semua baris log asli ikut di sini.",
 }
 NOTES = {
+    "period": {
+        "en": "The charts use at most the latest 50,000 alerts. AI hunt results are guidance; verify them. "
+              "The cost is an estimate from the price set in Settings.",
+        "id": "Grafiknya pakai maksimal 50.000 alert terbaru. Hasil hunting dari AI itu panduan, cek lagi buktinya. "
+              "Biayanya perkiraan dari harga yang diisi di Pengaturan.",
+    },
     "ip": {
         "en": "Only logged activity is included. Behind a proxy, NAT or VPN one address can be many people.",
         "id": "Isinya cuma aktivitas yang kecatat di log. Di belakang proxy, NAT, atau VPN, satu IP bisa dipakai banyak orang.",
@@ -887,6 +901,33 @@ def build_ip_report(fmt: str, found: dict, detail: dict, days: int, lang: str) -
     wb.save(buf)
     return buf.getvalue()
 
+
+def build_period_report(fmt: str, data: dict, lang: str) -> bytes:
+    """Security report over a number of days as PDF or Word."""
+    def row(ts, kind: str, host: str, text: str) -> dict:
+        return {"ts": ts, "kind": tr(kind, lang), "host": host, "evidence": text}
+
+    total, use = data["totals"], data["usage"]
+    rows = [row(c["ts"], "Case", c["host"], f"#{c['id']} {show(c['severity'], lang)}, {show(c['status'], lang)}, "
+                f"{c['alert_count']} alert: {c['title']}") for c in data["cases"]]
+    rows += [row(a["ts"], "Action", a["host"], f"{tr(a['name'], lang)} {a['target']}: {show(a['status'], lang)}"
+                 + (f", {tr('decided by', lang)} {a['decided_by']}" if a["decided_by"] else "")) for a in data["actions"]]
+    rows += [row(r["ts"], "Rule", "", f"{r['title']}: {show(r['status'], lang)}, {tr('decided by', lang)} {r['decided_by']}")
+             for r in data["rules"]]
+    rows += [row(h["ts"], "Hunt", "", h["summary"]) for h in data["hunts"]]
+    if use["runs"]:
+        rows.append(row(utcnow(), "AI use", "", f"{use['runs']:,} {tr('runs', lang)}, {use['tokens_in']:,} {tr('tokens sent', lang)}, "
+                        f"{use['tokens_out']:,} {tr('tokens received', lang)}, {tr('estimated cost', lang)} {use['cost']}"))
+    period = f"{tr('Last', lang)} {data['days']} {tr('days', lang)}"
+    tpl = resolve_template("audit", default_title=tr("Security report", lang), default_subtitle=period, lang=lang)
+    return {"pdf": build_pdf, "docx": build_docx}[fmt](
+        title=tpl["title"], subtitle=tpl["subtitle"], meta=f"{tr('Generated', lang)} {fmt_time(utcnow(), lang)}",
+        prepared_by=tpl["prepared_by"], footer=tpl["footer"], accent=tpl["accent"], rows=rows, lang=lang,
+        summary=[(tr("Alerts", lang), total["alerts"]), (tr("Critical and high", lang), total["serious"]),
+                 (tr("Cases opened", lang), total["opened"]), (tr("Cases closed", lang), total["closed"]),
+                 (tr("Servers", lang), total["servers"])],
+        columns=_columns(lang, ("ts", "When"), ("kind", "Type"), ("host", "Server"), ("evidence", "Detail")),
+        chart=dashboard_chart_png("alerts", {}, data["alerts"], lang), note=NOTES["period"]["id" if lang == "id" else "en"])
 
 def compliance_report_rows(post: dict) -> list[dict]:
     """Flatten a filtered compliance posture into report rows."""

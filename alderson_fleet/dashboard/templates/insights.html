@@ -1,0 +1,88 @@
+{% extends "base.html" %}
+{% block title %}Hunts and rules · Alderson Fleet{% endblock %}
+{% block module %}AI Analyst{% endblock %}
+{% block heading %}Hunts and rules{% endblock %}
+{% block note %}<p class="note">What the AI analyst looked for by itself, your own detection rules, what the AI costs, and a report for a period.</p>{% endblock %}
+
+{% block content %}
+{% set can_edit = user.role in ('analyst', 'admin') %}
+<div class="facts">
+  <div class="fact"><span class="fact-label">AI runs, 30 days</span><span class="fact-value">{{ usage.runs | num }}</span></div>
+  <div class="fact"><span class="fact-label">Tokens sent</span><span class="fact-value">{{ usage.tokens_in | num }}</span></div>
+  <div class="fact"><span class="fact-label">Tokens received</span><span class="fact-value">{{ usage.tokens_out | num }}</span></div>
+  <div class="fact"><span class="fact-label">Estimated cost</span><span class="fact-value">{{ usage.cost }}</span></div>
+</div>
+{% if usage.cost == '-' %}<p class="hint">Fill in the price per million tokens in the AI settings to see the cost.</p>{% endif %}
+
+<section class="section-block" id="report" aria-label="Period report"><div class="card">
+  <div class="section-head"><h2>Period report</h2></div>
+  <p class="note">Alerts, cases, actions, hunts and AI use in one document.</p>
+  <form method="get" action="/report/period" class="inline-form wrap">
+    <select class="input input-sm" name="days" aria-label="Period">
+      {% for value, label in [(7, 'Last 7 days'), (30, 'Last 30 days'), (90, 'Last 90 days')] %}<option value="{{ value }}" {% if value == 30 %}selected{% endif %}>{{ label }}</option>{% endfor %}
+    </select>
+    <button class="btn btn-secondary" name="fmt" value="pdf" type="submit">PDF</button>
+    <button class="btn btn-secondary" name="fmt" value="docx" type="submit">Word</button>
+  </form>
+</div></section>
+
+<section class="section-block" id="rules" aria-label="Your own rules"><div class="card">
+  <div class="section-head"><h2>Your own rules</h2><span class="section-meta">{{ rules | length }}</span></div>
+  <p class="note">A rule raises an alert when a log line contains all of its texts. The AI analyst and analysts can propose one; only an administrator turns it on.</p>
+  <ul class="row-list">
+    {% for r in rules %}
+    <li class="row-item stack-sm">
+      <div class="row-line"><span class="grow"><strong translate="no">{{ r.title }}</strong></span><span class="level-pill">{{ r.severity | capitalize }}</span><span class="level-pill">{{ {'proposed': 'Proposed', 'enabled': 'On', 'disabled': 'Off'}[r.status] }}</span></div>
+      <div class="small"><span>Contains all of:</span> {% for w in r.words %}<code>{{ w }}</code>{% if not loop.last %} · {% endif %}{% endfor %}{% if r.exclude %} <span>but none of:</span> {% for w in r.exclude %}<code>{{ w }}</code>{% if not loop.last %} · {% endif %}{% endfor %}{% endif %}</div>
+      <div class="alert-meta"><span>Log type:</span> {% if r.category %}{{ r.category | cat_label }}{% else %}<span>All log types</span>{% endif %} · <span>proposed by</span> {{ r.created_by }}{% if r.case_id %} · <a class="link" href="/cases/{{ r.case_id }}">Open the case</a>{% endif %}</div>
+      <div class="hint">{% if r.test_hours %}<span>Test on old logs:</span> <strong>{{ r.test_hits | num }}</strong> <span>matching lines in</span> {{ r.test_hours }} <span>hours</span>{% else %}<span>The test on old logs took too long. Choose a log type or a longer text.</span>{% endif %} · <span>Alerts in 7 days:</span> {{ r.alerts_7d | num }}</div>
+      {% if can_edit %}
+      <form method="post" class="inline-form wrap">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        {% if user.role == 'admin' %}
+        {% if r.status == 'enabled' %}<button class="btn btn-secondary btn-sm" formaction="/rules/{{ r.id }}/disable" type="submit">Turn off</button>
+        {% else %}<button class="btn btn-primary btn-sm" formaction="/rules/{{ r.id }}/enable" type="submit">Turn on</button>{% endif %}
+        {% endif %}
+        <button class="btn btn-secondary btn-sm" formaction="/rules/{{ r.id }}/test" type="submit">Test again</button>
+        {% if r.status != 'enabled' %}<button class="btn btn-secondary btn-sm" formaction="/rules/{{ r.id }}/reject" type="submit">Turn down</button>{% endif %}
+      </form>
+      {% endif %}
+    </li>
+    {% else %}<li class="row-item small muted">No rules yet.</li>{% endfor %}
+  </ul>
+  {% if can_edit %}
+  <details style="margin-top:12px"><summary>Add a rule</summary>
+    <form method="post" action="/rules" class="ai-settings-form" style="margin-top:10px">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <div class="ai-field"><label for="rule-title">Name</label><input class="input" id="rule-title" name="title" maxlength="160" required></div>
+      <div class="ai-field"><label for="rule-severity">Severity</label><select class="input input-sm" id="rule-severity" name="severity"><option value="HIGH">High</option><option value="MEDIUM" selected>Medium</option><option value="LOW">Low</option></select></div>
+      <div class="ai-field"><label for="rule-category">Log type</label><select class="input input-sm" id="rule-category" name="category"><option value="">All log types</option>{% for c in categories %}<option value="{{ c }}">{{ c | cat_label }}</option>{% endfor %}</select></div>
+      <div class="ai-field"><label for="rule-words">The line must contain all of these</label><textarea class="input mono" id="rule-words" name="words" rows="3" required aria-describedby="rule-help"></textarea>
+        <p class="hint" id="rule-help" style="margin:4px 0 0">One text per line, exactly as it is in the log. Capitals do not matter.</p></div>
+      <div class="ai-field"><label for="rule-exclude">Skip the line if it contains one of these</label><textarea class="input mono" id="rule-exclude" name="exclude" rows="2"></textarea></div>
+      <button class="btn btn-secondary" type="submit">Test and propose</button>
+    </form>
+  </details>
+  {% endif %}
+</div></section>
+
+<section class="section-block" id="hunts" aria-label="Hunts"><div class="card">
+  <div class="section-head"><h2>Hunts</h2><span class="section-meta">{% if hunt.daily %}every day after 02:00 WIB{% else %}daily hunt is off{% endif %}</span></div>
+  <p class="note">The AI analyst searches the logs for signs that no alert caught. AI-generated guidance: verify the evidence.</p>
+  {% if can_edit and ai_on %}
+  <form method="post" action="/ai/hunt" class="inline-form"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn btn-secondary" type="submit">Hunt now</button></form>
+  {% elif not ai_on %}<p class="hint">The AI analyst is off. An administrator can turn it on in Settings.</p>{% endif %}
+  <ul class="row-list">
+    {% for h in hunts %}
+    <li class="row-item stack-sm">
+      <div class="row-line"><span class="mono small muted">{{ h.ts | ts }}</span><span class="grow small">{{ h.requested_by }}</span><span class="level-pill">{{ {'queued': 'Waiting', 'running': 'Running', 'ok': 'Finished', 'error': 'Failed'}.get(h.status, h.status) }}</span></div>
+      {% if h.summary %}<div translate="no">{{ h.summary }}</div>{% endif %}
+      {% if h.error %}<div class="hint" translate="no">{{ h.error }}</div>{% endif %}
+      {% for f in h.findings %}<div class="small">• {{ f.text }}{% for id in f.alert_ids %} <a class="link mono" href="/alerts/{{ id }}">#{{ id }}</a>{% endfor %}</div>{% endfor %}
+      {% if h.checks %}<details><summary class="small">Next checks</summary>{% for c in h.checks %}<div class="small">• {{ c }}</div>{% endfor %}</details>{% endif %}
+      {% if h.queries %}<details><summary class="small">What it looked up</summary>{% for q in h.queries %}<div class="small mono">{{ q.tool }}{% for k, v in q.args.items() %} · {{ k }}={{ v }}{% endfor %} · {{ q.error or q.found }}</div>{% endfor %}</details>{% endif %}
+    </li>
+    {% else %}<li class="row-item small muted">No hunts yet.</li>{% endfor %}
+  </ul>
+</div></section>
+{% endblock %}
