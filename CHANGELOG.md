@@ -1,0 +1,171 @@
+# Changelog
+
+All notable changes to Alderson Fleet, newest first. The dashboard Changelog page reads this file.
+
+## [0.12.0] - 2026-12-30
+**Summary:** Added a Changelog page to the dashboard so every release from the first public version to now is visible inside the product.
+- New **Changelog** link in the sidebar under System.
+- Timeline of all releases with date, summary and plain-language bullet points, newest first and the current release highlighted.
+- The page reads this `CHANGELOG.md` file, so future updates only need one place to be edited.
+
+## [0.11.5] - 2026-12-30
+**Summary:** Mobile select and checkbox polish on the AI settings panel.
+- Shortened the AI profile option labels so the mobile dropdown fits on one line without clipping.
+- Added dark browser color-scheme and orange accent for selects and checkboxes.
+
+## [0.11.4] - 2026-12-30
+**Summary:** Fixed the mobile Settings page being zoomed out because the long profile dropdown forced a 492px layout viewport.
+- Fields now stay within the screen width and the AI panel fits a 390px phone.
+- Larger mobile tap targets and readable labels for select, button and checkbox.
+
+## [0.11.3] - 2026-12-30
+**Summary:** Compact AI role catalog in Settings.
+- Only two short chip groups show by default: AI core (4 roles) and AI extended (4 roles).
+- The full 13-role explanation sits behind a disclosure, grouped by AI core, AI extended, engine/folded and not active.
+
+## [0.11.2] - 2026-12-30
+**Summary:** Cleaner Alerts, Cases and Compliance pages with consistent padding and clearer copy.
+- Alerts: one aligned filter panel and full-width alert rows with no duplicate severity labels.
+- Cases: Open/Resolved board with scrollable columns and consistent cards.
+- Compliance: five summary cards and labeled Scope / Control / Result / Evidence columns.
+- Raised text contrast, fixed button styling and aligned page padding across routes.
+
+## [0.11.1] - 2026-12-29
+**Summary:** Fixed mobile browsers keeping the old stylesheet cached.
+- Stylesheet URLs now include the release version so phones load the new design immediately.
+- Tighter mobile navigation spacing and the desktop-only shortcut hint hidden on phones.
+
+## [0.11.0] - 2026-12-29
+**Summary:** Warm Command Center design inspired by the Wazuh-Autopilot visual language.
+- Grouped dark sidebar with line icons, top search bar, Live and AI status pills, compact user controls.
+- Overview with five KPI cards, a large 24-hour Alerts/Cases chart, operational strip, Top alert sources, most-alerted servers, review queue and fleet readiness.
+- Warm charcoal surfaces with an orange accent and rounded panels across all pages.
+- Fixed a mobile chart overflow and retained 242 passing tests.
+
+## [0.10.0] - 2026-12-29
+**Summary:** Optional read-only AI analyst and the first Signal Desk dashboard.
+- Settings toggle and core/extended AI profiles, off by default.
+- Case-page AI guidance: summary, evidence explanation, next checks and a draft report.
+- 13-role catalog; only AI roles call a model, deterministic engines keep facts and citations are validated.
+- No tools, commands or server changes; bounded evidence, secret redaction and audit records.
+
+## [0.9.0] - 2026-12-29
+**Summary:** Redesigned Telegram and Microsoft Teams alerts with configurable fields and live preview.
+- Shared alert content model with severity header, facts, what happened, evidence, what to check, link and footer.
+- Settings -> Alert design and preview with minimum severity, category filter, ten field toggles, evidence length and custom footer.
+- Live Telegram and Teams preview tabs; e-mail uses the same content model.
+
+## [0.8.2] - 2026-12-29
+**Summary:** Documentation release: project history and a rewritten Wazuh comparison.
+- Added `docs/project-history.md` covering the design and delivery timeline from 0.2.0 to 0.8.1.
+- Rewrote `docs/wazuh-vs-alderson.md` with architecture, ruleset coverage, lab numbers, feature matrix, gaps and a decision guide.
+
+## [0.8.1] - 2026-12-29
+**Summary:** Clearer alert and case detail for the imported Wazuh ruleset.
+- Alert cards show severity, rule level, plain-language description, evidence line, rule source, product and MITRE tags.
+- Case pages summarise severity mix, categories, targets, opened/latest times and per-alert detail.
+
+## [0.8.0] - 2026-12-29
+**Summary:** Imported the full Wazuh 5 CTI ruleset.
+- 635 rules stored; 210 enabled for Linux and agent sources.
+- Detection engine supports boolean conditions, quantifiers, modifiers, field aliases and a required-field prefilter.
+- Rule levels are stored alongside severity and shown in the dashboard.
+
+## [0.7.1] - 2026-12-29
+**Summary:** Added a measured Wazuh 5.0 vulnerability comparison.
+- Same Amazon Linux 2023 package fixture measured against Wazuh 5.0, `alderson-vuln` and Trivy.
+- Coverage 671 (Wazuh) vs 668 (Alderson and Trivy), with severity agreement and lab cost documented.
+
+## [0.7.0] - 2026-12-29
+**Summary:** Automatic vulnerability feed refresh, scanner provisioning and report filters.
+- Daily feed refresh timer pulls the Trivy database, builds and atomically swaps feeds.
+- Manager serves the scanner binary manifest; agents download and verify it once.
+- Group config adds `vuln.ignore_unfixed` and `vuln.min_severity` filters.
+
+## [0.6.9] - 2026-12-29
+**Summary:** Edge-case fixes for the vulnerability scanner and feed builder.
+- Fixed apk version comparison and unsafe UTF-8 package parsing; fuzz checks reached zero diffs against reference libraries.
+- Feed builder drops unmatched advisory entries; agent falls back to Trivy if the native scanner fails.
+
+## [0.6.8] - 2026-12-29
+**Summary:** New in-house Rust vulnerability scanner and per-distro feeds.
+- `alderson-vuln` matches Trivy findings on supported distributions with far lower CPU and memory.
+- Go feed builder turns the Trivy database into 149 compressed per-distribution feeds with checksums.
+
+## [0.6.7] - 2026-12-28
+**Summary:** Cached vulnerability scans.
+- Agent skips the scan when packages, scanner version and database metadata are unchanged.
+- Manager accepts a compact cached report and refreshes open findings instead of resolving them.
+
+## [0.6.6] - 2026-12-28
+**Summary:** Capped vulnerability scan CPU use.
+- Trivy runs in a transient systemd scope with a configurable CPU quota and lower I/O weight.
+- Documented measured scan time and CPU trade-off on Ubuntu 24.04.
+
+## [0.6.5] - 2026-12-28
+**Summary:** Reliability and security sweep across agent, manager and deployment.
+- Agent log tailer, file integrity tracking and task results made more robust; failed scans no longer resolve CVEs.
+- Manager login throttling, safer enrollment secrets, bounded request bodies and agent-scoped response results.
+- RHEL 9 installation fixes and wider test coverage.
+
+## [0.6.4] - 2026-12-28
+**Summary:** Correct SCA policy selection and HTTPS enrollment fixes.
+- A host with no matching SCA policy is skipped instead of borrowing another OS policy.
+- Agent installer honours custom CA bundles and state/log directories.
+
+## [0.6.3] - 2026-12-28
+**Summary:** Docker Compose stack for the manager plane.
+- Adds PostgreSQL, scoring sidecar workers, manager/dashboard and optional nginx TLS services.
+- Includes a self-signed certificate helper and a documented lab agent container.
+
+## [0.6.2] - 2026-12-28
+**Summary:** Easier manager access and agent installation.
+- Manager bind/publish options, dashboard URL and secure cookie switch.
+- Agent install command in Settings is ready to copy and paste.
+
+## [0.6.1] - 2026-12-28
+**Summary:** One-command full installation with `install-all.sh`.
+- Installs PostgreSQL, sidecar pool, manager, dashboard, nginx and an agent in one run.
+
+## [0.6.0] - 2026-12-28
+**Summary:** Module-console dashboard and scaling benchmarks.
+- Wazuh-shaped overview, agents page and KPI cards.
+- Published 500-agent test rows and heavy-traffic benchmark up to 300 EPS with zero errors.
+
+## [0.5.0] - 2026-12-28
+**Summary:** Expanded detection content and production deployment helpers.
+- 91 detection rules and 46 decoders with positive/near-miss fixtures.
+- Production nginx config, batch agent rollout script, per-agent alert rate cap and readiness details.
+- Measured detection cost around 0.55 milliseconds per event.
+
+## [0.4.0] - 2026-12-28
+**Summary:** Scaling for hundreds of agents.
+- Non-blocking ingest, per-key alert locking and agent batching.
+
+## [0.3.3] - 2026-12-28
+**Summary:** Backup restore drill and configured-channel visibility.
+- Restore drill compares the restored database with the dump row counts.
+- Settings lists the notification channels that are actually configured.
+
+## [0.3.2] - 2026-12-28
+**Summary:** Fixed journald collection and large report uploads.
+- Corrected journalctl flags and service matching so SSH, sudo, auditd and ssh.service logs are collected.
+- Batched report uploads cut a 52k-finding report from minutes to seconds.
+- Added the 2026-12-27 pilot test report and collection notes.
+
+## [0.3.1] - 2026-12-27
+**Summary:** Version consistency and automatic SCA policy default.
+- Single version source across health, agent heartbeat and Wazuh API.
+- New agents select the SCA policy for their OS automatically.
+
+## [0.3.0] - 2026-12-27
+**Summary:** Detection rules, scheduler, HA managers and Wazuh-compatible API.
+- Bundled YAML decoders, rules and IoC list evaluated on every event.
+- Ubuntu and RHEL SCA policies, sidecar pool, SMTP e-mail channel and daily digest/retention scheduler.
+- High-availability manager support and a read-only Wazuh-compatible API subset.
+
+## [0.2.0] - 2026-12-27
+**Summary:** First public release of Alderson Fleet.
+- Plain-language console, Telegram and Microsoft Teams alerts and 365-day default retention.
+- Rewritten installers with preflight and uninstall options, English SCA policy and evidence.
+- Full English documentation set: README, Wazuh comparison, notification and installation guides.

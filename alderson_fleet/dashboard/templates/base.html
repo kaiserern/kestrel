@@ -53,6 +53,7 @@
       </div>
       <div class="nav-group">
         <span class="nav-label">System</span>
+        <a href="/changelog" class="nav-item {% if path.startswith('/changelog') %}active{% endif %}"><svg class="nav-icon" aria-hidden="true"><use href="#i-list"/></svg>Changelog</a>
         <a href="/settings" class="nav-item {% if path.startswith('/settings') %}active{% endif %}"><svg class="nav-icon" aria-hidden="true"><use href="#i-gear"/></svg>Settings</a>
       </div>
     </nav>
@@ -95,7 +96,7 @@
       {% if error %}<div class="flash err" role="alert">{{ error }}</div>{% endif %}
 
       {% block content %}{% endblock %}
-      <footer class="foot">Alderson Fleet {{ version }} · runs on your own network · <a href="/api/summary">Summary API</a><span aria-hidden="true"> · </span><a href="/api/agents">Agents API</a></footer>
+      <footer class="foot">Alderson Fleet {{ version }} · runs on your own network · <a href="/changelog">Changelog</a><span aria-hidden="true"> · </span><a href="/api/summary">Summary API</a><span aria-hidden="true"> · </span><a href="/api/agents">Agents API</a></footer>
     </main>
   </div>
 </body>

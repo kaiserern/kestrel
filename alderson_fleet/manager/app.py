@@ -27,6 +27,7 @@ from . import agents as agent_svc
 from . import ai_analyst
 from . import alerts as alert_svc
 from . import compliance as compliance_svc
+from ..changelog import load_changelog
 from . import maintenance, notify, reports, security
 from .audit import log_action
 from .ingest import ingest_events
@@ -656,6 +657,15 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
                 "proof": proof,
             },
         )
+
+    @app.get("/changelog", response_class=HTMLResponse)
+    def changelog_page(request: Request):
+        require_page_user(request)
+        releases = load_changelog()
+        return page(request, "changelog.html", {
+            "releases": releases,
+            "latest_version": releases[0]["version"] if releases else __version__,
+        })
 
     @app.get("/agents", response_class=HTMLResponse)
     def agents_page(request: Request):

@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}Changelog · Alderson Fleet{% endblock %}
+{% block module %}Changelog{% endblock %}
+{% block heading %}Changelog{% endblock %}
+{% block note %}<p class="page-sub">Every release from the first public version to now, newest first. Each entry lists what changed in plain language.</p>{% endblock %}
+{% block tools %}<span class="ap-chip hot">Latest v{{ latest_version }}</span>{% endblock %}
+
+{% block content %}
+<div class="ch-overview">
+  <span><b>{{ releases | length }}</b> releases</span>
+  <span>first public <b>v0.2.0</b></span>
+  <span>current <b>v{{ version }}</b></span>
+</div>
+
+<section class="ap-panel ch-panel" aria-label="Release history">
+  {% if not releases %}
+    <div class="empty">Changelog file is empty.</div>
+  {% else %}
+  {% for r in releases %}
+  <article class="ch-entry {% if loop.first %}is-latest{% endif %}">
+    <div class="ch-marker" aria-hidden="true"><i></i></div>
+    <div class="ch-body">
+      <div class="ch-head">
+        <div class="ch-title">
+          <span class="ch-version">v{{ r.version }}</span>
+          {% if loop.first %}<span class="ap-chip hot">latest</span>{% endif %}
+          {% if r.version == '0.10.0' %}<span class="ap-chip">AI analyst</span>{% endif %}
+        </div>
+        <time class="ch-date">{{ r.date }}</time>
+      </div>
+      {% if r['summary'] %}<p class="ch-summary">{{ r['summary'] }}</p>{% endif %}
+      {% if r['items'] %}
+      <ul class="ch-items">
+        {% for item in r['items'] %}<li>{{ item }}</li>{% endfor %}
+      </ul>
+      {% endif %}
+    </div>
+  </article>
+  {% endfor %}
+  {% endif %}
+</section>
+{% endblock %}
