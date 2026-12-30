@@ -601,7 +601,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
             "labels": [hourly[0]["label"], hourly[6]["label"], hourly[12]["label"],
                        hourly[18]["label"], "now"],
         }
-        events_24h = int(store.scalar("SELECT count(*) FROM events WHERE ts > now() - interval '24 hours'") or 0)
+        events_24h = maintenance.events_24h(store)
         sca = store.query_one(
             "SELECT coalesce(sum(passed), 0) AS passed, coalesce(sum(failed), 0) AS failed, "
             "coalesce(sum(not_applicable), 0) AS na, round(avg(score)) AS score, count(*) AS agents "
@@ -1693,7 +1693,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
                 "last_24h": int(store.scalar("SELECT count(*) FROM alerts WHERE ts > now() - interval '24 hours'") or 0),
             },
             "posture": {fw["framework"]: fw["summary"] for fw in compliance_svc.posture(store, settings)["frameworks"]},
-            "events": {"last_24h": int(store.scalar("SELECT count(*) FROM events WHERE ts > now() - interval '24 hours'") or 0)},
+            "events": {"last_24h": maintenance.events_24h(store)},
         }
 
     @app.get("/api/agents")

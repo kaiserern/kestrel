@@ -3,10 +3,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import shutil
 import subprocess
 import time
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import psycopg
@@ -16,14 +18,84 @@ from ..config import Settings
 from ..store import Store, fmt_time, utcnow
 
 
+log = logging.getLogger(__name__)
+
+DAYS_AHEAD = 3  # partitions made in advance, so a night without a scheduler changes nothing
+
+def _partitions(store: Store) -> dict[str, date]:
+    """The partitions of events and the UTC day each one ends before; events_default has none."""
+    out = {}
+    for r in store.query("SELECT c.relname FROM pg_inherits i JOIN pg_class c ON c.oid = i.inhrelid "
+                         "WHERE i.inhparent = 'events'::regclass"):
+        kind, _, day = r["relname"].rpartition("_")
+        if kind in ("events_day", "events_until"):
+            end = datetime.strptime(day, "%Y%m%d").date()
+            out[r["relname"]] = end + timedelta(days=1) if kind == "events_day" else end
+    return out
+
+def ensure_partitions(store: Store, today: date | None = None) -> list[str]:
+    """Add the missing days up to DAYS_AHEAD. Lines waiting in events_default move to their day."""
+    today = today or utcnow().date()
+    made = []
+    day = max(_partitions(store).values(), default=today)
+    while day <= today + timedelta(days=DAYS_AHEAD):
+        name, start, end = f"events_day_{day:%Y%m%d}", f"{day} 00:00:00+00", f"{day + timedelta(days=1)} 00:00:00+00"
+        with store.conn() as c:
+            c.execute("SET LOCAL lock_timeout = '5s'")  # a long query must not make ingest queue behind this
+            c.execute(f"CREATE TABLE {name} (LIKE events_default INCLUDING ALL)")
+            c.execute("LOCK TABLE events_default IN ACCESS EXCLUSIVE MODE")
+            c.execute(f"WITH moved AS (DELETE FROM events_default WHERE ts >= '{start}' AND ts < '{end}' RETURNING *) "
+                      f"INSERT INTO {name} SELECT * FROM moved")
+            c.execute(f"ALTER TABLE events ATTACH PARTITION {name} FOR VALUES FROM ('{start}') TO ('{end}')")
+            c.commit()
+        made.append(name)
+        day += timedelta(days=1)
+    return made
+
+def drop_days(store: Store, before: date, archived: str | None) -> int:
+    """Drop the partitions that end on or before a day, unless a line in them is not archived yet."""
+    dropped = 0
+    for name, end in sorted(_partitions(store).items()):
+        if end > before:
+            continue
+        try:
+            with store.conn() as c:
+                c.execute("SET LOCAL lock_timeout = '5s'")
+                c.execute(f"LOCK TABLE {name} IN SHARE MODE")  # no late line slips in between check and drop
+                # ponytail: counts one whole day every night; use event_hours if that gets slow
+                n, top = c.execute(f"SELECT count(*) AS n, max(id) AS top FROM {name}").fetchone().values()
+                if archived is not None and top is not None and top > int(archived):
+                    log.warning("%s kept: not everything in it is archived yet", name)
+                    continue
+                c.execute(f"DROP TABLE {name}")
+                c.commit()
+        except (psycopg.errors.LockNotAvailable, psycopg.errors.DeadlockDetected):
+            log.warning("%s is in use; the next cleanup tries again", name)
+            continue
+        dropped += n
+    return dropped
+
+def events_24h(store: Store) -> int:
+    """Events of the last 24 hours, counted per clock hour (the current one included)."""
+    return int(store.scalar("SELECT coalesce(sum(n), 0) FROM event_hours WHERE hour > now() - interval '24 hours'") or 0)
+
 def run_retention(store: Store, settings: Settings) -> dict:
     counts = {}
     archived = store.get_meta("archive_cursor")  # None: this manager has no log archive
+    keep_from = (utcnow() - timedelta(days=settings.event_retention_days)).date()
+    counts["events"] = drop_days(store, keep_from, archived)
+    # Whole days go at once above, so a day stays until its last hour is old enough. Only the table
+    # from before the daily partitions and the leftovers are cleaned line by line.
+    mixed = ["events_default", *(p for p in _partitions(store) if p.startswith("events_until_"))]
     with store.conn() as c:
-        counts["events"] = c.execute(
-            "DELETE FROM events WHERE ts < now() - (%s * interval '1 day') AND (%s::bigint IS NULL OR id <= %s::bigint)",
-            (settings.event_retention_days, archived, archived),
-        ).rowcount
+        for table in mixed:
+            counts["events"] += c.execute(
+                f"DELETE FROM {table} WHERE ts < now() - (%s * interval '1 day') "
+                "AND (%s::bigint IS NULL OR id <= %s::bigint)",
+                (settings.event_retention_days, archived, archived),
+            ).rowcount
+        c.execute("DELETE FROM event_hours WHERE hour < now() - (%s * interval '1 day')",
+                  (settings.event_retention_days,))
         counts["fim_changes"] = c.execute(
             "DELETE FROM fim_changes WHERE ts < now() - (%s * interval '1 day')", (settings.fim_change_retention_days,)
         ).rowcount
@@ -252,7 +324,7 @@ DIGEST = {
 def daily_digest(store: Store, settings: Settings) -> str:
     """Plain-language summary of the last 24 hours (printed by CLI and sent to chat)."""
     since = "now() - interval '24 hours'"
-    events = int(store.scalar(f"SELECT count(*) FROM events WHERE ts > {since}") or 0)
+    events = events_24h(store)
     alerts = int(store.scalar(f"SELECT count(*) FROM alerts WHERE ts > {since}") or 0)
     critical = int(store.scalar(f"SELECT count(*) FROM alerts WHERE ts > {since} AND severity = 'CRITICAL'") or 0)
     high = int(store.scalar(f"SELECT count(*) FROM alerts WHERE ts > {since} AND severity = 'HIGH'") or 0)

@@ -13,7 +13,7 @@ TABLES = [
     "fim_baseline", "fim_changes", "inventory", "vuln_scans", "vulns", "agent_tasks", "response_actions",
     "audit_log", "sessions", "enroll_tokens", "alert_state", "groups", "settings", "meta", "users",
     "manager_nodes", "cluster_lease", "ai_runs", "ai_steps",
-    "incidents", "ip_activity",
+    "incidents", "ip_activity", "event_hours",
 ]
 
 

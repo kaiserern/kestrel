@@ -18,6 +18,14 @@ services:
     image: postgres:16-alpine
     restart: unless-stopped
     logging: *logging
+    # For a machine with 8 GB that also runs the manager and the sidecars. synchronous_commit stays
+    # on: an agent deletes a log line from its queue once the manager says it is stored.
+    command: >-
+      postgres -c shared_buffers=1GB -c effective_cache_size=3GB -c work_mem=16MB
+      -c maintenance_work_mem=256MB -c max_wal_size=2GB -c checkpoint_timeout=15min
+      -c wal_compression=on -c random_page_cost=1.1 -c jit=off
+      -c max_locks_per_transaction=256
+    shm_size: 256m
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-alderson_fleet}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?copy deploy/docker/.env.example to .env and set POSTGRES_PASSWORD}
@@ -35,7 +43,7 @@ services:
     build:
       context: ../..
       dockerfile: deploy/docker/Dockerfile.sidecar
-    image: alderson-fleet-sidecar:${ALDFLEET_VERSION:-0.22.0}
+    image: alderson-fleet-sidecar:${ALDFLEET_VERSION:-0.23.0}
     restart: unless-stopped
     logging: *logging
     mem_limit: 1536m
@@ -45,7 +53,7 @@ services:
     build:
       context: ../..
       dockerfile: deploy/docker/Dockerfile.sidecar
-    image: alderson-fleet-sidecar:${ALDFLEET_VERSION:-0.22.0}
+    image: alderson-fleet-sidecar:${ALDFLEET_VERSION:-0.23.0}
     restart: unless-stopped
     logging: *logging
     mem_limit: 1536m
@@ -55,7 +63,7 @@ services:
     build:
       context: ../..
       dockerfile: deploy/docker/Dockerfile.manager
-    image: alderson-fleet-manager:${ALDFLEET_VERSION:-0.22.0}
+    image: alderson-fleet-manager:${ALDFLEET_VERSION:-0.23.0}
     restart: unless-stopped
     logging: *logging
     depends_on:

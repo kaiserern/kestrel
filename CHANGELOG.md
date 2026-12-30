@@ -2,6 +2,13 @@
 
 All notable changes to Alderson Fleet, newest first. The dashboard Changelog page reads this file.
 
+## [0.23.0] - 2026-12-31
+**Summary:** A lighter database: one table per day, fewer queries per log line and settings that fit an 8 GB machine.
+- Log lines are stored in one table per day, so cleaning up an old day takes a moment. Existing lines stay where they are, and a day that is not fully archived is never removed.
+- The rules that combine several events now need one query per batch instead of one per line.
+- Event totals come from a small hourly counter instead of counting every line again.
+- One index nobody needed is gone, and PostgreSQL in Docker uses memory settings for 8 GB.
+
 ## [0.22.0] - 2026-12-31
 **Summary:** Search every log line, also the archived ones, without a separate search server.
 - New Log search page: find words, exact phrases and beginnings of words, per server, log type and period, newest first.

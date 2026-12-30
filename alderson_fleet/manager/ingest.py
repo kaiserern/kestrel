@@ -6,7 +6,7 @@ import multiprocessing
 import os
 import time
 from concurrent.futures import ProcessPoolExecutor
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import psycopg
 
@@ -121,7 +121,11 @@ def ingest_events(store: Store, settings: Settings, sidecar: Sidecar, agent_id: 
     seqs = [e["seq"] for e in events if e["seq"] > 0]
     existing: set[int] = set()
     if seqs:
-        rows = store.query("SELECT seq FROM events WHERE agent_id = %s AND seq = ANY(%s::bigint[])", (agent_id, seqs))
+        # A batch sent again has the same times, or later ones when the server's clock runs ahead (see
+        # _normalize), so the days before it cannot hold a copy. The day of slack covers a slow retry.
+        rows = store.query("SELECT seq FROM events WHERE agent_id = %s AND seq = ANY(%s::bigint[]) "
+                           "AND ts >= %s::timestamptz",
+                           (agent_id, seqs, min(e["ts"] for e in events) - timedelta(days=1)))
         existing = {int(r["seq"]) for r in rows}
     fresh = [e for e in events if e["seq"] == 0 or e["seq"] not in existing]
     dup = len(events) - len(fresh)
@@ -214,7 +218,7 @@ def ingest_events(store: Store, settings: Settings, sidecar: Sidecar, agent_id: 
                 log.exception("alert not stored (agent %s, seq %s)", agent_id, item["seq"])
 
     inserted_rows = store.query(
-        "INSERT INTO events(agent_id, ts, seq, source, surface, category, entity_id, tier, event_score, entity_score, "
+        "WITH added AS (INSERT INTO events(agent_id, ts, seq, source, surface, category, entity_id, tier, event_score, entity_score, "
         "syntax_hit, syntax_evidence, template_key, raw, alert_eligible) "
         "SELECT %s, u.ts, u.seq, u.source, u.surface, u.category, u.entity_id, u.tier, u.event_score, u.entity_score, "
         "u.syntax_hit, u.syntax_evidence, u.template_key, u.raw, u.alert_eligible "
@@ -222,7 +226,12 @@ def ingest_events(store: Store, settings: Settings, sidecar: Sidecar, agent_id: 
         "%s::real[], %s::real[], %s::boolean[], %s::text[], %s::text[], %s::text[], %s::boolean[]) "
         "AS u(ts, seq, source, surface, category, entity_id, tier, event_score, entity_score, syntax_hit, "
         "syntax_evidence, template_key, raw, alert_eligible) "
-        "ON CONFLICT (agent_id, seq) WHERE seq > 0 DO NOTHING RETURNING id, seq",
+        # no conflict target: the unique index lives in each day's partition, not in the parent
+        "ON CONFLICT DO NOTHING RETURNING id, seq, agent_id, ts), "
+        "hours AS (INSERT INTO event_hours AS h (hour, agent_id, n) "
+        "SELECT date_trunc('hour', ts, 'UTC'), agent_id, count(*) FROM added GROUP BY 1, 2 ORDER BY 1, 2 "
+        "ON CONFLICT (hour, agent_id) DO UPDATE SET n = h.n + EXCLUDED.n) "
+        "SELECT id, seq FROM added",
         (
             agent_id,
             cols["ts"], cols["seq"], cols["source"], cols["surface"], cols["category"], cols["entity_id"],
@@ -241,15 +250,17 @@ def ingest_events(store: Store, settings: Settings, sidecar: Sidecar, agent_id: 
         log.exception("IP summary not updated (agent %s)", agent_id)
 
     # correlation counts stored events, this batch included, so it has to run after the INSERT
-    for item in scored_events:
-        if item["seq"] and int(item["seq"]) not in inserted_seq:
-            continue  # raced with another request
+    try:
+        # events another request stored at the same moment are that request's job
+        found = correlate(store, agent_id, [i for i in scored_events if not i["seq"] or int(i["seq"]) in inserted_seq])
+    except Exception:  # noqa: BLE001 - the events are stored; only the correlation misses this batch
+        log.exception("correlation failed (agent %s)", agent_id)
+        found = []
+    for corr in found:
         try:
-            for corr in correlate(store, {**item, "agent_id": agent_id}):
-                alert = {**corr, "agent_id": agent_id, "ts": item["ts"], "tier": "correlation"}
-                alerts_created += create_alert(store, settings, alert) is not None
-        except Exception:  # noqa: BLE001 - one failure must not drop the rest of the batch
-            log.exception("correlation failed (agent %s, seq %s)", agent_id, item["seq"])
+            alerts_created += create_alert(store, settings, {**corr, "tier": "correlation"}) is not None
+        except Exception:  # noqa: BLE001 - one failure must not drop the other alerts
+            log.exception("correlation alert not stored (agent %s, %s)", agent_id, corr["rule"])
 
     store.execute("UPDATE agents SET last_seen_at = now() WHERE agent_id = %s", (agent_id,))
     max_seq = max([int(i["seq"]) for i in scored_events] + list(existing or [0]))

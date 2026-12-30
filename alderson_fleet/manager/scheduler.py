@@ -18,7 +18,7 @@ from ..config import Settings
 from ..store import Store, fmt_clock
 from . import cluster, incidents, ipforensics
 from .audit import log_action
-from .maintenance import check_disk
+from .maintenance import check_disk, ensure_partitions
 
 CHECK_INTERVAL_SEC = 30
 JOBS = ("digest", "retention")
@@ -136,6 +136,7 @@ def tick(store: Store, settings: Settings, node_id: str, now: datetime | None = 
             logging.getLogger(__name__).exception("scheduled job %s failed", name)
             return False
 
+    attempt("daily partitions", ensure_partitions, store)
     attempt("incidents", incidents.flush, store, settings)
     attempt("ip backfill", ipforensics.backfill, store)
     attempt("disk check", check_disk, store, settings)
