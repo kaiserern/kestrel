@@ -2,6 +2,10 @@
 
 All notable changes to Alderson Fleet, newest first. The dashboard Changelog page reads this file.
 
+## [0.25.1] - 2026-12-31
+**Summary:** Closing and reopening a case works again.
+- In 0.25.0 the Close this case and Reopen case buttons only showed an error, because the new action form used the same address.
+
 ## [0.25.0] - 2026-12-31
 **Summary:** Four new actions from the case page, all off until you allow them and all approved by an administrator.
 - Stop a process, quarantine a file, disable a user or isolate a server, next to blocking an address. Add them to `active_response.allowed_actions` of a group to allow them.

@@ -1025,7 +1025,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
             "ai": ai, "ai_steps": ai_steps, "actions": response_svc.for_case(store, settings, case),
         })
 
-    @app.post("/cases/{case_id}/action")
+    @app.post("/cases/{case_id}/propose")
     def case_propose(request: Request, case_id: int, target: str = Form(""), csrf: str = Form("")):
         user = require_page_user(request)
         check_csrf(request, user, csrf)

@@ -185,7 +185,7 @@
   <p class="note">Block an address, stop a process, quarantine a file, disable a user or isolate this server. Analysts and the AI can only propose; an administrator approves. Blocks and isolation end by themselves.</p>
   {% if not actions.allowed %}<p class="hint">Actions are turned off for this server's group. An administrator can turn it on in the group settings (active_response).</p>
   {% elif actions.choices and user.role in ('analyst', 'admin') %}
-  <form method="post" action="/cases/{{ case.id }}/action" class="inline-form wrap">
+  <form method="post" action="/cases/{{ case.id }}/propose" class="inline-form wrap">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <select class="input input-sm" name="target" aria-label="Action and target">{% for c in actions.choices %}<optgroup label="{{ c.name }}">{% for t in c.targets %}<option value="{{ c.action }}|{{ t }}">{{ c.name }}: {{ t }}</option>{% endfor %}</optgroup>{% endfor %}</select>
     <button class="btn btn-secondary" type="submit">Propose</button>

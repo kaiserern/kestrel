@@ -23,6 +23,11 @@ def test_changelog_parser_reads_all_versions_newest_first():
     assert parsed == [{"version": "9.9.9", "date": "2026-01-02", "summary": "Test.", "items": ["One item."]}]
 
 
+def test_no_two_routes_share_a_method_and_path(store, settings):
+    seen = [(m, re.sub(r"\{[^}]+\}", "{}", r.path)) for r in create_app(settings, store).routes
+            for m in (getattr(r, "methods", None) or ())]
+    assert sorted(seen) == sorted(set(seen))
+
 def test_changelog_page_requires_login_and_lists_releases(store, settings):
     store.execute("INSERT INTO users(username, password_hash, role) VALUES ('admin', %s, 'admin')",
                   (security.hash_password(PASSWORD),))
