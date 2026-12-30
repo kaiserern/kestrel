@@ -1227,3 +1227,25 @@ body.app{font-size:13.5px;line-height:1.5}
 .ai-catalog-details .ai-role .muted{display:block;margin-top:2px;line-height:1.45;color:#a99c8e}
 .ai-catalog-details .ai-role .level-pill{margin-top:2px}
 @media (max-width:900px){.ai-catalog-summary{gap:10px}.ai-role-chip{font-size:10px;padding:4px 7px}}
+
+/* mobile settings/AI panel fix: prevent select intrinsic width from forcing layout viewport */
+.ai-panel{min-width:0}
+.ai-panel > div{min-width:0;max-width:100%}
+.ai-settings-form{width:100%;max-width:100%;min-width:0}
+.ai-field,.ai-field label{max-width:100%;min-width:0}
+.ai-field select,.ai-field input,.ai-settings-form select{width:100%;max-width:100%;min-width:0}
+.ai-check{font-size:12.5px;gap:8px;cursor:pointer}
+.ai-check input{width:17px;height:17px;accent-color:#ff7a2a}
+.card select,.card input,.card textarea{max-width:100%}
+@media (max-width:900px){
+ .ai-panel{gap:18px}
+ .ai-settings-form{gap:12px}
+ .ai-field select{height:40px;min-height:40px;padding:8px 9px;font-size:12px;line-height:1.35;white-space:normal}
+ .ai-settings-form .btn{width:100%;min-height:40px;font-size:12px}
+ .ai-check{font-size:13px}
+ #ai-analyst .section-head{align-items:flex-start;flex-direction:column;gap:4px}
+ #ai-analyst .section-lead{font-size:12px}
+ #ai-analyst .hint{font-size:11px;line-height:1.5}
+ .ai-role-chip{font-size:10.5px;padding:5px 9px}
+ .ai-role-group-head{font-size:12px}
+}
