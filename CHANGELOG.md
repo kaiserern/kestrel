@@ -2,6 +2,13 @@
 
 All notable changes to Alderson Fleet, newest first. The dashboard Changelog page reads this file.
 
+## [0.20.0] - 2026-12-31
+**Summary:** Set up the AI model from the dashboard, and an AI analyst that can look things up by itself.
+- Settings: fill in the model address, model name, API key and waiting time, and test the connection. The key is never shown again, and changing the address removes it.
+- The AI analyst can search alerts, log lines, IP history, file changes, CVEs, packages and compliance results, read-only and with fixed limits. The case page shows what it looked up.
+- Three more roles in the extended profile: Threat Hunter, IR Lead (response plan) and Detection Engineer (rule draft). They only write; nothing runs or is enabled automatically.
+- When the model refuses a request, the error now says why, for example a wrong key or an unknown model name.
+
 ## [0.19.0] - 2026-12-31
 **Summary:** No log lines dropped when the manager is down, faster IP blocking, fairer alert limits and a warning before the disk fills.
 - Agent: when its queue is full it stops reading and continues later, instead of deleting the oldest logs. Large batches are split so the manager never refuses them.

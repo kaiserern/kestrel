@@ -10,7 +10,7 @@ It is off by default. Existing installs keep working exactly as before: no model
 
 ## Safety and privacy
 
-- **Read-only.** The AI analyst has no tools, no shell, no MCP tools and no database credentials. It never blocks an IP, opens a firewall, runs a command or changes a server.
+- **Read-only.** The AI analyst has no shell and no database credentials. It can ask the manager for eight fixed lookups (alerts, log lines, IP history, file changes, servers, CVEs, packages, failed compliance checks). It picks a lookup and filters; it never writes SQL. Each lookup runs in a read-only transaction with a 5-second limit and returns at most 20 redacted rows. A role gets 2 rounds of 3 lookups. The case page lists them under "What it looked up". It never blocks an IP, opens a firewall, runs a command or changes a server.
 - **Manager builds the evidence packet.** Only up to 20 case alerts are sent, with title/description/evidence capped and passed through the existing secret redaction. Case notes are not sent.
 - **Advisory text only.** Every finding links only to alert IDs that exist in the case. Entities, MITRE codes and timeline counts are calculated by the manager, not by the model.
 - **Label.** The dashboard labels every result "AI-generated guidance — verify the evidence."
@@ -18,16 +18,17 @@ It is off by default. Existing installs keep working exactly as before: no model
 
 ## Enable in Settings
 
-1. Put the endpoint settings in `/etc/alderson-fleet/manager.env` (0600), or `deploy/docker/.env` for the Docker install, never in the dashboard or database:
+1. Open **Settings → AI analyst** as an administrator and fill in the model address (OpenAI-compatible, usually ending in `/v1`), the model name, the API key if it needs one, and the waiting time. **Save and test the connection** sends one tiny request. The key is stored in the manager database, so it is also in its backups; the page never shows it again, and changing the address removes it.
+
+   The environment still works as a starting value (`/etc/alderson-fleet/manager.env`, or `deploy/docker/.env` for Docker; restart the manager after a change). What is saved in Settings wins:
    - `ALDFLEET_AI_BASE_URL` — OpenAI-compatible base URL, e.g. `http://127.0.0.1:20128/v1`
    - `ALDFLEET_AI_MODEL` — model id
-   - `ALDFLEET_AI_API_KEY` — optional; stays in the environment and is never rendered
-   - `ALDFLEET_AI_TIMEOUT_SEC` — default 20
-2. Restart the manager (Docker: `docker compose up -d manager`).
-3. Open **Settings → AI analyst**. Turn on **Enable AI analyst** and pick a profile:
+   - `ALDFLEET_AI_API_KEY` — optional; never rendered
+   - `ALDFLEET_AI_TIMEOUT_SEC` — default 60
+2. Turn on **Enable AI analyst** and pick a profile:
    - `core` — Triage, Evidence, Investigation, Reporting (4 AI passes)
-   - `extended` — also Vulnerability, Compliance, Platform and CTI when the case has relevant data
-4. Open an open case and press **Run AI analyst**. The run is queued, shown as `running`, then updates when finished.
+   - `extended` — also Threat Hunter, IR Lead and Detection Engineer, plus Vulnerability, Compliance, Platform and CTI when the case has relevant data
+3. Open an open case and press **Run AI analyst**. The run is queued, shown as `running`, then updates when finished.
 
 When AI is off, the case page hides the AI section and the manager makes no network calls to a model.
 
@@ -46,9 +47,9 @@ Only roles tagged `AI · core` or `AI · extended` call a model. `engine` roles 
 | GRC Analyst | AI · extended |
 | Platform Engineer | AI · extended |
 | CTI Analyst | AI · extended |
-| Detection Engineer | not in this release |
-| IR Lead | folded into investigation checks; no action |
-| Threat Hunter | not in this release |
+| Threat Hunter | AI · extended |
+| IR Lead | AI · extended; writes a plan, starts nothing |
+| Detection Engineer | AI · extended; drafts a rule, never enables it |
 | SecOps Verification | not in this release |
 
 ## Run records and failures

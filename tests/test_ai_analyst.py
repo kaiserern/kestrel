@@ -1,6 +1,8 @@
 """Tests for the optional read-only AI analyst and category playbooks."""
+import io
 import json
 import re
+import urllib.error
 
 import pytest
 from fastapi.testclient import TestClient
@@ -8,6 +10,7 @@ from fastapi.testclient import TestClient
 from alderson_fleet.manager import agents as agent_svc
 from alderson_fleet.manager import ai_analyst
 from alderson_fleet.manager import ai_roles
+from alderson_fleet.manager import ai_tools
 from alderson_fleet.manager import alerts as alert_svc
 from alderson_fleet.manager import playbooks
 from alderson_fleet.manager import security
@@ -64,7 +67,10 @@ def test_role_catalog_has_thirteen_honest_roles():
     assert by_id["responder"]["status"] == "not in this release"
     assert by_id["commander"]["status"] == "engine"
     assert ai_roles.roles_for_profile("core") == ["triage", "correlation", "investigation", "reporter"]
-    assert len(ai_roles.roles_for_profile("extended")) == 8
+    assert len(ai_roles.roles_for_profile("extended")) == 11
+    assert ai_roles.roles_for_profile("extended")[-1] == "reporter"
+    for skill in ai_roles.SKILLS.values():
+        assert (playbooks.PLAYBOOK_DIR / f"{skill}.md").is_file()
 
 
 def test_playbook_mapping_covers_all_categories_and_fallback():
@@ -176,7 +182,86 @@ def test_ai_settings_disabled_by_default_and_route(store, settings, monkeypatch)
     saved = client.post("/settings/ai", data={"csrf": csrf, "ai_enabled": "1", "ai_profile": "extended"})
     assert "notice=AI+analyst+settings+saved" in saved.headers["location"]
     assert ai_analyst.prefs(store) == {"enabled": True, "profile": "extended"}
-    assert "http://model.test" not in client.get("/settings").text
+    # the endpoint can be filled in here; the key is never shown again
+    form = {"csrf": csrf, "ai_enabled": "1", "ai_profile": "core", "ai_base_url": "https://llm.test/v1/chat/completions",
+            "ai_model": "m-1", "ai_api_key": "sk-hidden-1", "ai_timeout_sec": "30"}
+    assert "notice=" in client.post("/settings/ai", data=form).headers["location"]
+    active = ai_analyst.with_ai(store, settings)
+    assert (active.ai_base_url, active.ai_model, active.ai_api_key, active.ai_timeout_sec) == (
+        "https://llm.test/v1", "m-1", "sk-hidden-1", 30)
+    page = client.get("/settings").text
+    assert "https://llm.test/v1" in page and "sk-hidden-1" not in page
+    assert "sk-hidden-1" not in str(store.query("SELECT detail FROM audit_log"))
+    # an empty key field keeps the key, a new address drops it
+    client.post("/settings/ai", data={**form, "ai_api_key": ""})
+    assert ai_analyst.with_ai(store, settings).ai_api_key == "sk-hidden-1"
+    monkeypatch.setattr(ai_analyst, "_call_model", lambda st, payload: ({"summary": "ok"}, {}))
+    tested = client.post("/settings/ai", data={**form, "ai_api_key": "", "ai_base_url": "http://other.test/v1", "action": "test"})
+    assert "notice=AI+model+answered" in tested.headers["location"]
+    assert ai_analyst.with_ai(store, settings).ai_api_key == ""
+    for bad in ({"ai_base_url": "file:///etc/passwd"}, {"ai_base_url": "https://u:p@x.test/v1"},
+                {"ai_base_url": "https://x.test/v1?key=1"}, {"ai_model": "a b"}, {"ai_timeout_sec": "9999"}):
+        assert "error=" in client.post("/settings/ai", data={**form, **bad}).headers["location"], bad
+
+def test_key_is_not_sent_on_a_redirect_and_errors_hide_it(monkeypatch):
+    from alderson_fleet.config import Settings
+    st = Settings(ai_base_url="http://model.test/v1", ai_model="m", ai_api_key="sk-hidden-2")
+
+    def refuse(req, timeout):
+        assert "Authorization" not in req.headers and req.unredirected_hdrs["Authorization"].endswith("sk-hidden-2")
+        raise urllib.error.HTTPError(req.full_url, 401, "Unauthorized", {}, io.BytesIO(b'{"error": "bad key sk-hidden-2"}'))
+
+    monkeypatch.setattr(ai_analyst.urllib.request, "urlopen", refuse)
+    problem = ai_analyst.test_connection(st)
+    assert "401" in problem and "bad key" in problem and "sk-hidden-2" not in problem
+
+def test_lookups_are_read_only_bounded_and_explained(store, settings):
+    cid, aid = _seed_case(store, settings)
+    found = ai_tools.run(store, {"tool": "alerts", "args": {"server": "VM-AI-01", "target": "203.0.113.7", "hours": "x"}})
+    assert [r["id"] for r in found["rows"]] == [aid] and found["args"]["hours"] == 24 and not found["more"]
+    for name in ai_tools.TOOLS:  # every query must be valid SQL
+        out = ai_tools.run(store, {"tool": name, "args": {"server": "vm-ai-01", "target": "203.0.113.7", "text": "a%b'"}})
+        assert "error" not in out, out
+    assert "unknown lookup" in ai_tools.run(store, {"tool": "DROP TABLE alerts"})["error"]
+    assert "needs a server" in ai_tools.run(store, {"tool": "packages"})["error"]
+    assert "no server" in ai_tools.run(store, {"tool": "alerts", "args": {"server": "nope"}})["error"]
+    assert ai_tools.run(store, None)["error"]
+    store.execute("INSERT INTO events(agent_id, ts, seq, category, raw) "
+                  "SELECT 'x', now(), g, 'auth', 'PASSWORD=hunter2 ' || repeat('y', 2000) FROM generate_series(1, 50) g")
+    out = ai_tools.run(store, {"tool": "events", "args": {"category": "auth"}})
+    assert out["more"] and 0 < len(out["rows"]) <= ai_tools.MAX_ROWS and "hunter2" not in json.dumps(out)
+    assert len(json.dumps(out["rows"])) <= ai_tools.MAX_CHARS + 500
+
+def test_role_looks_up_then_answers_and_cannot_loop(store, settings, monkeypatch):
+    cid, aid = _seed_case(store, settings)
+    settings.ai_base_url, settings.ai_model = "http://model.test/v1", "ai-test"
+    store.set_meta("ai_enabled", "1")
+    rounds = []
+
+    def fake(st, payload):
+        body = json.loads(payload.decode())
+        system, user = (m["content"] for m in body["messages"])
+        if "Role: Tier 2 Evidence" in system:
+            return {"lookups": [{"tool": "alerts"}] * 9}, {"total_tokens": 1}  # never answers
+        if "Role: Tier 3 Investigation" in system:
+            data = json.loads(user.split("\n")[1])
+            rounds.append(data["lookup_rounds_left"])
+            if not data["lookup_results"]:
+                return {"lookups": [{"tool": "alerts", "args": {"target": "203.0.113.7"}}]}, {"total_tokens": 1}
+            assert data["lookup_results"][0]["rows"][0]["id"] == aid
+            return {"summary": "Looked it up.", "checks": []}, {"total_tokens": 1}
+        assert "lookup_results" not in user
+        return _fake_model(st, payload)
+
+    monkeypatch.setattr(ai_analyst, "_call_model", fake)
+    monkeypatch.setattr(ai_analyst.AI_POOL, "submit", lambda fn, *args: fn(*args))
+    ai_analyst.start_run(store, settings, cid, actor="admin")
+    run, steps = ai_analyst.latest_run(store, cid)
+    by_role = {s["role"]: s for s in steps}
+    assert run["status"] == "partial" and by_role["correlation"]["status"] == "error"
+    assert len(by_role["correlation"]["queries"]) == ai_analyst.MAX_LOOKUP_ROUNDS * ai_analyst.MAX_LOOKUPS_PER_ROUND
+    assert by_role["investigation"]["summary"] == "Looked it up." and rounds == [2, 1]
+    assert by_role["investigation"]["queries"][0]["found"] == 1
 
 
 def test_plain_text_and_partial_json_fallbacks(monkeypatch):

@@ -1118,3 +1118,34 @@ UI_ID.update({
     "Waiting time (minutes)": "Waktu tunggu (menit)", "Never group on these addresses": "Jangan digabung berdasarkan IP ini",
     "One per incident: alerts from the same IP are collected, also across servers, and sent as one message after the waiting time. Critical goes out at once. The dashboard still keeps every alert. List your proxy, load balancer and scanner addresses here, so unrelated alerts are not mixed.": "Satu per insiden: alert dari IP yang sama dikumpulin dulu, termasuk dari server lain, terus dikirim jadi satu pesan setelah waktu tunggu habis. Yang Kritis langsung dikirim. Di dashboard semua alert tetap ada. Isi IP proxy, load balancer, dan scanner di sini, biar alert yang nggak nyambung nggak kecampur.",
 })
+
+# AI settings in the dashboard and lookups
+UI_ID.update({
+    "AI analyst reads a case's existing alerts and writes a summary, evidence explanation, questions to check and a draft report. It can look things up in the stored logs, but never runs commands or changes a server. It is off until you turn it on here.": "Analis AI baca alert di satu kasus, lalu bikin ringkasan, penjelasan bukti, daftar yang perlu dicek, dan draf laporan. Dia bisa cari data di log yang tersimpan, tapi nggak pernah menjalankan perintah atau mengubah server. Mati sampai kamu nyalain di sini.",
+    "AI analyst reads this case's existing alerts and writes a summary, evidence explanation, questions to check and a draft report. It can look things up in the stored logs, but never runs commands or changes a server. Everything here is AI-generated guidance — verify the evidence.": "Analis AI baca alert di kasus ini, lalu bikin ringkasan, penjelasan bukti, daftar yang perlu dicek, dan draf laporan. Dia bisa cari data di log yang tersimpan, tapi nggak pernah menjalankan perintah atau mengubah server. Semua ini tulisan AI, jadi tetap cocokkan sama buktinya.",
+    "AI analyst is on, but the model endpoint is not configured. An administrator can fill it in under Settings.": "Analis AI sudah nyala, tapi endpoint modelnya belum diatur. Admin bisa isi di Pengaturan.",
+    "extended — up to 7 more roles": "extended — sampai 7 peran tambahan",
+    "Core: Triage, Evidence, Investigation, Reporting. Extended adds hunting, a response plan and a rule draft, plus Vulnerability, Compliance, Platform and CTI when the case has data. More roles mean more model calls.": "Inti: Triage, Bukti, Investigasi, Laporan. Extended nambah hunting, rencana penanganan, dan draf aturan, plus Celah keamanan, Compliance, Platform, dan CTI kalau kasusnya punya datanya. Makin banyak peran, makin sering modelnya dipanggil.",
+    "Model address": "Alamat model", "Model name": "Nama model", "API key": "API key",
+    "Any OpenAI-compatible address; it usually ends in /v1.": "Alamat apa pun yang kompatibel sama OpenAI; biasanya ujungnya /v1.",
+    "Stored in the manager database, so it is also in its backups; this page never shows it again. If you change the address, type the key again.": "Disimpan di database manager, jadi ikut masuk backup juga; halaman ini nggak akan nampilin lagi. Kalau alamatnya diganti, ketik lagi key-nya.",
+    "Waiting time per answer (seconds)": "Waktu tunggu tiap jawaban (detik)",
+    "Save and test the connection": "Simpan dan tes koneksi", "Remove API key": "Hapus API key",
+    "API key removed": "API key sudah dihapus", "AI model answered": "Model AI-nya sudah jawab, koneksi aman",
+    "AI model endpoint is not configured: fill in the address and the model name": "Endpoint model AI belum diatur: isi alamat dan nama modelnya",
+    "Model address must be a full http(s) address, without a key or password in it": "Alamat model harus lengkap pakai http(s), tanpa key atau password di dalamnya",
+    "Model name must be one word, exactly as the provider writes it": "Nama model harus satu kata, persis seperti yang ditulis penyedianya",
+    "API key must be one value without spaces": "API key harus satu nilai tanpa spasi",
+    "Waiting time for the model must be a number between 5 and 120": "Waktu tunggu model harus angka 5 sampai 120",
+    "Draft rule": "Draf aturan", "(not active, test it first)": "(belum aktif, tes dulu)",
+    "What it looked up": "Data yang dia cari",
+    "Threat Hunter": "Threat Hunter", "IR Lead": "IR Lead", "Detection Engineer": "Detection Engineer",
+    "Looks for the same activity on other servers and earlier days.": "Cari aktivitas yang sama di server lain dan hari-hari sebelumnya.",
+    "Writes a response plan for a person to carry out; it starts nothing itself.": "Nulis rencana penanganan buat dikerjakan orang; dia sendiri nggak menjalankan apa pun.",
+    "Drafts a rule or a tuning for this case; it is never switched on automatically.": "Bikin draf aturan atau penyesuaian buat kasus ini; nggak pernah aktif otomatis.",
+    "Deterministic engine": "Mesin deterministik",
+})
+ATTR_ID.update({
+    "saved · leave empty to keep it": "tersimpan · kosongkan kalau nggak diganti",
+    "empty if the model needs no key": "kosongkan kalau modelnya nggak butuh key",
+})

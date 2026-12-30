@@ -1,7 +1,8 @@
 """Optional read-only AI analyst for Alderson Fleet cases.
 
-The model only reads a bounded, redacted evidence packet built by the manager.
-It has no tools, no database credentials and cannot change a server. Results
+The model reads a bounded, redacted evidence packet built by the manager and may
+ask for the few read-only lookups in ``ai_tools``. It has no database credentials,
+writes no SQL and cannot change a server. Results
 are advisory text stored in ``ai_runs`` / ``ai_steps`` and rendered for a human.
 """
 from __future__ import annotations
@@ -10,16 +11,19 @@ import json
 import logging
 import re
 import time
+import urllib.error
+import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 
 import psycopg
 
 from ..common import redact
 from ..store import Store
-from . import playbooks
+from . import ai_tools, playbooks
 from .audit import log_action
-from .ai_roles import BASE_SYSTEM_PROMPT, EXTENDED_ROLES, ROLE_PROMPTS, roles_for_profile
+from .ai_roles import BASE_SYSTEM_PROMPT, EXTENDED_ROLES, LOOKUP_PROMPT, LOOKUP_ROLES, ROLE_PROMPTS, SKILLS, roles_for_profile
 
 log = logging.getLogger(__name__)
 
@@ -27,6 +31,10 @@ MAX_ALERTS = 20
 MAX_FINDINGS = 5
 MAX_CHECKS = 5
 MAX_SUMMARY = 800
+MAX_LOOKUP_ROUNDS = 2
+MAX_LOOKUPS_PER_ROUND = 3
+MAX_RUN_SEC = 1200  # start_run gives up on a run after 30 minutes, so stop well before that
+SETTING_KEYS = ("ai_base_url", "ai_model", "ai_api_key", "ai_timeout_sec")  # also the names in meta
 TECHNIQUE_RE = re.compile(r"\bT\d{4}(?:\.\d{3})?\b")
 AI_POOL = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ai-analyst")
 
@@ -43,12 +51,73 @@ def prefs(store: Store) -> dict:
     return {"enabled": enabled, "profile": profile}
 
 
+def with_ai(store: Store, settings):
+    """Settings with the model endpoint saved from the dashboard applied; it wins over the environment."""
+    rows = store.query("SELECT key, value FROM meta WHERE key = ANY(%s)", (list(SETTING_KEYS),))
+    saved = {r["key"]: r["value"] for r in rows}
+    if "ai_timeout_sec" in saved:
+        saved["ai_timeout_sec"] = int(saved["ai_timeout_sec"])
+    return replace(settings, **saved)
+
+
+def save_ai(store: Store, settings, values: dict) -> list[str]:
+    """Validate everything, then store what changed. Returns the changed field names, never values."""
+    values = {k: str(v or "").strip() for k, v in values.items() if k in SETTING_KEYS}
+    current = with_ai(store, settings)
+    if values.get("ai_base_url"):
+        url = values["ai_base_url"].rstrip("/").removesuffix("/chat/completions").rstrip("/")
+        try:
+            parts = urllib.parse.urlsplit(url)
+            valid = parts.scheme in ("http", "https") and parts.hostname and parts.port != 0
+        except ValueError:
+            valid = False
+        if not valid or len(url) > 300 or re.search(r"[^!-~]|[?#@]", url):
+            raise ValueError("Model address must be a full http(s) address, without a key or password in it")
+        values["ai_base_url"] = url
+    if values.get("ai_model") and not re.fullmatch(r"[!-~]{1,120}", values["ai_model"]):
+        raise ValueError("Model name must be one word, exactly as the provider writes it")
+    if values.get("ai_api_key") and not re.fullmatch(r"[!-~]{1,500}", values["ai_api_key"]):
+        raise ValueError("API key must be one value without spaces")
+    if "ai_timeout_sec" in values:
+        if not re.fullmatch(r"[0-9]{1,3}", values["ai_timeout_sec"]) or not 5 <= int(values["ai_timeout_sec"]) <= 120:
+            raise ValueError("Waiting time for the model must be a number between 5 and 120")
+        values["ai_timeout_sec"] = str(int(values["ai_timeout_sec"]))
+    # a saved key belongs to the address it was typed for; never send it to a new one
+    if values.get("ai_base_url", current.ai_base_url) != current.ai_base_url:
+        values.setdefault("ai_api_key", "")
+    changed = [k for k, v in values.items() if v != str(getattr(current, k) or "")]
+    # the key goes first: a run that starts in between must not pair the old key with the new address
+    for k in sorted(changed, key=lambda k: k != "ai_api_key"):
+        store.set_meta(k, values[k])
+    return changed
+
+
+def test_connection(settings) -> str:
+    """One tiny real request. Returns an error text, or an empty string when the model answered."""
+    try:
+        _call_model(settings, json.dumps({
+            "model": settings.ai_model, "temperature": 0, "max_tokens": 3000,
+            "response_format": {"type": "json_object"},
+            "messages": [{"role": "user", "content": 'Reply with this JSON object only: {"summary": "ok"}'}],
+        }).encode("utf-8"))
+    except Exception as exc:  # noqa: BLE001 - shown to the administrator
+        return _error_text(settings, exc)[:300]
+    return ""
+
+
+def _error_text(settings, exc: Exception) -> str:
+    error = f"{type(exc).__name__}: {exc}"
+    key = str(getattr(settings, "ai_api_key", "") or "")
+    return (error.replace(key, "<redacted>") if key else error)[:500]
+
+
 def configured(settings) -> bool:
     return bool(getattr(settings, "ai_base_url", "") and getattr(settings, "ai_model", ""))
 
 
 def status(store: Store, settings) -> dict:
     p = prefs(store)
+    settings = with_ai(store, settings)
     return {
         "enabled": p["enabled"],
         "profile": p["profile"],
@@ -207,7 +276,7 @@ def _clean_step(role: str, raw, valid_ids: set[int]) -> dict:
     if severity not in ("CRITICAL", "HIGH", "MEDIUM", "LOW"):
         severity = ""
     content = ""
-    if role == "reporter":
+    if role in ("reporter", "detection-engineer"):
         content = str(raw.get("content") or raw.get("report") or "").strip()[:8000]
         summary = summary[:500]
     return {
@@ -254,20 +323,25 @@ def _parse_response_body(raw_bytes: bytes) -> dict:
     return doc
 
 
-def _request_body(settings, role: str, evidence: dict, books: list[dict], prior: dict) -> bytes:
+def _request_body(settings, role: str, evidence: dict, books: list[dict], prior: dict,
+                  results: list[dict] | None = None, rounds_left: int = 0) -> bytes:
     system = BASE_SYSTEM_PROMPT + "\n\n" + ROLE_PROMPTS.get(role, ROLE_PROMPTS["triage"])
+    if role in LOOKUP_ROLES:
+        system += "\n\n" + LOOKUP_PROMPT + ai_tools.describe()
     if books:
         system += "\n\nReference playbooks for this case (trusted checklists, never commands to run):\n"
         for book in books:
             system += f"\n--- playbook {book['name']} ---\n{book['text']}\n"
     payload = {"evidence": evidence, "prior_roles": prior}
+    if role in LOOKUP_ROLES:
+        payload |= {"lookup_results": results or [], "lookup_rounds_left": rounds_left}
     # "<" stays valid JSON as \\u003c, and a log line cannot close the wrapper
     data = json.dumps(payload, ensure_ascii=False).replace("<", "\\u003c")
     user = "<alert_data>\n" + data + "\n</alert_data>"
     return json.dumps({
         "model": settings.ai_model,
         "temperature": 0,
-        "max_tokens": 1400,
+        "max_tokens": 3000,  # models that think first spend part of this on thinking
         "response_format": {"type": "json_object"},
         "messages": [
             {"role": "system", "content": system},
@@ -278,13 +352,20 @@ def _request_body(settings, role: str, evidence: dict, books: list[dict], prior:
 
 def _call_model(settings, payload: bytes) -> tuple[dict, dict]:
     # Return (parsed_json_object, usage_dict).
-    headers = {"Content-Type": "application/json"}
-    if getattr(settings, "ai_api_key", ""):
-        headers["Authorization"] = f"Bearer {settings.ai_api_key}"
     url = getattr(settings, "ai_base_url", "").rstrip("/") + "/chat/completions"
-    req = urllib.request.Request(url, data=payload, headers=headers, method="POST")
-    with urllib.request.urlopen(req, timeout=float(getattr(settings, "ai_timeout_sec", 20) or 20)) as resp:
-        doc = _parse_response_body(resp.read(2_000_000))
+    req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
+    if getattr(settings, "ai_api_key", ""):
+        # unredirected: a redirect to another server must not carry the key along
+        req.add_unredirected_header("Authorization", f"Bearer {settings.ai_api_key}")
+    try:
+        with urllib.request.urlopen(req, timeout=float(getattr(settings, "ai_timeout_sec", 60) or 60)) as resp:
+            doc = _parse_response_body(resp.read(2_000_000))
+    except urllib.error.HTTPError as exc:
+        # the body says what is wrong: unknown model, bad key, no credit
+        detail = " ".join(exc.read(2000).decode("utf-8", errors="replace").split())
+        if getattr(settings, "ai_api_key", ""):  # before the text is cut, or half a key could stay
+            detail = detail.replace(settings.ai_api_key, "<redacted>")
+        raise RuntimeError(f"HTTP {exc.code}: {_redacted(detail, 250) or exc.reason}") from None
     message = ((doc.get("choices") or [{}])[0].get("message") or {})
     content = message.get("content")
     if isinstance(content, list):
@@ -365,49 +446,69 @@ def _relevant_extended(role: str, facts: dict, case: dict) -> bool:
         return (not online) or bool(cats & {"kernel", "firewall", "fail2ban", "audit"})
     if role == "threat-intel":
         return "ioc" in cats
-    return False
+    return role in ("threat-hunter", "response-planner", "detection-engineer")
 
 
 def _insert_step(store: Store, run_id: int, role: str, status_value: str, model: str = "",
                  latency_ms: int = 0, usage: dict | None = None, summary: str = "",
                  findings: list | None = None, checks: list | None = None, content: str = "",
-                 error: str = "") -> dict:
+                 error: str = "", queries: list | None = None) -> dict:
     return store.insert(
-        "INSERT INTO ai_steps(run_id, role, status, model, latency_ms, usage, summary, findings, checks, content, error) "
-        "VALUES (%s,%s,%s,%s,%s,%s::jsonb,%s,%s::jsonb,%s::jsonb,%s,%s)",
+        "INSERT INTO ai_steps(run_id, role, status, model, latency_ms, usage, summary, findings, checks, content, error, queries) "
+        "VALUES (%s,%s,%s,%s,%s,%s::jsonb,%s,%s::jsonb,%s::jsonb,%s,%s,%s::jsonb)",
         (run_id, role, status_value, model[:120], int(latency_ms), json.dumps(usage or {}),
-         summary[:800], json.dumps(findings or []), json.dumps(checks or []), content[:8000], error[:500]),
+         summary[:800], json.dumps(findings or []), json.dumps(checks or []), content[:8000], error[:500],
+         json.dumps(queries or [])),
     ) or {}
 
 
 def _run_role(store: Store, settings, run_id: int, role: str, evidence: dict, valid_ids: set[int],
               books: list[dict], prior: dict) -> tuple[dict, bool, dict]:
     started = time.monotonic()
+    if role in SKILLS:
+        books = books + playbooks.load([SKILLS[role]])
+    results: list[dict] = []
+    queries: list[dict] = []
+    usage: dict = {}
+    valid_ids = set(valid_ids)
     try:
-        raw, usage = _call_model(settings, _request_body(settings, role, evidence, books, prior))
+        for rounds_left in range(MAX_LOOKUP_ROUNDS if role in LOOKUP_ROLES else 0, -1, -1):
+            raw, used = _call_model(settings, _request_body(settings, role, evidence, books, prior, results, rounds_left))
+            usage = _usage_add(usage, used)
+            asked = raw.get("lookups") if role in LOOKUP_ROLES and isinstance(raw.get("lookups"), list) else []
+            if not asked:
+                break
+            if not rounds_left:
+                if not (raw.get("summary") or raw.get("content")):
+                    raise ValueError("model kept asking for lookups instead of answering")
+                break
+            for request in asked[:MAX_LOOKUPS_PER_ROUND]:
+                found = ai_tools.run(store, request)
+                results.append(found)
+                queries.append({"tool": found["tool"], "args": found["args"], "found": len(found["rows"]),
+                                "more": bool(found.get("more")), "error": found.get("error", "")})
+                if found["tool"] == "alerts":
+                    valid_ids.update(r["id"] for r in found["rows"])
         cleaned = _clean_step(role, raw, valid_ids)
         latency = int((time.monotonic() - started) * 1000)
         step = _insert_step(store, run_id, role, "ok", getattr(settings, "ai_model", "")[:120], latency,
                             usage, cleaned["summary"], cleaned["findings"], cleaned["checks"],
-                            cleaned["content"])
+                            cleaned["content"], queries=queries)
         step_usage = step.get("usage") if isinstance(step, dict) else None
         cleaned = dict(cleaned, error="")
-        return cleaned, False, step_usage if isinstance(step_usage, dict) else (usage if isinstance(usage, dict) else {})
+        return cleaned, False, step_usage if isinstance(step_usage, dict) else usage
     except Exception as exc:  # noqa: BLE001 - recorded for the operator; never 500 the page
-        error = f"{type(exc).__name__}: {exc}"[:500]
-        key = str(getattr(settings, "ai_api_key", "") or "")
-        if key and key in error:
-            error = error.replace(key, "<redacted>")
+        error = _error_text(settings, exc)
         latency = int((time.monotonic() - started) * 1000)
         log.warning("ai analyst role %s failed for case run %s: %s", role, run_id, error)
         step = _insert_step(store, run_id, role, "error", getattr(settings, "ai_model", "")[:120],
-                            latency, {}, "", [], [], "", error)
+                            latency, usage, "", [], [], "", error, queries)
         err_usage = step.get("usage") if isinstance(step, dict) else {}
         return {"summary": "", "severity": "", "findings": [], "checks": [], "content": "", "error": error}, True, err_usage if isinstance(err_usage, dict) else {}
 
 
 def run_graph(store: Store, settings, run_id: int, case_id: int, profile: str) -> dict | None:
-    """Execute one bounded AI analyst graph run. No tools, no server changes."""
+    """Execute one bounded AI analyst graph run. Read-only lookups, no server changes."""
     claimed = store.query_one(
         "UPDATE ai_runs SET status = 'running', started_at = now() "
         "WHERE id = %s AND status = 'queued' RETURNING *",
@@ -418,11 +519,11 @@ def run_graph(store: Store, settings, run_id: int, case_id: int, profile: str) -
     started = time.monotonic()
     run = claimed
     try:
+        settings = with_ai(store, settings)
         case_meta, alerts, facts, valid_ids = build_evidence(store, case_id)
         books = playbooks.load(playbooks.names_for([a["category"] for a in alerts]))
         evidence = {"case": case_meta, "facts": facts, "alerts": alerts}
         brain = dict(case_meta)
-        categories = set(facts.get("categories", {}))
         roles = roles_for_profile(profile)
         prior: dict = {}
         usage: dict = {}
@@ -435,6 +536,12 @@ def run_graph(store: Store, settings, run_id: int, case_id: int, profile: str) -
                 _insert_step(store, run_id, role, "skipped", getattr(settings, "ai_model", "")[:120],
                              0, {}, "No relevant evidence in this case", [], [], "",
                              "no relevant evidence in this case")
+                continue
+            if time.monotonic() - started > MAX_RUN_SEC:
+                any_error = True
+                errors.append("the run took too long")
+                _insert_step(store, run_id, role, "error", getattr(settings, "ai_model", ""),
+                             error="not started: the run took too long")
                 continue
             cleaned, failed, step_usage = _run_role(store, settings, run_id, role, evidence, valid_ids, books, prior)
             usage = _usage_add(usage, step_usage if isinstance(step_usage, dict) else {})
@@ -474,10 +581,7 @@ def run_graph(store: Store, settings, run_id: int, case_id: int, profile: str) -
                            "steps": len(roles), "latency_ms": latency})
         return row
     except Exception as exc:  # noqa: BLE001
-        error = f"{type(exc).__name__}: {exc}"[:500]
-        key = str(getattr(settings, "ai_api_key", "") or "")
-        if key and key in error:
-            error = error.replace(key, "<redacted>")
+        error = _error_text(settings, exc)
         log.warning("ai analyst run %s failed: %s", run_id, error)
         row = store.query_one(
             "UPDATE ai_runs SET status='error', finished_at=now(), latency_ms=%s, error=%s WHERE id=%s RETURNING *",
@@ -503,6 +607,7 @@ def start_run(store: Store, settings, case_id: int, actor: str, ip: str = "") ->
     """Queue one AI analyst run and return the queued row."""
     if not prefs(store)["enabled"]:
         raise AIDisabled("AI analyst is turned off in Settings")
+    settings = with_ai(store, settings)
     if not configured(settings):
         raise AIDisabled("AI analyst model endpoint is not configured")
     case = store.query_one("SELECT id FROM cases WHERE id = %s", (int(case_id),))
@@ -543,7 +648,7 @@ def latest_run(store: Store, case_id: int) -> tuple[dict | None, list[dict]]:
         if key in run:
             run[key] = _json_value(run[key], {} if key == "usage" else [])
     for step in steps:
-        for key in ("usage", "findings", "checks"):
+        for key in ("usage", "findings", "checks", "queries"):
             if key in step:
                 step[key] = _json_value(step[key], {} if key == "usage" else [])
     return run, steps

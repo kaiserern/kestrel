@@ -86,7 +86,7 @@ class Settings:
     ai_base_url: str = ""
     ai_model: str = ""
     ai_api_key: str = ""
-    ai_timeout_sec: int = 20
+    ai_timeout_sec: int = 60
     ingest_ml_mode: str = "all"
     ingest_ml_sample_every: int = 100
 

@@ -78,9 +78,9 @@
     <h2>AI analyst <span class="level-pill">optional</span></h2>
     <span class="section-meta">{{ ai.profile }} profile{% if ai.latest %} · {{ ai.latest.model or ai.model }}{% endif %}</span>
   </div>
-  <p class="note">AI analyst reads this case's existing alerts and writes a summary, evidence explanation, questions to check and a draft report. It never runs commands or changes a server. Everything here is AI-generated guidance — verify the evidence.</p>
+  <p class="note">AI analyst reads this case's existing alerts and writes a summary, evidence explanation, questions to check and a draft report. It can look things up in the stored logs, but never runs commands or changes a server. Everything here is AI-generated guidance — verify the evidence.</p>
   {% if not ai.configured %}
-    <div class="empty">AI analyst is on, but the model endpoint is not configured in the manager environment.</div>
+    <div class="empty">AI analyst is on, but the model endpoint is not configured. An administrator can fill it in under Settings.</div>
   {% else %}
     {% if ai.latest and ai.latest.status in ('queued', 'running') %}
       <div class="ai-running" data-ai-run="{{ ai.latest.id }}" data-ai-case="{{ case.id }}">
@@ -138,8 +138,15 @@
               </ul>
             {% endif %}
             {% if step.content %}
-              <details style="margin-top:8px"><summary class="small">Draft report <span class="muted">(not saved as a note)</span></summary><pre class="evidence-block" style="white-space:pre-wrap">{{ step.content }}</pre></details>
+              <details style="margin-top:8px"><summary class="small">{% if step.role == 'detection-engineer' %}Draft rule <span class="muted">(not active, test it first)</span>{% else %}Draft report <span class="muted">(not saved as a note)</span>{% endif %}</summary><pre class="evidence-block" style="white-space:pre-wrap">{{ step.content }}</pre></details>
             {% endif %}
+          {% endif %}
+          {% if step.queries %}
+            <details style="margin-top:8px"><summary class="small">What it looked up</summary>
+              <ul class="row-list">
+                {% for q in step.queries %}<li class="row-item small"><span class="mono">{{ q.tool }}{% for k, v in q.args.items() %} · {{ k }}={{ v }}{% endfor %}</span><span class="muted"> · {% if q.error %}{{ q.error }}{% else %}{{ q.found }}{{ '+' if q.more }} rows{% endif %}</span></li>{% endfor %}
+              </ul>
+            </details>
           {% endif %}
         </div>
         {% endfor %}

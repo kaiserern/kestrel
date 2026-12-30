@@ -350,7 +350,7 @@
     <h2>AI analyst <span class="level-pill">optional · read-only</span></h2>
     <span class="section-meta">{% if ai.enabled %}on{% else %}off{% endif %} · {{ ai.profile }} profile · endpoint {{ 'configured' if ai.configured else 'not configured' }}</span>
   </div>
-  <p class="section-lead">AI analyst reads a case's existing alerts and writes a summary, evidence explanation, questions to check and a draft report. It is off by default, uses only the configured model endpoint, and never runs commands or changes a server.</p>
+  <p class="section-lead">AI analyst reads a case's existing alerts and writes a summary, evidence explanation, questions to check and a draft report. It can look things up in the stored logs, but never runs commands or changes a server. It is off until you turn it on here.</p>
   <div class="ai-panel">
     <div>
       {% if user.role == 'admin' %}
@@ -360,16 +360,32 @@
         <div class="ai-field"><label for="ai-profile">Profile</label>
           <select class="input input-sm" id="ai-profile" name="ai_profile">
             <option value="core" {% if ai.profile == 'core' %}selected{% endif %}>core — 4 AI roles (default)</option>
-            <option value="extended" {% if ai.profile == 'extended' %}selected{% endif %}>extended — adds 4 optional roles</option>
+            <option value="extended" {% if ai.profile == 'extended' %}selected{% endif %}>extended — up to 7 more roles</option>
           </select>
-          <p class="hint" style="margin:4px 0 0">Core: Triage, Evidence, Investigation, Reporting. Extended adds Vulnerability, Compliance, Platform and CTI when the case has data.</p>
+          <p class="hint" style="margin:4px 0 0">Core: Triage, Evidence, Investigation, Reporting. Extended adds hunting, a response plan and a rule draft, plus Vulnerability, Compliance, Platform and CTI when the case has data. More roles mean more model calls.</p>
         </div>
-        <button class="btn btn-primary" type="submit">Save AI settings</button>
+        <div class="ai-field"><label for="ai-base-url">Model address</label>
+          <input class="input" id="ai-base-url" name="ai_base_url" type="url" maxlength="300" value="{{ ai.endpoint.ai_base_url }}" placeholder="https://api.example.com/v1" autocomplete="off" spellcheck="false">
+          <p class="hint" style="margin:4px 0 0">Any OpenAI-compatible address; it usually ends in /v1.</p>
+        </div>
+        <div class="ai-field"><label for="ai-model">Model name</label>
+          <input class="input" id="ai-model" name="ai_model" maxlength="120" value="{{ ai.endpoint.ai_model }}" autocomplete="off" spellcheck="false">
+        </div>
+        <div class="ai-field"><label for="ai-api-key">API key</label>
+          <input class="input" id="ai-api-key" name="ai_api_key" type="password" maxlength="500" autocomplete="new-password" placeholder="{{ 'saved · leave empty to keep it' if ai.endpoint.ai_api_key else 'empty if the model needs no key' }}">
+          <p class="hint" style="margin:4px 0 0">Stored in the manager database, so it is also in its backups; this page never shows it again. If you change the address, type the key again.</p>
+        </div>
+        <div class="ai-field"><label for="ai-timeout">Waiting time per answer (seconds)</label>
+          <input class="input input-sm" id="ai-timeout" name="ai_timeout_sec" type="number" min="5" max="120" value="{{ ai.endpoint.ai_timeout_sec }}">
+        </div>
+        <button class="btn btn-primary" name="action" value="save" type="submit">Save AI settings</button>
+        <button class="btn btn-secondary" name="action" value="test" type="submit">Save and test the connection</button>
+        {% if ai.endpoint.ai_api_key %}<button class="btn btn-secondary" name="action" value="clear_key" type="submit">Remove API key</button>{% endif %}
       </form>
       {% else %}
       <p class="note">Only an administrator can change AI analyst settings.</p>
       {% endif %}
-      <p class="hint">Model: <span class="mono">{{ ai.model or 'not configured' }}</span> · API key stays in the manager environment and is never shown here.</p>
+      <p class="hint">Model: <span class="mono">{{ ai.model or 'not configured' }}</span></p>
       <p class="hint">Privacy: alert evidence is redacted before it leaves this manager, but it can still contain IP addresses, hostnames, paths and usernames. Prefer a local model endpoint.</p>
     </div>
     <div>

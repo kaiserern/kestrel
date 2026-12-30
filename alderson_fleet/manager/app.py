@@ -1299,7 +1299,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
                 "cluster_leader": cluster_svc.scheduler_leader(store),
                 "node_id": getattr(app.state, "node_id", "") or cluster_svc.node_identity(settings),
                 "wazuh_api_port": settings.wazuh_api_port,
-                "ai": {**ai_analyst.status(store, settings), "roles": ai_role_catalog(), "groups": ai_role_groups()},
+                "ai": {**ai_analyst.status(store, settings), "endpoint": ai_analyst.with_ai(store, settings), "roles": ai_role_catalog(), "groups": ai_role_groups()},
             },
         )
         resp.headers["Cache-Control"] = "no-store"
@@ -1378,21 +1378,43 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
 
     @app.post("/settings/ai")
     def settings_ai(request: Request, ai_enabled: str = Form("0"), ai_profile: str = Form("core"),
-                    csrf: str = Form("")):
+                    ai_base_url: str | None = Form(None), ai_model: str | None = Form(None),
+                    ai_api_key: str = Form(""), ai_timeout_sec: str | None = Form(None),
+                    action: str = Form("save"), csrf: str = Form("")):
         user = require_page_user(request)
         check_csrf(request, user, csrf)
         require_role(user, "admin")
         profile = ai_profile if ai_profile in ("core", "extended") else "core"
         enabled = ai_enabled in ("1", "on", "true", "yes")
-        if enabled and not ai_analyst.configured(settings):
-            return RedirectResponse(
-                "/settings?error=AI+model+endpoint+is+not+configured+in+manager.env#ai-analyst", status_code=303
-            )
-        store.set_meta("ai_enabled", "1" if enabled else "0")
+
+        def back(kind: str, text: str) -> RedirectResponse:
+            return RedirectResponse(f"/settings?{kind}={urllib.parse.quote_plus(text)}#ai-analyst", status_code=303)
+
+        if action == "clear_key":
+            changed = ai_analyst.save_ai(store, settings, {"ai_api_key": ""})
+            log_action(store, "ai.settings.update", actor=user["username"], ip=client_ip(request),
+                       object="ai-analyst", detail={"changed": changed})
+            return back("notice", "API key removed")
+        sent = {"ai_base_url": ai_base_url, "ai_model": ai_model, "ai_timeout_sec": ai_timeout_sec}
+        values = {k: v for k, v in sent.items() if v is not None}
+        # the key is never sent back to the browser, so an empty field means "keep"
+        if ai_api_key.strip():
+            values["ai_api_key"] = ai_api_key
+        try:
+            changed = ai_analyst.save_ai(store, settings, values)
+        except ValueError as exc:
+            return back("error", str(exc))
+        ready = ai_analyst.configured(ai_analyst.with_ai(store, settings))
+        store.set_meta("ai_enabled", "1" if enabled and ready else "0")
         store.set_meta("ai_profile", profile)
         log_action(store, "ai.settings.update", actor=user["username"], ip=client_ip(request),
-                   object="ai-analyst", detail={"enabled": enabled, "profile": profile})
-        return RedirectResponse("/settings?notice=AI+analyst+settings+saved#ai-analyst", status_code=303)
+                   object="ai-analyst", detail={"enabled": enabled and ready, "profile": profile, "changed": changed})
+        if not ready and (enabled or action == "test"):
+            return back("error", "AI model endpoint is not configured: fill in the address and the model name")
+        if action != "test":
+            return back("notice", "AI analyst settings saved")
+        problem = ai_analyst.test_connection(ai_analyst.with_ai(store, settings))
+        return back("error" if problem else "notice", f"AI model: {problem}" if problem else "AI model answered")
 
     @app.post("/settings/maintenance")
     def settings_maintenance(request: Request, action: str = Form(...), csrf: str = Form("")):
