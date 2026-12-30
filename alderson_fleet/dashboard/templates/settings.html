@@ -344,11 +344,39 @@
     </div>
     <div>
       <div class="card-head"><h2 class="card-title">Role catalog</h2><span class="card-meta">13 roles · only AI roles call a model</span></div>
-      <ul class="row-list ai-roles">
-        {% for r in ai.roles %}
-        <li class="row-item ai-role"><span class="grow"><strong>{{ r.label }}</strong><span class="muted small"> · {{ r.description }}</span></span><span class="level-pill">{{ r.status }}</span></li>
+      <div class="ai-catalog-summary">
+        {% for g in ai.groups if g.key in ('core', 'extended') %}
+        <div class="ai-role-group">
+          <div class="ai-role-group-head"><span>{{ g.label }}</span><span class="level-pill">{{ g.roles | length }}</span></div>
+          <div class="ai-role-chips">
+            {% for r in g.roles %}<span class="ai-role-chip" title="{{ r.description }}">{{ r.label }}</span>{% endfor %}
+          </div>
+        </div>
         {% endfor %}
-      </ul>
+      </div>
+      <details class="ai-catalog-details">
+        <summary>See all 13 roles and what each one does</summary>
+        {% for g in ai.groups if g.key not in ('core', 'extended') %}
+        <div class="ai-role-group">
+          <div class="ai-role-group-head"><span>{{ g.label }}</span><span class="level-pill">{{ g.roles | length }}</span></div>
+          <ul class="row-list ai-roles">
+            {% for r in g.roles %}
+            <li class="row-item ai-role"><span class="grow"><strong>{{ r.label }}</strong><span class="muted small"> · {{ r.description }}</span></span><span class="level-pill">{{ r.status }}</span></li>
+            {% endfor %}
+          </ul>
+        </div>
+        {% endfor %}
+        {% for g in ai.groups if g.key in ('core', 'extended') %}
+        <div class="ai-role-group">
+          <div class="ai-role-group-head"><span>{{ g.label }}</span><span class="level-pill">{{ g.roles | length }}</span></div>
+          <ul class="row-list ai-roles">
+            {% for r in g.roles %}
+            <li class="row-item ai-role"><span class="grow"><strong>{{ r.label }}</strong><span class="muted small"> · {{ r.description }}</span></span><span class="level-pill">{{ r.status }}</span></li>
+            {% endfor %}
+          </ul>
+        </div>
+        {% endfor %}
+      </details>
     </div>
   </div>
 </div></section>

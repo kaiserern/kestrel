@@ -1210,3 +1210,20 @@ body.app{font-size:13.5px;line-height:1.5}
  .al-title{font-size:12.5px}
  .al-row-head{gap:8px}
 }
+
+/* compact role catalog */
+.ai-catalog-summary{display:flex;flex-direction:column;gap:11px;min-width:0}
+.ai-role-group{padding:0;min-width:0}
+.ai-role-group-head{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:11.5px;font-weight:600;color:#f0e6da;margin:0 0 7px}
+.ai-role-chips{display:flex;flex-wrap:wrap;gap:6px}
+.ai-role-chip{display:inline-flex;align-items:center;padding:4px 8px;border:1px solid #332a22;border-radius:999px;background:#171310;color:#d9cdc0;font-size:10.5px;line-height:1.3}
+.ai-catalog-details{margin-top:12px;padding-top:10px;border-top:1px solid #261f19}
+.ai-catalog-details summary{cursor:pointer;color:#ffad73;font-size:11px;margin-bottom:7px;outline:none}
+.ai-catalog-details summary:hover{color:#ffc08a}
+.ai-catalog-details .ai-role-group{margin-top:10px}
+.ai-catalog-details .ai-roles{margin-top:0}
+.ai-catalog-details .ai-role{padding:7px 0}
+.ai-catalog-details .ai-role strong{color:#eee4d9;font-size:11.5px}
+.ai-catalog-details .ai-role .muted{display:block;margin-top:2px;line-height:1.45;color:#a99c8e}
+.ai-catalog-details .ai-role .level-pill{margin-top:2px}
+@media (max-width:900px){.ai-catalog-summary{gap:10px}.ai-role-chip{font-size:10px;padding:4px 7px}}

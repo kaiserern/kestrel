@@ -133,3 +133,25 @@ ROLE_PROMPTS: dict[str, str] = {
         "Do not invent external reputation, attribution or lookups."
     ),
 }
+
+
+def grouped_catalog() -> list[dict]:
+    """Compact groups for the Settings role catalog."""
+    roles = public_catalog()
+    def pick(*, kind=None, profile=None, kind_in=None):
+        out = []
+        for role in roles:
+            if kind is not None and role["kind"] != kind:
+                continue
+            if kind_in is not None and role["kind"] not in kind_in:
+                continue
+            if profile is not None and role["profile"] != profile:
+                continue
+            out.append(role)
+        return out
+    return [
+        {"key": "core", "label": "AI core — runs by default", "roles": pick(kind="ai", profile="core")},
+        {"key": "extended", "label": "AI extended — runs when the case has data", "roles": pick(kind="ai", profile="extended")},
+        {"key": "engine", "label": "Deterministic engine or folded role", "roles": pick(kind_in=("engine", "alias"))},
+        {"key": "inactive", "label": "Not active in this release", "roles": pick(kind="inactive")},
+    ]

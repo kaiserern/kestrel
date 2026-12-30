@@ -32,6 +32,7 @@ from .audit import log_action
 from .ingest import ingest_events
 from .scoring import Sidecar
 from .security import ROLES
+from .ai_roles import grouped_catalog as ai_role_groups
 from .ai_roles import public_catalog as ai_role_catalog
 
 TEMPLATES_DIR = Path(__file__).resolve().parent.parent / "dashboard" / "templates"
@@ -1115,7 +1116,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
                 "cluster_leader": cluster_svc.scheduler_leader(store),
                 "node_id": getattr(app.state, "node_id", "") or cluster_svc.node_identity(settings),
                 "wazuh_api_port": settings.wazuh_api_port,
-                "ai": {**ai_analyst.status(store, settings), "roles": ai_role_catalog()},
+                "ai": {**ai_analyst.status(store, settings), "roles": ai_role_catalog(), "groups": ai_role_groups()},
             },
         )
         resp.headers["Cache-Control"] = "no-store"
