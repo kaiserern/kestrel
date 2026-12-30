@@ -1,3 +1,4 @@
+from types import SimpleNamespace
 import io
 import json
 import os
@@ -251,6 +252,8 @@ def test_fim_check_path_and_inotify(tmp_path):
 
 def test_sca_evaluators_against_fake_root(tmp_path, monkeypatch):
     monkeypatch.setattr(sca, "detect_pkg_tools", lambda: ["rpm"])
+    # The fake files belong to whoever runs the tests; the policy wants root.
+    monkeypatch.setattr(sca.pwd, "getpwuid", lambda uid: SimpleNamespace(pw_name="root"))
     root = tmp_path / "root"
     (root / "etc" / "ssh").mkdir(parents=True)
     (root / "etc" / "ssh" / "sshd_config").write_text("PermitRootLogin no\nPasswordAuthentication no\nMaxAuthTries 4\n")
