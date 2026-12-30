@@ -330,9 +330,10 @@
         <label class="ai-check"><input type="checkbox" name="ai_enabled" value="1" {% if ai.enabled %}checked{% endif %}> Enable AI analyst</label>
         <div class="ai-field"><label for="ai-profile">Profile</label>
           <select class="input input-sm" id="ai-profile" name="ai_profile">
-            <option value="core" {% if ai.profile == 'core' %}selected{% endif %}>core — Triage, Evidence, Investigation, Report (4 AI passes)</option>
-            <option value="extended" {% if ai.profile == 'extended' %}selected{% endif %}>extended — plus Vulnerability, Compliance, Platform, Threat intel when data exists</option>
+            <option value="core" {% if ai.profile == 'core' %}selected{% endif %}>core — 4 AI roles (default)</option>
+            <option value="extended" {% if ai.profile == 'extended' %}selected{% endif %}>extended — adds 4 optional roles</option>
           </select>
+          <p class="hint" style="margin:4px 0 0">Core: Triage, Evidence, Investigation, Reporting. Extended adds Vulnerability, Compliance, Platform and CTI when the case has data.</p>
         </div>
         <button class="btn btn-primary" type="submit">Save AI settings</button>
       </form>

@@ -1249,3 +1249,10 @@ body.app{font-size:13.5px;line-height:1.5}
  .ai-role-chip{font-size:10.5px;padding:5px 9px}
  .ai-role-group-head{font-size:12px}
 }
+
+/* dark native controls + compact select */
+body.app{color-scheme:dark}
+.ai-field select,.ai-field input,.input,select.input{color-scheme:dark;text-overflow:ellipsis}
+.ai-check input[type="checkbox"]{color-scheme:dark;accent-color:#ff7a2a}
+.ai-field select{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+@media (max-width:900px){ .ai-field select{font-size:12px;padding-right:30px} }
