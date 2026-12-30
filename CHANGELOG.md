@@ -2,6 +2,14 @@
 
 All notable changes to Alderson Fleet, newest first. The dashboard Changelog page reads this file.
 
+## [0.16.0] - 2026-12-30
+**Summary:** Teams webhook fields now match the team's environment names, plus a bilingual web UI, Guide page and Indonesian alert content.
+- Settings → Automation now exposes `TEAMS_WEBHOOK_URL` and `TEAMS_DEFAULT_CONVERSATION_ID` (and reads the same names from the environment, including `ALDFLEET_TEAMS_WEBHOOK` / `ALDFLEET_TEAMS_DEFAULT_CONVERSATION_ID`). When set, the conversation ID is sent as `conversationId` in Teams webhook payloads.
+- Added the **Guide** menu (Panduan) with short steps for Teams webhook, Telegram, reading alerts, exports and language settings.
+- Added an **EN / ID** language switch in the top bar and login page. Indonesian covers navigation, pages, buttons, forms, labels, guide and static UI copy; logs and code stay verbatim.
+- Alerts and notifications are localizable: title, description, origin, severity, category, investigation steps and Telegram/Teams labels follow the alert language (default follows the web language, which this deployment sets to Indonesian). The Setting has an Alert language override.
+- Added `ALDFLEET_DEFAULT_LANGUAGE`, `ALDFLEET_NOTIFY_LANGUAGE`, `TEAMS_WEBHOOK_URL` and `TEAMS_DEFAULT_CONVERSATION_ID` environment support; added bilingual and Teams-field regression tests.
+
 ## [0.15.0] - 2026-12-30
 **Summary:** Report exports now carry a detailed multi-panel graphic dashboard instead of two simple bars.
 - Compliance PDF/Word exports include a 2×2 graphic board: requirement-status donut, control-evidence result bars, evidence rows by server stacked bars, and top controls by result.

@@ -35,7 +35,10 @@ class Settings:
     telegram_token: str = ""
     telegram_chat: str = ""
     teams_webhook: str = ""
+    teams_default_conversation_id: str = ""
     dashboard_url: str = ""
+    default_language: str = "en"
+    notify_language: str = ""
     notify_min_severity: str = "HIGH"
     notify_categories: list[str] = field(default_factory=list)
     notify_show_when: bool = True
@@ -142,8 +145,19 @@ class Settings:
                     cfg.telegram_chat = line.split("=", 1)[1].strip().strip('"').strip("'")
         cfg.telegram_token = _env("ALDFLEET_TELEGRAM_TOKEN", cfg.telegram_token)
         cfg.telegram_chat = _env("ALDFLEET_TELEGRAM_CHAT", cfg.telegram_chat)
-        cfg.teams_webhook = _env("ALDFLEET_TEAMS_WEBHOOK", cfg.teams_webhook)
+        cfg.teams_webhook = _env(
+            "ALDFLEET_TEAMS_WEBHOOK",
+            _env("TEAMS_WEBHOOK_URL", _env("ALDFLEET_TEAMS_WEBHOOK_URL", cfg.teams_webhook)),
+        )
+        cfg.teams_default_conversation_id = _env(
+            "ALDFLEET_TEAMS_DEFAULT_CONVERSATION_ID",
+            _env("TEAMS_DEFAULT_CONVERSATION_ID", cfg.teams_default_conversation_id),
+        )
         cfg.dashboard_url = _env("ALDFLEET_DASHBOARD_URL", cfg.dashboard_url)
+        default_lang = (_env("ALDFLEET_DEFAULT_LANGUAGE", cfg.default_language) or "en").strip().lower()
+        cfg.default_language = default_lang if default_lang in ("en", "id") else "en"
+        notify_lang = (_env("ALDFLEET_NOTIFY_LANGUAGE", cfg.notify_language) or "").strip().lower()
+        cfg.notify_language = notify_lang if notify_lang in ("en", "id") else ""
         cfg.notify_min_severity = (_env("ALDFLEET_NOTIFY_MIN_SEVERITY", cfg.notify_min_severity) or "HIGH").upper()
         cfg.cookie_secure = _env("ALDFLEET_COOKIE_SECURE", "0") in ("1", "true", "yes")
         frameworks = _env("ALDFLEET_FRAMEWORKS")

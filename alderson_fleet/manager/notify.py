@@ -19,6 +19,7 @@ from email.message import EmailMessage
 
 from ..config import Settings
 from ..store import Store
+from .. import i18n
 
 log = logging.getLogger(__name__)
 
@@ -27,6 +28,7 @@ CHANNEL_KEYS = {
     "telegram_token": "notify_telegram_token",
     "telegram_chat": "notify_telegram_chat",
     "teams_webhook": "notify_teams_webhook",
+    "teams_default_conversation_id": "notify_teams_default_conversation_id",
     "dashboard_url": "notify_dashboard_url",
 }
 
@@ -48,6 +50,7 @@ PREF_KEYS = {
     "notify_show_link": "notify_show_link",
     "notify_evidence_chars": "notify_evidence_chars",
     "notify_footer": "notify_footer",
+    "notify_language": "notify_language",
 }
 SHOW_FIELDS = (
     "notify_show_when",
@@ -133,6 +136,15 @@ def normalize_alert_prefs(values: dict, strict: bool = True) -> dict:
                 raise ValueError("Footer note must be 240 characters or fewer")
             footer = footer[:240]
         cleaned["notify_footer"] = footer
+    if "notify_language" in values:
+        lang = str(values.get("notify_language") or "").strip().lower()
+        if lang in ("auto", "default", "web"):
+            lang = ""
+        if lang not in ("", "en", "id"):
+            if strict:
+                raise ValueError("Alert language must be English, Indonesian, or Follow web default")
+            lang = ""
+        cleaned["notify_language"] = lang
     return cleaned
 
 
@@ -147,6 +159,9 @@ def _stored_pref(field: str, raw: str):
     if field == "notify_min_severity":
         sev = str(raw or "HIGH").strip().upper()
         return sev if sev in SEVERITY_RANK else "HIGH"
+    if field == "notify_language":
+        lang = str(raw or "").strip().lower()
+        return lang if lang in ("en", "id") else ""
     if field in SHOW_FIELDS:
         return _as_bool(raw)
     return str(raw or "")
@@ -178,6 +193,9 @@ def save_channels(store: Store, settings: Settings, values: dict) -> list[str]:
                                  ("dashboard_url", "Dashboard address", r"https?://[^\s/]+\S*")):
         if values.get(name) and not re.fullmatch(pattern, values[name]):
             raise ValueError(f"{label} must be a full {'https' if name == 'teams_webhook' else 'http(s)'} address")
+    conv = values.get("teams_default_conversation_id") or ""
+    if conv and (len(conv) > 300 or re.search(r"\s", conv)):
+        raise ValueError("TEAMS_DEFAULT_CONVERSATION_ID must be one value without spaces (300 characters maximum)")
     current = with_channels(store, settings)
     changed = [f for f, v in values.items() if v != (getattr(current, f) or "")]
     for f in changed:
@@ -268,8 +286,9 @@ CATEGORY_LABELS = {
 }
 
 
-def category_label(category: str) -> str:
-    return CATEGORY_LABELS.get((category or "").lower(), (category or "Event").replace("_", " ").capitalize())
+def category_label(category: str, lang: str = "en") -> str:
+    label = CATEGORY_LABELS.get((category or "").lower(), (category or "Event").replace("_", " ").capitalize())
+    return i18n.translate_text(label, lang) if i18n.normalize_lang(lang) == "id" else label
 
 
 def _canon_category(category: str) -> str:
@@ -346,10 +365,28 @@ def _case_label(alert: dict) -> str:
     return f"#{case_id}" if case_id else ""
 
 
+def alert_language(settings: Settings) -> str:
+    chosen = str(getattr(settings, "notify_language", "") or "").strip().lower()
+    if chosen in ("en", "id"):
+        return chosen
+    return i18n.normalize_lang(getattr(settings, "default_language", "en"), "en")
+
+
+LABELS_ID = {
+    "Server": "Server", "Category": "Kategori", "Target": "Target", "When": "Waktu",
+    "Case": "Kasus", "Raised by": "Sumber",
+}
+SEVERITY_ID = {"CRITICAL": "Kritis", "HIGH": "Tinggi", "MEDIUM": "Sedang", "LOW": "Rendah", "ALERT": "Peringatan"}
+
+
 def headline(alert: dict, host: str) -> str:
     """One human sentence: '<Severity> · <what> on <server>'."""
     title = str(alert.get("title") or "New alert").strip()
     return f"{SEVERITY_WORD.get(str(alert.get('severity') or '').upper(), 'Alert')} · {title} on {host or alert.get('agent_id') or 'unknown host'}"
+
+
+def ilang(text: str, lang: str) -> str:
+    return i18n.translate_text(str(text or ""), lang) if i18n.normalize_lang(lang) == "id" else str(text or "")
 
 
 def alert_content(alert: dict, host: str, settings: Settings) -> dict:
@@ -358,37 +395,39 @@ def alert_content(alert: dict, host: str, settings: Settings) -> dict:
     Every field honours the saved alert preferences, so the preview and the real
     message always show the same selected facts.
     """
+    lang = alert_language(settings)
     severity = str(alert.get("severity") or "HIGH").upper()
-    severity_word = SEVERITY_WORD.get(severity, "Alert")
-    host_name = str(host or alert.get("agent_id") or "unknown host")
-    title = str(alert.get("title") or "New alert").strip()
-    category = category_label(alert.get("category") or "")
+    severity_word = SEVERITY_ID.get(severity, "Peringatan") if lang == "id" else SEVERITY_WORD.get(severity, "Alert")
+    host_name = str(host or alert.get("agent_id") or ("host tidak diketahui" if lang == "id" else "unknown host"))
+    title = ilang(str(alert.get("title") or ("Peringatan baru" if lang == "id" else "New alert")).strip(), lang)
+    category = category_label(alert.get("category") or "", lang)
     entity = str(alert.get("entity_id") or "").strip()
     when = _when(alert.get("ts"))
     case = _case_label(alert)
-    origin = str(alert.get("origin") or "").strip()
+    origin = ilang(str(alert.get("origin") or "").strip(), lang)
     if origin:
         extra = [x for x in (str(alert.get("rule_tags") or "").strip(), str(alert.get("rule_product") or "").strip()) if x]
         if extra:
             origin = " · ".join([origin] + extra)
-    description = str(alert.get("description") or "").strip()
+    description = ilang(str(alert.get("description") or "").strip(), lang)
     raw_all = str(alert.get("raw") or "").strip()
     ev_limit = int(getattr(settings, "notify_evidence_chars", 320) or 320)
     raw = _clip(raw_all, ev_limit) if raw_all else ""
-    steps = alert_steps(alert)[:3] if getattr(settings, "notify_show_steps", True) else []
+    steps = [ilang(step, lang) for step in alert_steps(alert)[:3]] if getattr(settings, "notify_show_steps", True) else []
     facts: list[dict] = []
+    labels = (lambda s: LABELS_ID.get(s, s)) if lang == "id" else (lambda s: s)
     if getattr(settings, "notify_show_server", True) and host_name:
-        facts.append({"key": "server", "label": "Server", "value": host_name, "code": True})
+        facts.append({"key": "server", "label": labels("Server"), "value": host_name, "code": True})
     if getattr(settings, "notify_show_category", True) and category:
-        facts.append({"key": "category", "label": "Category", "value": category, "code": False})
+        facts.append({"key": "category", "label": labels("Category"), "value": category, "code": False})
     if getattr(settings, "notify_show_target", True) and entity:
-        facts.append({"key": "target", "label": "Target", "value": entity, "code": True})
+        facts.append({"key": "target", "label": labels("Target"), "value": entity, "code": True})
     if getattr(settings, "notify_show_when", True) and when:
-        facts.append({"key": "when", "label": "When", "value": when, "code": False})
+        facts.append({"key": "when", "label": labels("When"), "value": when, "code": False})
     if getattr(settings, "notify_show_case", True) and case:
-        facts.append({"key": "case", "label": "Case", "value": case, "code": False})
+        facts.append({"key": "case", "label": labels("Case"), "value": case, "code": False})
     if getattr(settings, "notify_show_origin", True) and origin:
-        facts.append({"key": "origin", "label": "Raised by", "value": origin, "code": False})
+        facts.append({"key": "origin", "label": labels("Raised by"), "value": origin, "code": False})
     show_desc = getattr(settings, "notify_show_description", True) and bool(description)
     show_ev = getattr(settings, "notify_show_evidence", True) and bool(raw)
     link = alert_link(settings, alert) if getattr(settings, "notify_show_link", True) else ""
@@ -399,13 +438,16 @@ def alert_content(alert: dict, host: str, settings: Settings) -> dict:
         "description": description if show_desc else "", "evidence": raw if show_ev else "",
         "steps": steps, "facts": facts, "link": link, "footer": footer,
         "show_server": bool(getattr(settings, "notify_show_server", True)),
+        "lang": lang,
     }
 
 
 def format_alert_telegram(alert: dict, host: str, settings: Settings) -> str:
     """Telegram HTML message for one alert, designed for a quick decision."""
     c = alert_content(alert, host, settings)
-    head = f"<b>{c['severity']} ALERT</b>"
+    lang = c.get("lang", "en")
+    sev_label = (SEVERITY_ID.get(c["severity"], "PERINGATAN") if lang == "id" else c["severity"])
+    head = f"<b>{sev_label} {'PERINGATAN' if lang == 'id' else 'ALERT'}</b>"
     if c["show_server"] and c["host"]:
         head += f" · <code>{_esc(c['host'])}</code>"
     lines = [head, f"<b>{_esc(c['title'], 240)}</b>"]
@@ -416,14 +458,15 @@ def format_alert_telegram(alert: dict, host: str, settings: Settings) -> str:
             value = f"<code>{_esc(fact['value'], 180)}</code>" if fact["code"] else _esc(fact["value"], 240)
             lines.append(f"<b>{_esc(fact['label'])}</b> · {value}")
     if c["description"]:
-        lines += ["", "<b>WHAT HAPPENED</b>", _esc(c["description"], 900)]
+        lines += ["", "<b>APA YANG TERJADI</b>" if lang == "id" else "<b>WHAT HAPPENED</b>", _esc(c["description"], 900)]
     if c["evidence"]:
-        lines += ["", "<b>EVIDENCE</b>", f"<pre>{_esc(c['evidence'], 1000)}</pre>"]
+        lines += ["", "<b>BUKTI</b>" if lang == "id" else "<b>EVIDENCE</b>", f"<pre>{_esc(c['evidence'], 1000)}</pre>"]
     if c["steps"]:
-        lines += ["", "<b>WHAT TO CHECK</b>"]
+        lines += ["", "<b>YANG PERLU DIPERIKSA</b>" if lang == "id" else "<b>WHAT TO CHECK</b>"]
         lines += [f"{i}. {_esc(step, 220)}" for i, step in enumerate(c["steps"], 1)]
     if c["link"]:
-        lines += ["", f'<a href="{html.escape(c["link"], quote=True)}">Open alert in Alderson Fleet</a>']
+        label = "Buka peringatan di Alderson Fleet" if lang == "id" else "Open alert in Alderson Fleet"
+        lines += ["", f'<a href="{html.escape(c["link"], quote=True)}">{label}</a>']
     if c["footer"]:
         lines += ["", f"<i>{_esc(c['footer'], 240)}</i>"]
     return _clip_html("\n".join(lines)[:3900])
@@ -432,22 +475,24 @@ def format_alert_telegram(alert: dict, host: str, settings: Settings) -> str:
 def format_alert_text(alert: dict, host: str, settings: Settings) -> str:
     """Plain-text version of the same message (logs, e-mail bridges, tests)."""
     c = alert_content(alert, host, settings)
-    head = f"{c['severity']} ALERT · {c['title']}"
+    lang = c.get("lang", "en")
+    sev_label = (SEVERITY_ID.get(c["severity"], "Peringatan") if lang == "id" else c["severity"])
+    head = f"{sev_label} {'PERINGATAN' if lang == 'id' else 'ALERT'} · {c['title']}"
     if c["show_server"] and c["host"]:
-        head += f" on {c['host']}"
+        head += f" {'di' if lang == 'id' else 'on'} {c['host']}"
     lines = [head]
     facts = [f for f in c["facts"] if f["key"] != "server"]
     for fact in facts:
         lines.append(f"{fact['label']}: {fact['value']}")
     if c["description"]:
-        lines.append(f"What happened: {c['description']}")
+        lines.append(f"{'Apa yang terjadi' if lang == 'id' else 'What happened'}: {c['description']}")
     if c["evidence"]:
-        lines.append(f"Evidence: {c['evidence']}")
+        lines.append(f"{'Bukti' if lang == 'id' else 'Evidence'}: {c['evidence']}")
     if c["steps"]:
-        lines.append("What to check:")
+        lines.append("Yang perlu diperiksa:" if lang == "id" else "What to check:")
         lines += [f"{i}. {step}" for i, step in enumerate(c["steps"], 1)]
     if c["link"]:
-        lines.append(f"Open: {c['link']}")
+        lines.append(f"{'Buka' if lang == 'id' else 'Open'}: {c['link']}")
     if c["footer"]:
         lines.append(c["footer"])
     return "\n".join(lines)
@@ -460,13 +505,14 @@ def _severity_color(severity: str) -> str:
 def build_teams_card(alert: dict, host: str, settings: Settings) -> dict:
     """Adaptive Card payload for a Microsoft Teams Incoming Webhook."""
     c = alert_content(alert, host, settings)
+    lang = c.get("lang", "en")
     body: list[dict] = [
         {
-            "type": "TextBlock", "text": "ALDERSON FLEET · SECURITY ALERT",
+            "type": "TextBlock", "text": "ALDERSON FLEET · PERINGATAN KEAMANAN" if lang == "id" else "ALDERSON FLEET · SECURITY ALERT",
             "size": "Small", "weight": "Bolder", "fontType": "Monospace", "color": "Accent", "wrap": True,
         },
         {
-            "type": "TextBlock", "text": f"{c['severity_word']} alert",
+            "type": "TextBlock", "text": f"Peringatan {c['severity_word']}" if lang == "id" else f"{c['severity_word']} alert",
             "size": "Small", "weight": "Bolder", "fontType": "Monospace",
             "color": _severity_color(c["severity"]), "spacing": "Small", "wrap": True,
         },
@@ -482,7 +528,7 @@ def build_teams_card(alert: dict, host: str, settings: Settings) -> dict:
         })
     if c["description"]:
         body.append({
-            "type": "TextBlock", "text": "WHAT HAPPENED", "size": "Small",
+            "type": "TextBlock", "text": "APA YANG TERJADI" if lang == "id" else "WHAT HAPPENED", "size": "Small",
             "weight": "Bolder", "fontType": "Monospace", "spacing": "Medium", "wrap": True,
         })
         body.append({
@@ -492,7 +538,7 @@ def build_teams_card(alert: dict, host: str, settings: Settings) -> dict:
     if c["evidence"]:
         body += [
             {
-                "type": "TextBlock", "text": "EVIDENCE", "size": "Small", "weight": "Bolder",
+                "type": "TextBlock", "text": "BUKTI" if lang == "id" else "EVIDENCE", "size": "Small", "weight": "Bolder",
                 "fontType": "Monospace", "spacing": "Medium", "wrap": True,
             },
             {
@@ -507,7 +553,7 @@ def build_teams_card(alert: dict, host: str, settings: Settings) -> dict:
     if c["steps"]:
         body += [
             {
-                "type": "TextBlock", "text": "WHAT TO CHECK", "size": "Small", "weight": "Bolder",
+                "type": "TextBlock", "text": "YANG PERLU DIPERIKSA" if lang == "id" else "WHAT TO CHECK", "size": "Small", "weight": "Bolder",
                 "fontType": "Monospace", "spacing": "Medium", "wrap": True,
             },
             {
@@ -528,21 +574,28 @@ def build_teams_card(alert: dict, host: str, settings: Settings) -> dict:
         "body": body,
     }
     if c["link"]:
-        card["actions"] = [{"type": "Action.OpenUrl", "title": "Open alert in Alderson Fleet", "url": c["link"]}]
-    return {
+        card["actions"] = [{"type": "Action.OpenUrl",
+                            "title": "Buka peringatan di Alderson Fleet" if lang == "id" else "Open alert in Alderson Fleet",
+                            "url": c["link"]}]
+    payload = {
         "type": "message",
         "attachments": [
             {"contentType": "application/vnd.microsoft.card.adaptive", "content": card}
         ],
     }
+    conv_id = str(getattr(settings, "teams_default_conversation_id", "") or "").strip()
+    if conv_id:
+        payload["conversationId"] = conv_id
+    return payload
 
 
 def render_teams_preview_html(alert: dict, host: str, settings: Settings) -> str:
     """HTML mock of the same Adaptive Card content for the Settings preview pane."""
     c = alert_content(alert, host, settings)
+    lang = c.get("lang", "en")
     sev = c["severity"].lower()
     parts = [
-        '<div class="team-kicker">ALDERSON FLEET · SECURITY ALERT</div>',
+        '<div class="team-kicker">' + ('ALDERSON FLEET · PERINGATAN KEAMANAN' if lang == 'id' else 'ALDERSON FLEET · SECURITY ALERT') + '</div>',
         f'<div class="team-alert"><span class="sev-chip {sev}">{html.escape(c["severity"])}</span>'
         f'<span class="team-title">{html.escape(c["title"])}</span></div>',
     ]
@@ -553,17 +606,17 @@ def render_teams_preview_html(alert: dict, host: str, settings: Settings) -> str
                          f'{"<code>" + html.escape(fact["value"]) + "</code>" if fact["code"] else html.escape(fact["value"])}</dd>')
         parts.append("</dl>")
     if c["description"]:
-        parts.append(f'<div class="team-label">WHAT HAPPENED</div><p class="team-desc">{html.escape(c["description"])}</p>')
+        parts.append(f'<div class="team-label">{"APA YANG TERJADI" if lang == "id" else "WHAT HAPPENED"}</div><p class="team-desc">{html.escape(c["description"])}</p>')
     if c["evidence"]:
-        parts.append(f'<div class="team-label">EVIDENCE</div><pre class="team-evidence">{html.escape(c["evidence"])}</pre>')
+        parts.append(f'<div class="team-label">{"BUKTI" if lang == "id" else "EVIDENCE"}</div><pre class="team-evidence">{html.escape(c["evidence"])}</pre>')
     if c["steps"]:
-        parts.append('<div class="team-label">WHAT TO CHECK</div><ol class="team-steps">'
+        parts.append(f'<div class="team-label">{"YANG PERLU DIPERIKSA" if lang == "id" else "WHAT TO CHECK"}</div><ol class="team-steps">'
                      + "".join(f"<li>{html.escape(step)}</li>" for step in c["steps"]) + "</ol>")
     if c["footer"]:
         parts.append(f'<div class="team-footer">{html.escape(c["footer"])}</div>')
     if c["link"]:
         parts.append(f'<div class="team-actions"><a class="team-btn" href="{html.escape(c["link"], quote=True)}" '
-                     f'target="_blank" rel="noopener">Open alert in Alderson Fleet</a></div>')
+                     f'target="_blank" rel="noopener">{"Buka peringatan di Alderson Fleet" if lang == "id" else "Open alert in Alderson Fleet"}</a></div>')
     return "".join(parts)
 
 
@@ -725,9 +778,16 @@ def build_digest_teams_card(text: str, settings: Settings) -> dict:
         "body": body,
     }
     base = (settings.dashboard_url or "").rstrip("/")
+    lang = alert_language(settings)
     if base:
-        card["actions"] = [{"type": "Action.OpenUrl", "title": "Open Alderson Fleet", "url": base}]
-    return {"type": "message", "attachments": [{"contentType": "application/vnd.microsoft.card.adaptive", "content": card}]}
+        card["actions"] = [{"type": "Action.OpenUrl",
+                            "title": "Buka Alderson Fleet" if lang == "id" else "Open Alderson Fleet",
+                            "url": base}]
+    payload = {"type": "message", "attachments": [{"contentType": "application/vnd.microsoft.card.adaptive", "content": card}]}
+    conv_id = str(getattr(settings, "teams_default_conversation_id", "") or "").strip()
+    if conv_id:
+        payload["conversationId"] = conv_id
+    return payload
 
 
 def notify_digest(settings: Settings, text: str, subject: str = "Alderson Fleet · daily digest") -> dict:

@@ -21,6 +21,7 @@ from fastapi.staticfiles import StaticFiles
 
 from ..config import Settings
 from ..common import redact
+from .. import i18n
 from ..store import Store, get_store, ts_to_dt, utcnow
 from ..version import __version__
 from . import agents as agent_svc
@@ -90,7 +91,13 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
         if value is None:
             return "-"
         if hasattr(value, "strftime"):
-            return value.strftime("%d %b %Y, %H:%M UTC")
+            text = value.strftime("%d %b %Y, %H:%M UTC")
+            if i18n.current_lang.get() == "id":
+                text = (text.replace("Jan", "Jan").replace("Feb", "Feb").replace("Mar", "Mar")
+                        .replace("Apr", "Apr").replace("May", "Mei").replace("Jun", "Jun")
+                        .replace("Jul", "Jul").replace("Aug", "Agu").replace("Sep", "Sep")
+                        .replace("Oct", "Okt").replace("Nov", "Nov").replace("Dec", "Des"))
+            return text
         return str(value)
 
     def _fmt_ago(value):
@@ -102,6 +109,14 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
             return str(value)
         if delta < 0:
             delta = 0
+        if i18n.current_lang.get() == "id":
+            if delta < 60:
+                return f"{int(delta)} detik lalu"
+            if delta < 3600:
+                return f"{int(delta / 60)} menit lalu"
+            if delta < 86400:
+                return f"{int(delta / 3600)} jam lalu"
+            return f"{int(delta / 86400)} hari lalu"
         if delta < 60:
             return f"{int(delta)}s ago"
         if delta < 3600:
@@ -121,7 +136,10 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
     from .notify import SEVERITY_WORD, category_label
 
     def _sev_word(value):
-        return SEVERITY_WORD.get(str(value or "").upper(), str(value or ""))
+        key = str(value or "").upper()
+        if i18n.current_lang.get() == "id":
+            return {"CRITICAL": "Kritis", "HIGH": "Tinggi", "MEDIUM": "Sedang", "LOW": "Rendah"}.get(key, key)
+        return SEVERITY_WORD.get(key, str(value or ""))
 
     def _fmt_num(value):
         try:
@@ -130,14 +148,17 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
             return str(value or "")
 
     templates.env.filters["ts"] = _fmt_ts
-    templates.env.filters["origin"] = alert_svc.origin
+    templates.env.filters["origin"] = lambda a: i18n.translate_text(alert_svc.origin(a), i18n.current_lang.get())
     templates.env.filters["ago"] = _fmt_ago
     templates.env.filters["sev_word"] = _sev_word
-    templates.env.filters["cat_label"] = category_label
+    templates.env.filters["cat_label"] = lambda c: category_label(c, i18n.current_lang.get())
     templates.env.filters["num"] = _fmt_num
-    templates.env.filters["res_word"] = lambda v: {
-        "pass": "pass", "fail": "fail", "not_verified": "waiting", "not_applicable": "n/a",
-    }.get(str(v), str(v))
+    templates.env.filters["res_word"] = lambda v: (
+        {"pass": "lulus", "fail": "gagal", "not_verified": "menunggu", "not_applicable": "tidak berlaku"}.get(
+            str(v), {"waiting": "menunggu", "n/a": "tidak berlaku", "pass": "lulus", "fail": "gagal"}.get(str(v), str(v)))
+        if i18n.current_lang.get() == "id" else
+        {"pass": "pass", "fail": "fail", "not_verified": "waiting", "not_applicable": "n/a"}.get(str(v), str(v))
+    )
     templates.env.filters["fw_short"] = lambda t: str(t).replace(" Annex A", "").replace(":2022", "").strip()
     templates.env.filters["surface_label"] = lambda v: {
         "vuln_scan": "Vulnerable software", "sca": "Configuration checks", "fim": "File changes",
@@ -360,10 +381,34 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
             raise HTTPException(status_code=400, detail=str(exc))
 
     # ------------------------------------------------------------------ operator auth
+    LANG_COOKIE = "alfleet_lang"
+
+    def request_language(request: Request) -> str:
+        cookie = request.cookies.get(LANG_COOKIE)
+        if cookie:
+            return i18n.normalize_lang(cookie, settings.default_language)
+        return i18n.normalize_lang(settings.default_language, "en")
+
+    @app.get("/language/{lang}")
+    def set_language(request: Request, lang: str, next: str = "/"):
+        chosen = i18n.normalize_lang(lang, settings.default_language)
+        target = next if next.startswith("/") and not next.startswith("//") else "/fleet"
+        resp = RedirectResponse(target, status_code=303)
+        resp.set_cookie(LANG_COOKIE, chosen, max_age=31536000, httponly=True, samesite="lax", secure=settings.cookie_secure)
+        return resp
+
     @app.get("/login", response_class=HTMLResponse)
     def login_page(request: Request, next: str = "/fleet"):
         pre = security.token(16)
-        resp = templates.TemplateResponse(request, "login.html", {"error": request.query_params.get("e", ""), "next": next, "precsrf": pre, "version": __version__})
+        lang = request_language(request)
+        i18n.current_lang.set(lang)
+        resp = templates.TemplateResponse(request, "login.html", {
+            "error": request.query_params.get("e", ""), "next": next, "precsrf": pre, "version": __version__,
+            "lang": lang, "next_path": "/login",
+        })
+        if lang == "id":
+            body = i18n.localize_html(resp.body.decode("utf-8"), "id")
+            resp = HTMLResponse(content=body, status_code=resp.status_code)
         resp.set_cookie("alfleet_precsrf", pre, max_age=600, httponly=True, samesite="lax", secure=settings.cookie_secure)
         return resp
 
@@ -398,6 +443,9 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
     # ------------------------------------------------------------------ pages
     def page(request: Request, name: str, ctx: dict, status_code: int = 200) -> HTMLResponse:
         user = require_page_user(request)
+        lang = request_language(request)
+        i18n.current_lang.set(lang)
+        next_path = request.url.path + (("?" + request.url.query) if request.url.query else "")
         base = {
             "user": user,
             "csrf": user["csrf_token"],
@@ -407,6 +455,9 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
             "error": request.query_params.get("error", ""),
             "path": request.url.path,
             "today": utcnow().strftime("%A, %d %B %Y"),
+            "lang": lang,
+            "next_path": next_path,
+            "notify_language": notify.with_channels(store, settings).notify_language,
             "ai_on": str(store.get_meta("ai_enabled", "0") or "0").lower() in ("1", "true", "yes", "on"),
             "nav_open_high": int(store.scalar(
                 "SELECT count(*) FROM alerts WHERE status = 'new' AND severity IN ('CRITICAL', 'HIGH')") or 0),
@@ -416,7 +467,15 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
             "report_templates": report_svc.TEMPLATE_OPTIONS,
         }
         base.update(ctx)
-        return templates.TemplateResponse(request, name, base, status_code=status_code)
+        resp = templates.TemplateResponse(request, name, base, status_code=status_code)
+        if lang == "id":
+            body = i18n.localize_html(resp.body.decode("utf-8"), "id")
+            out = HTMLResponse(content=body, status_code=status_code)
+            for key, value in resp.headers.items():
+                if key.lower() not in ("content-length", "content-type"):
+                    out.headers[key] = value
+            return out
+        return resp
 
     @app.get("/", response_class=HTMLResponse)
     def root(request: Request):
@@ -662,6 +721,11 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
             },
         )
 
+    @app.get("/guide", response_class=HTMLResponse)
+    def guide_page(request: Request):
+        require_page_user(request)
+        return page(request, "guide.html", {})
+
     @app.get("/changelog", response_class=HTMLResponse)
     def changelog_page(request: Request):
         require_page_user(request)
@@ -758,7 +822,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
             params += [f"%{q}%"] * 4
         return (("WHERE " + " AND ".join(where)) if where else ""), tuple(params)
 
-    def _alert_export_rows(status: str, severity: str, category: str, agent: str, q: str):
+    def _alert_export_rows(status: str, severity: str, category: str, agent: str, q: str, lang: str = "en"):
         clause, params = _alert_filter_clause(status, severity, category, agent, q)
         rows = store.query(
             f"SELECT a.id, a.ts, a.severity, a.status, a.category, a.agent_id, ag.host, a.title, "
@@ -767,7 +831,9 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
             params,
         )
         for row in rows:
-            row["category_label"] = notify.category_label(row.get("category") or "")
+            row["category_label"] = notify.category_label(row.get("category") or "", lang)
+            row["title"] = i18n.translate_text(row.get("title") or "", lang)
+            row["description"] = i18n.translate_text(row.get("description") or "", lang)
             row["evidence"] = row.get("raw") or row.get("syntax_evidence") or row.get("description") or ""
         return rows
 
@@ -816,7 +882,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
                           q: str = "", template: str = "audit", title: str = "", subtitle: str = "",
                           prepared_by: str = "", footer: str = ""):
         user = require_page_user(request)
-        rows = report_svc.alert_export_rows(_alert_export_rows(status, severity, category, agent, q))
+        rows = report_svc.alert_export_rows(_alert_export_rows(status, severity, category, agent, q, request_language(request)))
         columns = report_svc.alert_columns("audit")
         payload = report_svc._csv_bytes(rows, columns)
         tpl = report_svc.resolve_template(template, default_title="Alert report", default_subtitle="Filtered alert export",
@@ -832,7 +898,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
                           q: str = "", template: str = "audit", title: str = "", subtitle: str = "",
                           prepared_by: str = "", footer: str = "", accent: str = ""):
         user = require_page_user(request)
-        raw_rows = _alert_export_rows(status, severity, category, agent, q)
+        raw_rows = _alert_export_rows(status, severity, category, agent, q, request_language(request))
         rows = report_svc.alert_export_rows(raw_rows)
         tpl = report_svc.resolve_template(template, default_title="Alert report",
                                           default_subtitle="Filtered alert export from Alderson Fleet",
@@ -858,7 +924,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
                            q: str = "", template: str = "audit", title: str = "", subtitle: str = "",
                            prepared_by: str = "", footer: str = "", accent: str = ""):
         user = require_page_user(request)
-        rows = report_svc.alert_export_rows(_alert_export_rows(status, severity, category, agent, q))
+        rows = report_svc.alert_export_rows(_alert_export_rows(status, severity, category, agent, q, request_language(request)))
         tpl = report_svc.resolve_template(template, default_title="Alert report",
                                           default_subtitle="Filtered alert export from Alderson Fleet",
                                           title=title, subtitle=subtitle, prepared_by=prepared_by, footer=footer, accent=accent)
@@ -1467,7 +1533,8 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
 
     @app.post("/settings/channels")
     def settings_channels(request: Request, action: str = Form("save"), telegram_token: str = Form(""),
-                          telegram_chat: str = Form(""), teams_webhook: str = Form(""), dashboard_url: str = Form(""),
+                          telegram_chat: str = Form(""), teams_webhook: str = Form(""),
+                          teams_default_conversation_id: str = Form(""), dashboard_url: str = Form(""),
                           csrf: str = Form("")):
         user = require_page_user(request)
         check_csrf(request, user, csrf)
@@ -1479,9 +1546,10 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
         if action == "off_telegram":
             values = {"telegram_token": "", "telegram_chat": ""}
         elif action == "off_teams":
-            values = {"teams_webhook": ""}
+            values = {"teams_webhook": "", "teams_default_conversation_id": ""}
         else:
-            values = {"telegram_chat": telegram_chat, "dashboard_url": dashboard_url}
+            values = {"telegram_chat": telegram_chat, "dashboard_url": dashboard_url,
+                      "teams_default_conversation_id": teams_default_conversation_id}
             # secrets are never sent back to the browser, so an empty field means "keep"
             values |= {k: v for k, v in (("telegram_token", telegram_token), ("teams_webhook", teams_webhook)) if v.strip()}
         try:
@@ -1502,7 +1570,8 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
             results["Teams"] = notify.send_teams(active, notify.build_teams_card(sample, "web-gateway-01", active))
         if not results:
             return back("error", "Nothing to test: fill in the Telegram token and chat id, or the Teams webhook")
-        text = " · ".join(f"{name}: {err or 'sent'}" for name, err in results.items())
+        sent_word = "terkirim" if request_language(request) == "id" else "sent"
+        text = " · ".join(f"{name}: {err or sent_word}" for name, err in results.items())
         return back("error" if any(results.values()) else "notice", text)
 
     @app.get("/settings/alert-preview")
@@ -1547,6 +1616,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
             "notify_categories": [] if all_categories else cats,
             "notify_evidence_chars": str(form.get("notify_evidence_chars") or "320"),
             "notify_footer": str(form.get("notify_footer") or ""),
+            "notify_language": str(form.get("notify_language") or ""),
         }
         for field in notify.SHOW_FIELDS:
             values[field] = checked_true(field)
@@ -1568,7 +1638,8 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
             results["Teams"] = notify.send_teams(active, notify.build_teams_card(sample, "web-gateway-01", active))
         if not results:
             return back("error", "Nothing to test: configure Telegram or Teams above")
-        text = " · ".join(f"{name}: {err or 'sent'}" for name, err in results.items())
+        sent_word = "terkirim" if request_language(request) == "id" else "sent"
+        text = " · ".join(f"{name}: {err or sent_word}" for name, err in results.items())
         return back("error" if any(results.values()) else "notice", text)
 
     @app.post("/settings/digest")

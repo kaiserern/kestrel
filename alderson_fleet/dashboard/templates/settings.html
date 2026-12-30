@@ -168,8 +168,12 @@
     <input class="input" id="tg-token" name="telegram_token" type="password" autocomplete="new-password" placeholder="{{ 'saved, leave empty to keep it' if settings.telegram_token else '123456789:AA... from @BotFather' }}">
     <label class="field-label" for="tg-chat">Telegram chat id</label>
     <input class="input" id="tg-chat" name="telegram_chat" value="{{ settings.telegram_chat }}" placeholder="-1001234567890">
-    <label class="field-label" for="teams-hook">Microsoft Teams webhook URL</label>
+    <label class="field-label" for="teams-hook">TEAMS_WEBHOOK_URL</label>
     <input class="input" id="teams-hook" name="teams_webhook" type="password" autocomplete="new-password" placeholder="{{ 'saved, leave empty to keep it' if settings.teams_webhook else 'https://...' }}">
+    <p class="hint field-hint">Microsoft Teams webhook URL from <span class="mono">TEAMS_WEBHOOK_URL</span> in your Teams/flow environment. <a class="text-link" href="/guide#teams">Open the guide</a></p>
+    <label class="field-label" for="teams-conv">TEAMS_DEFAULT_CONVERSATION_ID</label>
+    <input class="input" id="teams-conv" name="teams_default_conversation_id" value="{{ settings.teams_default_conversation_id }}" autocomplete="off" placeholder="19:...@thread.tacv2 (optional)">
+    <p class="hint field-hint">Optional; sent as <span class="mono">conversationId</span> in the Teams webhook payload for gateways that route by conversation.</p>
     <label class="field-label" for="dash-url">Dashboard address, used for the link in each message</label>
     <input class="input" id="dash-url" name="dashboard_url" type="url" value="{{ settings.dashboard_url }}" placeholder="https://10.0.0.5:8443">
     <div class="inline-form wrap">
@@ -231,6 +235,15 @@
             {% endfor %}
           </select>
         </div>
+        <div class="pref-row">
+          <label class="field-label" for="pref-language">Alert language</label>
+          <select class="input input-sm" id="pref-language" name="notify_language">
+            <option value="" {% if not settings.notify_language %}selected{% endif %}>Follow web default</option>
+            <option value="id" {% if settings.notify_language == 'id' %}selected{% endif %}>Indonesian</option>
+            <option value="en" {% if settings.notify_language == 'en' %}selected{% endif %}>English</option>
+          </select>
+        </div>
+        <p class="hint">Titles, descriptions and check steps in alerts, Telegram/Teams messages and exports use this language. Raw log evidence is never altered.</p>
         <label class="field-label" for="pref-footer">Footer note (optional, 240 characters)</label>
         <input class="input" id="pref-footer" name="notify_footer" value="{{ settings.notify_footer }}" maxlength="240" placeholder="e.g. Contact the on-call analyst at ext. 120">
       </div>

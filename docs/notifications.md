@@ -192,3 +192,8 @@ alderson-fleet manager digest --send    # print + push to every configured chann
 | too many messages | raise the minimum severity in Alert design and preview (or `ALDFLEET_NOTIFY_MIN_SEVERITY`) or `cooldown_sec` |
 | `test-notify` returns `false` for e-mail | SMTP host/port wrong, STARTTLS/SSL mismatch, wrong password file, or the relay refuses `ALDFLEET_SMTP_FROM` |
 | digest not arriving | Settings → Automation and alerts: digest enabled, time passed on the server clock, a channel configured; on a multi-manager setup only the leader sends it (check `leader` on the Managers section) |
+
+
+### Microsoft Teams environment fields
+
+Settings → Automation exposes the same two names used in a Teams/flow environment: `TEAMS_WEBHOOK_URL` and `TEAMS_DEFAULT_CONVERSATION_ID`. The manager also reads `ALDFLEET_TEAMS_WEBHOOK` / `ALDFLEET_TEAMS_DEFAULT_CONVERSATION_ID` (and the un-prefixed `TEAMS_*` names) when starting. The conversation ID is optional for a standard incoming webhook; when present it is included as `conversationId` in the JSON payload so a gateway can route by conversation. The webhook URL remains a secret and is never rendered back. The in-app **Guide → Teams** section shows these steps.

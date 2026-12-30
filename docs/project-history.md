@@ -509,3 +509,11 @@ each CTI snapshot refresh.
 - Replaced the two simple export bars with a photographic-quality report dashboard rendered with matplotlib and the product font: compliance gets a four-panel board (status donut, evidence results, per-server stacked bars, top controls) and alerts gets a six-panel board (severity/status donuts, activity trend, top categories, servers and titles).
 - Excel compliance exports add four native charts backed by a visible Report data sheet; Word embeds the same dashboard at page-safe width; chart typography and PDF evidence column widths were enlarged/adjusted for print.
 - Added matplotlib to runtime requirements; tests assert the multi-chart workbook and embedded Word image.
+
+### v0.16.0 — Teams env fields, Guide, EN/ID UI and Indonesian alerts
+
+- Settings webhook form now uses `TEAMS_WEBHOOK_URL` and `TEAMS_DEFAULT_CONVERSATION_ID` labels and stores the conversation ID; both names are accepted from the environment and the conversation ID is forwarded as `conversationId` in Teams payloads. Telegram is unchanged.
+- Added a bilingual Guide page (sidebar System → Guide/Panduan) covering server onboarding, Teams webhook, Telegram, alert actions, exports and language controls.
+- Added an EN/ID switch in the top bar/login; server-side HTML localization covers the app shell, pages, settings, alerts, compliance and the guide, while logs and evidence remain verbatim.
+- Alert content (dashboard and Telegram/Teams previews/notifications) is translated into clear Indonesian via a bounded phrase/pattern layer; Settings adds an Alert language selector (follow web default / EN / ID). This deployment defaults to Indonesian (`ALDFLEET_DEFAULT_LANGUAGE=id`).
+- Added regression tests for Teams env fields, conversationId payloads, Guide and language switching, and Indonesian alert text.

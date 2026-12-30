@@ -1,0 +1,111 @@
+{% extends "base.html" %}
+{% block title %}{{ 'Panduan · Alderson Fleet' if lang == 'id' else 'Guide · Alderson Fleet' }}{% endblock %}
+{% block module %}{{ 'Panduan' if lang == 'id' else 'Guide' }}{% endblock %}
+{% block heading %}{{ 'Panduan' if lang == 'id' else 'Guide' }}{% endblock %}
+{% block note %}<p class="page-sub">{{ 'Langkah singkat menyiapkan kanal peringatan, membaca alert, mengekspor laporan, dan mengganti bahasa.' if lang == 'id' else 'Short steps for setting up alert channels, reading alerts, exporting reports, and switching language.' }}</p>{% endblock %}
+
+{% block content %}
+{% if lang == 'id' %}
+<section class="ap-panel guide-panel" aria-label="Panduan cepat">
+  <div class="guide-grid">
+    <article class="guide-card"><span class="guide-step">01</span><h2>Hubungkan server</h2><p>Buka <a href="/settings">Pengaturan</a> → <b>Hubungkan server</b>, buat token sekali pakai, lalu jalankan perintah installer di VM. Server muncul di menu <a href="/agents">Server</a> dalam satu menit.</p></article>
+    <article class="guide-card"><span class="guide-step">02</span><h2>Atur peringatan</h2><p>Isi Telegram atau Microsoft Teams di <a href="/settings#automation">Pengaturan → Otomasi dan peringatan</a>. Tekan <b>Simpan dan kirim uji</b> untuk memastikan pesan benar-benar masuk.</p></article>
+    <article class="guide-card"><span class="guide-step">03</span><h2>Baca peringatan</h2><p>Menu <a href="/alerts">Peringatan</a> punya submenu kategori. Buka salah satu peringatan untuk melihat bukti, alasan pemicu, dan langkah yang perlu diperiksa.</p></article>
+    <article class="guide-card"><span class="guide-step">04</span><h2>Ekspor laporan</h2><p>Di halaman Peringatan dan Kepatuhan ada panel <b>Ekspor laporan</b>: PDF, Word, Excel (kepatuhan), atau CSV, dengan grafik dan pilihan template laporan.</p></article>
+  </div>
+</section>
+
+<section class="ap-panel guide-panel" id="teams" aria-label="Menyiapkan Microsoft Teams">
+  <div class="ap-panel-head"><div><h2 class="ap-panel-title">Menyiapkan webhook Microsoft Teams</h2><p class="ap-panel-sub">Gunakan dua nilai yang sama seperti konfigurasi environment tim Anda.</p></div><span class="mono small muted">TEAMS_WEBHOOK_URL · TEAMS_DEFAULT_CONVERSATION_ID</span></div>
+  <ol class="guide-steps">
+    <li><b>Ambil alamat webhook.</b> Dari Teams Workflow/incoming webhook atau file environment tim, ambil nilai <code>TEAMS_WEBHOOK_URL</code> (bagian setelah tanda <code>=</code>, biasanya diawali <code>https://</code>).</li>
+    <li><b>Isi URL.</b> Buka <a href="/settings#automation">Pengaturan → Otomasi dan peringatan</a> → bagian kanal, tempel ke field <code>TEAMS_WEBHOOK_URL</code>.</li>
+    <li><b>Isi conversation ID.</b> Salin nilai <code>TEAMS_DEFAULT_CONVERSATION_ID</code> ke field dengan nama yang sama. Nilai ini opsional untuk incoming webhook biasa; jika diisi, Alderson Fleet menyertakannya sebagai <code>conversationId</code> pada payload webhook. Kosongkan jika gateway Teams Anda tidak membutuhkannya.</li>
+    <li><b>Alamat dashboard.</b> Isi <b>Alamat dashboard</b> dengan URL web ini agar tautan “Buka peringatan” di setiap pesan mengarah ke halaman yang benar.</li>
+    <li><b>Uji.</b> Tekan <b>Simpan dan kirim uji</b>. Pesan uji memakai contoh peringatan dan tidak mengirim data asli.</li>
+  </ol>
+  <div class="guide-code"><span class="guide-code-label">Contoh nama variabel di environment</span><pre>#TEAMS_WEBHOOK_URL=
+#TEAMS_DEFAULT_CONVERSATION_ID=</pre></div>
+  <p class="hint">Token dan URL webhook disimpan di database manager dan tidak pernah ditampilkan lagi setelah disimpan. Jangan menempelkan nilai rahasia ke tiket, chat publik, atau dokumen yang dibagikan.</p>
+</section>
+
+<section class="ap-panel guide-panel" id="telegram" aria-label="Menyiapkan Telegram">
+  <div class="ap-panel-head"><div><h2 class="ap-panel-title">Menyiapkan Telegram</h2><p class="ap-panel-sub">Telegram tetap memakai token bot dan ID chat seperti sebelumnya.</p></div></div>
+  <ol class="guide-steps">
+    <li>Buat bot di <b>@BotFather</b>, lalu salin token (formatnya <code>123456789:AA...</code>) ke field <b>Token bot Telegram</b>.</li>
+    <li>Isi <b>ID chat Telegram</b>: angka untuk chat/grup (grup biasanya diawali <code>-</code>) atau <code>@namakanal</code>.</li>
+    <li>Simpan, lalu tekan <b>Simpan dan kirim uji</b>.</li>
+  </ol>
+</section>
+
+<section class="ap-panel guide-panel" id="language" aria-label="Bahasa web dan peringatan">
+  <div class="ap-panel-head"><div><h2 class="ap-panel-title">Bahasa web dan isi peringatan</h2><p class="ap-panel-sub">Pilih EN atau ID di bilah atas. Pilihan disimpan di browser ini.</p></div></div>
+  <ul class="guide-list">
+    <li><b>Bahasa tampilan:</b> tombol <b>EN / ID</b> di kanan atas mengganti menu, label, panduan, dan halaman dashboard.</li>
+    <li><b>Bahasa peringatan:</b> di <a href="/settings#alert-design">Pengaturan → Desain peringatan</a>, pilih <b>Bahasa peringatan</b>. Default “Ikuti default web” memakai bahasa default manager; pada deployment ini defaultnya Indonesia.</li>
+    <li><b>Isi pesan:</b> judul, penjelasan, langkah pemeriksaan, dan label Telegram/Teams ditampilkan dalam bahasa Indonesia yang sederhana. Baris log mentah (bukti) tetap ditampilkan apa adanya agar bisa dicocokkan dengan log server.</li>
+  </ul>
+</section>
+
+<section class="ap-panel guide-panel" aria-label="Arti status dan tindakan">
+  <div class="ap-panel-head"><div><h2 class="ap-panel-title">Arti status dan tindakan</h2><p class="ap-panel-sub">Supaya keputusan tim konsisten.</p></div></div>
+  <div class="guide-term-grid">
+    <div><b>Akui</b><span>Sudah dilihat dan sedang ditangani; peringatan tetap muncul sampai diselesaikan.</span></div>
+    <div><b>Selesaikan</b><span>Masalah sudah ditangani atau perubahan sudah dikonfirmasi.</span></div>
+    <div><b>Bukan ancaman</b><span>Aktivitas sah atau alarm palsu; tidak dihitung sebagai temuan aktif.</span></div>
+    <div><b>Kasus</b><span>Peringatan dengan server, kategori, dan target yang sama dikelompokkan agar tidak dikerjakan berulang.</span></div>
+  </div>
+</section>
+{% else %}
+<section class="ap-panel guide-panel" aria-label="Quick guide">
+  <div class="guide-grid">
+    <article class="guide-card"><span class="guide-step">01</span><h2>Connect a server</h2><p>Open <a href="/settings">Settings</a> → <b>Connect a server</b>, create a one-time token, then run the installer on the VM. The server appears under <a href="/agents">Servers</a> within a minute.</p></article>
+    <article class="guide-card"><span class="guide-step">02</span><h2>Configure alerts</h2><p>Fill in Telegram or Microsoft Teams under <a href="/settings#automation">Settings → Automation and alerts</a>. Press <b>Save and send a test</b> to confirm delivery.</p></article>
+    <article class="guide-card"><span class="guide-step">03</span><h2>Read alerts</h2><p>The <a href="/alerts">Alerts</a> menu has category submenus. Open an alert to read the evidence, why it fired, and what to check next.</p></article>
+    <article class="guide-card"><span class="guide-step">04</span><h2>Export reports</h2><p>Alerts and Compliance have an <b>Export report</b> panel: PDF, Word, Excel (compliance) or CSV, with charts and report templates.</p></article>
+  </div>
+</section>
+
+<section class="ap-panel guide-panel" id="teams" aria-label="Setting up Microsoft Teams">
+  <div class="ap-panel-head"><div><h2 class="ap-panel-title">Set up the Microsoft Teams webhook</h2><p class="ap-panel-sub">Use the two values from your team's environment configuration.</p></div><span class="mono small muted">TEAMS_WEBHOOK_URL · TEAMS_DEFAULT_CONVERSATION_ID</span></div>
+  <ol class="guide-steps">
+    <li><b>Copy the webhook URL.</b> From the Teams Workflow/incoming webhook or the team environment file, copy the value of <code>TEAMS_WEBHOOK_URL</code> (the part after <code>=</code>, usually starting with <code>https://</code>).</li>
+    <li><b>Fill the URL.</b> Open <a href="/settings#automation">Settings → Automation and alerts</a> → channel section and paste it into the <code>TEAMS_WEBHOOK_URL</code> field.</li>
+    <li><b>Fill the conversation ID.</b> Copy the value of <code>TEAMS_DEFAULT_CONVERSATION_ID</code> into the field with the same name. It is optional for a standard incoming webhook; when set, Alderson Fleet sends it as <code>conversationId</code> in the webhook JSON for gateways that route by conversation. Leave it empty if your Teams gateway does not need it.</li>
+    <li><b>Dashboard address.</b> Fill <b>Dashboard address</b> with this web URL so the “Open alert” link in each message points to the right page.</li>
+    <li><b>Test.</b> Press <b>Save and send a test</b>. The test uses a fixed sample alert and never sends real data.</li>
+  </ol>
+  <div class="guide-code"><span class="guide-code-label">Environment variable names</span><pre>#TEAMS_WEBHOOK_URL=
+#TEAMS_DEFAULT_CONVERSATION_ID=</pre></div>
+  <p class="hint">The token and webhook URL are stored in the manager database and are not shown again after saving. Do not paste secrets into tickets, public chat, or shared documents.</p>
+</section>
+
+<section class="ap-panel guide-panel" id="telegram" aria-label="Setting up Telegram">
+  <div class="ap-panel-head"><div><h2 class="ap-panel-title">Set up Telegram</h2><p class="ap-panel-sub">Telegram keeps using the bot token and chat id as before.</p></div></div>
+  <ol class="guide-steps">
+    <li>Create a bot in <b>@BotFather</b>, then copy the token (<code>123456789:AA...</code>) into <b>Telegram bot token</b>.</li>
+    <li>Fill <b>Telegram chat id</b>: a number for a chat/group (groups usually start with <code>-</code>) or <code>@channelname</code>.</li>
+    <li>Save, then press <b>Save and send a test</b>.</li>
+  </ol>
+</section>
+
+<section class="ap-panel guide-panel" id="language" aria-label="Web and alert language">
+  <div class="ap-panel-head"><div><h2 class="ap-panel-title">Web and alert language</h2><p class="ap-panel-sub">Choose EN or ID in the top bar. The choice is stored in this browser.</p></div></div>
+  <ul class="guide-list">
+    <li><b>Interface language:</b> the <b>EN / ID</b> switch at the top right changes menus, labels, this guide, and dashboard pages.</li>
+    <li><b>Alert language:</b> under <a href="/settings#alert-design">Settings → Alert design</a>, choose <b>Alert language</b>. “Follow web default” uses the manager's default language; this deployment defaults to Indonesian.</li>
+    <li><b>Message content:</b> titles, descriptions, check steps and Telegram/Teams labels are shown in clear Indonesian. Raw log evidence stays as written so it matches the server log.</li>
+  </ul>
+</section>
+
+<section class="ap-panel guide-panel" aria-label="Status meaning and actions">
+  <div class="ap-panel-head"><div><h2 class="ap-panel-title">Status meaning and actions</h2><p class="ap-panel-sub">Keep decisions consistent across the team.</p></div></div>
+  <div class="guide-term-grid">
+    <div><b>Acknowledge</b><span>Seen and being handled; the alert still appears until resolved.</span></div>
+    <div><b>Resolve</b><span>The issue was handled or the change was confirmed.</span></div>
+    <div><b>Not a threat</b><span>Legitimate activity or a false alarm; not counted as an active finding.</span></div>
+    <div><b>Case</b><span>Alerts with the same server, category and target are grouped so the team does not repeat work.</span></div>
+  </div>
+</section>
+{% endif %}
+{% endblock %}

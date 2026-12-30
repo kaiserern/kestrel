@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="{{ lang | default('en') }}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -63,6 +63,7 @@
       </div>
       <div class="nav-group">
         <span class="nav-label">System</span>
+        <a href="/guide" class="nav-item {% if path.startswith('/guide') %}active{% endif %}"><svg class="nav-icon" aria-hidden="true"><use href="#i-list"/></svg>Guide</a>
         <a href="/changelog" class="nav-item {% if path.startswith('/changelog') %}active{% endif %}"><svg class="nav-icon" aria-hidden="true"><use href="#i-list"/></svg>Changelog</a>
         <a href="/settings" class="nav-item {% if path.startswith('/settings') %}active{% endif %}"><svg class="nav-icon" aria-hidden="true"><use href="#i-gear"/></svg>Settings</a>
       </div>
@@ -80,6 +81,10 @@
         <kbd>⌘K</kbd>
       </form>
       <div class="ap-actions">
+        <div class="lang-switch" role="group" aria-label="Language">
+          <a class="lang-opt {{ 'is-active' if lang == 'en' }}" href="/language/en?next={{ next_path | urlencode }}">EN</a>
+          <a class="lang-opt {{ 'is-active' if lang == 'id' }}" href="/language/id?next={{ next_path | urlencode }}">ID</a>
+        </div>
         <span class="ap-pill {{ 'on' if ai_on else '' }}">{{ 'AI on' if ai_on else 'AI off' }}</span>
         <span class="ap-live"><i></i>Live</span>
         <span class="ap-user"><span class="ap-avatar">{{ user.username[:2] | upper }}</span><span><b>{{ user.username }}</b><small>{{ user.role | role_label }}</small></span></span>
