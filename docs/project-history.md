@@ -503,3 +503,9 @@ each CTI snapshot refresh.
 - Alerts page exports the current category/filter view as PDF, Word or CSV; PDF and Word include severity/status charts, an audit/executive/custom template and optional custom report text.
 - Compliance page gained requirement-status, server and search filters that update the KPI cards and requirement list; exports now support PDF, Excel, Word and CSV with the same filters, charts and template choices.
 - Added reporting dependencies and regression tests for navigation, filters, export formats and custom template handling.
+
+### v0.15.0 — Detailed export graphics
+
+- Replaced the two simple export bars with a photographic-quality report dashboard rendered with matplotlib and the product font: compliance gets a four-panel board (status donut, evidence results, per-server stacked bars, top controls) and alerts gets a six-panel board (severity/status donuts, activity trend, top categories, servers and titles).
+- Excel compliance exports add four native charts backed by a visible Report data sheet; Word embeds the same dashboard at page-safe width; chart typography and PDF evidence column widths were enlarged/adjusted for print.
+- Added matplotlib to runtime requirements; tests assert the multi-chart workbook and embedded Word image.

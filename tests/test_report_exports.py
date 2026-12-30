@@ -142,7 +142,7 @@ def test_compliance_exports_pdf_csv_xlsx_docx_with_filters(store, settings):
     assert {"Summary", "Requirements"}.issubset(wb.sheetnames)
     assert wb["Summary"]["A1"].value == "Custom Compliance Report"
     assert wb["Summary"]["A2"].value == "Quarterly review"
-    assert len(wb["Summary"]._charts) >= 1, "Excel export should contain a native chart"
+    assert len(wb["Summary"]._charts) >= 4, "Excel export should contain the dashboard charts"
     assert wb["Requirements"].max_row >= 2
     assert wb["Requirements"].auto_filter.ref is not None
 
@@ -161,3 +161,16 @@ def test_report_template_resolution_bounds_custom_text():
     assert tpl["title"] == "My report" and len(tpl["subtitle"]) == 320
     assert tpl["accent"] == reporting.DEFAULT_ACCENT and tpl["prepared_by"] == "Alderson Fleet"
     assert reporting.resolve_template("unknown", default_title="D", default_subtitle="S")["key"] == "audit"
+
+
+def test_dashboard_chart_renders_detailed_png():
+    from datetime import datetime, timezone, timedelta
+    now = datetime(2026, 12, 29, 8, 0, tzinfo=timezone.utc)
+    alert_rows = [{"ts": now + timedelta(hours=i // 3), "severity": "HIGH", "status": "new",
+                   "category": "auth", "host": "vm-1", "title": f"SSH attempt {i % 3}"} for i in range(24)]
+    alert_png = reporting.dashboard_chart_png("alerts", {}, alert_rows)
+    assert alert_png.startswith(b"\x89PNG") and len(alert_png) > 80_000
+    comp_rows = [{"host": "vm-1", "control": f"UB24-CTRL-{i % 4}", "result": ["pass", "fail", "not_verified"][i % 3]}
+                 for i in range(30)]
+    comp_png = reporting.dashboard_chart_png("compliance", {"pass": 4, "fail": 2, "not_verified": 1, "not_applicable": 0}, comp_rows)
+    assert comp_png.startswith(b"\x89PNG") and len(comp_png) > 50_000

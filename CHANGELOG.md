@@ -2,6 +2,14 @@
 
 All notable changes to Alderson Fleet, newest first. The dashboard Changelog page reads this file.
 
+## [0.15.0] - 2026-12-30
+**Summary:** Report exports now carry a detailed multi-panel graphic dashboard instead of two simple bars.
+- Compliance PDF/Word exports include a 2×2 graphic board: requirement-status donut, control-evidence result bars, evidence rows by server stacked bars, and top controls by result.
+- Alert PDF/Word exports include a 3×2 board: severity and status donuts, alert activity over time, top categories, top servers and most frequent alert titles.
+- Excel compliance exports now include four native Excel charts backed by a Report data sheet: status pie, evidence results bars, results by server and top controls by result.
+- Chart typography and spacing enlarged for print, with legends kept inside the chart canvas and PDF evidence columns tuned to avoid mid-word breaks.
+- Added matplotlib runtime dependency; export tests verify the workbook chart count, Word image, and template handling.
+
 ## [0.14.0] - 2026-12-30
 **Summary:** Alerts becomes a top-level menu with category submenus, compliance gains filters, and both views export designed reports.
 - Alerts is now its own sidebar menu with All alerts plus category submenus generated from the categories present in alerts and their counts.

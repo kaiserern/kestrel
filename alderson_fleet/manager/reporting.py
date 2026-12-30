@@ -15,7 +15,8 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 from openpyxl import Workbook
-from openpyxl.chart import BarChart, Reference
+from openpyxl.chart import BarChart, PieChart, Reference
+from openpyxl.chart.label import DataLabelList
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
@@ -278,7 +279,7 @@ def _pdf_footer(canvas, doc, *, title: str, prepared: str, footer: str, accent: 
 
 def _pdf_column_widths(keys: list[str]) -> list[float]:
     if keys == ["requirement", "requirement_status", "host", "control", "result", "evidence"]:
-        return [28, 18, 20, 20, 16, 78]
+        return [27, 21, 20, 22, 19, 71]
     if keys == ["requirement", "requirement_status", "host", "control", "result"]:
         return [48, 22, 38, 34, 38]
     if keys == ["ts", "severity", "status", "category", "host", "title", "evidence"]:
@@ -408,6 +409,141 @@ def _style_excel_header(ws, row: int, ncols: int, accent: str) -> None:
         cell.border = Border(bottom=thin)
 
 
+def _add_excel_dashboard(wb: Workbook, ws, summary: list[tuple[str, object]], rows: list[dict], kind: str, accent: str) -> None:
+    """Add native Excel charts backed by a visible Report data sheet."""
+    cd = wb.create_sheet("Report data")
+    cd.sheet_view.showGridLines = False
+    cd.column_dimensions["A"].width = 30
+    for col in ("B", "C", "D", "E", "F"):
+        cd.column_dimensions[col].width = 12
+
+    def header(row: int, labels: list[str], start_col: int = 1):
+        for i, label in enumerate(labels):
+            cell = cd.cell(row=row, column=start_col + i, value=label)
+            cell.font = Font(name="Calibri", bold=True, color="FFFFFF", size=10)
+            cell.fill = PatternFill("solid", fgColor=accent.lstrip("#"))
+            cell.alignment = Alignment(horizontal="center", wrap_text=True)
+
+    def add_chart(chart, title: str, anchor: str, anchor_cd: str):
+        chart.title = str(title)
+        chart.height = 7.6
+        chart.width = 15
+        chart.legend.position = "b"
+        ws.add_chart(chart, anchor)
+    if kind == "compliance":
+        sd = summary_dict(summary)
+        status_items = [("Pass", sd.get("pass", sd.get("passing", 0))), ("Fail", sd.get("fail", sd.get("failing", 0))),
+                        ("Waiting", sd.get("not_verified", sd.get("waiting_for_data", 0))),
+                        ("N/A", sd.get("not_applicable", 0))]
+        cd["A1"] = "Requirement status"
+        cd["B1"] = "Requirements"
+        for i, (label, value) in enumerate(status_items, start=2):
+            cd.cell(row=i, column=1, value=label)
+            cd.cell(row=i, column=2, value=int(value or 0))
+        pie = PieChart()
+        pie.add_data(Reference(cd, min_col=2, min_row=1, max_row=5), titles_from_data=True)
+        pie.set_categories(Reference(cd, min_col=1, min_row=2, max_row=5))
+        pie.dataLabels = DataLabelList()
+        pie.dataLabels.showPercent = True
+        pie.dataLabels.showVal = True
+        add_chart(pie, "Requirement status", "D5", "A1")
+
+        result_order = ["pass", "fail", "not_verified", "not_applicable"]
+        labels = {"pass": "Pass", "fail": "Fail", "not_verified": "Waiting", "not_applicable": "N/A"}
+        colors = {"pass": "3F8F5F", "fail": "B83B32", "not_verified": "C58A2C", "not_applicable": "8B7D6F"}
+        counts = {k: 0 for k in result_order}
+        host_data: dict[str, dict[str, int]] = {}
+        control_data: dict[str, dict[str, int]] = {}
+        for row in rows:
+            res = str(row.get("result") or "not_verified").lower()
+            if res not in counts:
+                res = "not_verified"
+            counts[res] += 1
+            host = str(row.get("host") or "(fleet)")
+            hv = host_data.setdefault(host, {k: 0 for k in result_order})
+            hv[res] += 1
+            ctrl = str(row.get("control") or "control")
+            cv = control_data.setdefault(ctrl, {k: 0 for k in result_order})
+            cv[res] += 1
+        # Control evidence results
+        cd["A8"] = "Control evidence results"
+        cd["B8"] = "Controls"
+        for i, key in enumerate(result_order, start=9):
+            cd.cell(row=i, column=1, value=labels[key])
+            cd.cell(row=i, column=2, value=int(counts[key]))
+        bar = BarChart()
+        bar.type = "bar"
+        bar.title = "Control evidence results"
+        bar.add_data(Reference(cd, min_col=2, min_row=8, max_row=12), titles_from_data=True)
+        bar.set_categories(Reference(cd, min_col=1, min_row=9, max_row=12))
+        bar.legend = None
+        bar.series[0].graphicalProperties.solidFill = accent.lstrip("#")
+        bar.height = 7.6
+        bar.width = 15
+        ws.add_chart(bar, "K5")
+
+        top_hosts = sorted(host_data.items(), key=lambda kv: (-sum(kv[1].values()), kv[0]))[:7]
+        hr = 15
+        header(hr, ["Server", "Pass", "Fail", "Waiting", "N/A"])
+        for i, (host, hv) in enumerate(top_hosts, start=hr + 1):
+            cd.cell(row=i, column=1, value=host)
+            for j, key in enumerate(result_order, start=2):
+                cd.cell(row=i, column=j, value=int(hv[key]))
+        stack = BarChart()
+        stack.type = "bar"
+        stack.grouping = "stacked"
+        stack.overlap = 100
+        stack.title = "Control results by server"
+        stack.add_data(Reference(cd, min_col=2, max_col=5, min_row=hr, max_row=hr + len(top_hosts)), titles_from_data=True)
+        stack.set_categories(Reference(cd, min_col=1, min_row=hr + 1, max_row=hr + len(top_hosts)))
+        for idx, key in enumerate(result_order):
+            stack.series[idx].graphicalProperties.solidFill = colors[key]
+            stack.series[idx].graphicalProperties.line.solidFill = colors[key]
+        stack.x_axis.title = "Results"
+        stack.y_axis.title = "Server"
+        stack.height = 8.2
+        stack.width = 15
+        ws.add_chart(stack, "D24")
+
+        top_ctrl = sorted(control_data.items(), key=lambda kv: (-(kv[1]["fail"] + kv[1]["not_verified"]), -sum(kv[1].values()), kv[0]))[:7]
+        cr = 25
+        header(cr, ["Control", "Pass", "Fail", "Waiting", "N/A"])
+        for i, (ctrl, cv) in enumerate(top_ctrl, start=cr + 1):
+            cd.cell(row=i, column=1, value=ctrl)
+            for j, key in enumerate(result_order, start=2):
+                cd.cell(row=i, column=j, value=int(cv[key]))
+        ctrl_chart = BarChart()
+        ctrl_chart.type = "bar"
+        ctrl_chart.grouping = "stacked"
+        ctrl_chart.overlap = 100
+        ctrl_chart.title = "Top controls by result"
+        ctrl_chart.add_data(Reference(cd, min_col=2, max_col=5, min_row=cr, max_row=cr + len(top_ctrl)), titles_from_data=True)
+        ctrl_chart.set_categories(Reference(cd, min_col=1, min_row=cr + 1, max_row=cr + len(top_ctrl)))
+        for idx, key in enumerate(result_order):
+            ctrl_chart.series[idx].graphicalProperties.solidFill = colors[key]
+            ctrl_chart.series[idx].graphicalProperties.line.solidFill = colors[key]
+        ctrl_chart.x_axis.title = "Controls"
+        ctrl_chart.y_axis.title = "Control"
+        ctrl_chart.height = 8.2
+        ctrl_chart.width = 15
+        ws.add_chart(ctrl_chart, "K24")
+    else:
+        sd = summary_dict(summary)
+        sev_items = [(k.title(), sd.get(k.lower(), 0)) for k in ("CRITICAL", "HIGH", "MEDIUM", "LOW")]
+        cd["A1"] = "Severity"
+        cd["B1"] = "Alerts"
+        for i, (label, value) in enumerate(sev_items, start=2):
+            cd.cell(row=i, column=1, value=label)
+            cd.cell(row=i, column=2, value=int(value or 0))
+        pie = PieChart()
+        pie.add_data(Reference(cd, min_col=2, min_row=1, max_row=5), titles_from_data=True)
+        pie.set_categories(Reference(cd, min_col=1, min_row=2, max_row=5))
+        pie.dataLabels = DataLabelList()
+        pie.dataLabels.showPercent = True
+        pie.dataLabels.showVal = True
+        add_chart(pie, "Alerts by severity", "D5", "A1")
+
+
 def build_xlsx(
     *,
     kind: str,
@@ -449,27 +585,8 @@ def build_xlsx(
         ws.cell(row=r, column=1, value=str(label))
         ws.cell(row=r, column=2, value=value)
         r += 1
-    # chart data table (four categories)
-    chart_row = r + 1
-    if kind == "compliance":
-        sd = summary_dict(summary)
-        chart_items = [("Pass", sd.get("pass", sd.get("passing", 0))), ("Fail", sd.get("fail", sd.get("failing", 0))),
-                       ("Waiting", sd.get("not_verified", sd.get("waiting_for_data", 0))),
-                       ("N/A", sd.get("not_applicable", 0))]
-        chart_title = "Requirement status"
-    else:
-        sd = summary_dict(summary)
-        chart_items = [(k.title(), sd.get(k.lower(), 0)) for k in ("CRITICAL", "HIGH", "MEDIUM", "LOW")]
-        chart_title = "Alerts by severity"
-    ws.cell(row=chart_row, column=1, value="Status")
-    ws.cell(row=chart_row, column=2, value="Count")
-    _style_excel_header(ws, chart_row, 2, accent)
-    for i, (label, value) in enumerate(chart_items, start=1):
-        ws.cell(row=chart_row + i, column=1, value=label)
-        ws.cell(row=chart_row + i, column=2, value=int(value or 0))
-    _excel_chart(ws, chart_title, chart_row, f"D{chart_row}", accent)
-    ws["A" + str(chart_row + 7)] = note or "Generated by Alderson Fleet"
-    ws["A" + str(chart_row + 7)].font = Font(name="Calibri", size=9, color="786959")
+    ws.cell(row=r + 1, column=1, value=note or "Generated by Alderson Fleet").font = Font(name="Calibri", size=9, color="786959")
+    _add_excel_dashboard(wb, ws, summary, rows, kind, accent)
 
     data_ws = wb.create_sheet("Requirements" if kind == "compliance" else "Alerts")
     for c, (_, label) in enumerate(columns, start=1):
@@ -572,7 +689,15 @@ def build_docx(
             cells[1].text = _fmt_value(value)
         doc.add_paragraph()
     if chart_bytes:
-        doc.add_picture(io.BytesIO(chart_bytes), width=Inches(9.2))
+        try:
+            with Image.open(io.BytesIO(chart_bytes)) as im:
+                cw, ch = im.size
+            pic_w = 9.2
+            if ch / max(cw, 1) * pic_w > 5.8:
+                pic_w = 5.8 / (ch / max(cw, 1))
+            doc.add_picture(io.BytesIO(chart_bytes), width=Inches(pic_w))
+        except Exception:
+            doc.add_picture(io.BytesIO(chart_bytes), width=Inches(7.0))
         doc.add_paragraph()
     if rows:
         doc.add_heading("Detail", level=2)
@@ -672,3 +797,299 @@ def alert_export_rows(rows: list[dict]) -> list[dict]:
             "description": r.get("description") or "",
         })
     return out
+
+# ------------------------------------------------------------------ detailed dashboard graphics
+
+def _mpl_font():
+    import logging
+    from matplotlib import font_manager
+    logging.getLogger("matplotlib.font_manager").setLevel(logging.ERROR)
+    candidates = [
+        (_FONT_DIR / "InstrumentSans.ttf", "Instrument Sans"),
+        (Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"), "DejaVu Sans"),
+    ]
+    for path, name in candidates:
+        if path.exists():
+            try:
+                font_manager.fontManager.addfont(str(path))
+                return font_manager.FontProperties(fname=str(path)).get_name()
+            except Exception:
+                continue
+    return "DejaVu Sans"
+
+
+def _mpl_style(family: str):
+    return {
+        "font.family": family,
+        "font.size": 12,
+        "axes.facecolor": "#fffdf9",
+        "axes.edgecolor": "#d9cebf",
+        "axes.labelcolor": "#6d5d4d",
+        "axes.titlecolor": "#2b2118",
+        "axes.titlesize": 15,
+        "axes.titleweight": "bold",
+        "axes.titlepad": 12,
+        "axes.grid": True,
+        "grid.color": "#e8dfd2",
+        "grid.linewidth": 0.7,
+        "xtick.color": "#6f6255",
+        "ytick.color": "#5b4c3e",
+        "xtick.labelsize": 11.5,
+        "ytick.labelsize": 11.5,
+        "legend.frameon": False,
+        "legend.fontsize": 11.5,
+        "figure.facecolor": "#faf5ed",
+        "savefig.facecolor": "#faf5ed",
+    }
+
+
+def _mpl_donut(ax, title: str, labels: list[str], values: list[int], colors: list[str], center_label: str):
+    import matplotlib.pyplot as plt
+    from matplotlib.patches import Patch
+    vals = [max(0, int(v or 0)) for v in values]
+    total = sum(vals)
+    pairs = [(l, v, c) for l, v, c in zip(labels, vals, colors) if v > 0]
+    if not pairs:
+        ax.axis("off")
+        ax.set_title(title, loc="left", color="#2b2118", fontsize=15, fontweight="bold")
+        ax.text(0.5, 0.48, "No data in this view", ha="center", va="center", transform=ax.transAxes,
+                color="#8a7c6d", fontsize=10)
+        return
+    wedges, _texts = ax.pie([p[1] for p in pairs], colors=[p[2] for p in pairs], startangle=90,
+                            counterclock=False, wedgeprops=dict(width=0.34, edgecolor="#fffdf9", linewidth=2.2))
+    ax.text(0, 0.08, f"{total:,}", ha="center", va="center", fontsize=28, fontweight="bold", color="#2b2118")
+    ax.text(0, -0.2, center_label, ha="center", va="center", fontsize=12, color="#7b6b5c")
+    legend_labels = [f"{l}  {v:,}  ({v / total * 100:.0f}%)" for l, v in zip(labels, vals)]
+    handles = [Patch(facecolor=c, edgecolor="none") for c in colors]
+    ax.legend(handles, legend_labels, loc="lower center", bbox_to_anchor=(0.5, -0.18), ncol=2,
+              handlelength=1.1, columnspacing=1.0, labelcolor="#4b3e32")
+    ax.set_title(title, loc="left", color="#2b2118", fontsize=15, fontweight="bold")
+    ax.set_aspect("equal")
+
+
+def _mpl_counts(ax, title: str, labels: list[str], values: list[int], colors: list[str], counts: list[int] | None = None):
+    vals = [max(0, int(v or 0)) for v in values]
+    if not any(vals):
+        ax.axis("off")
+        ax.set_title(title, loc="left", color="#2b2118", fontsize=15, fontweight="bold")
+        ax.text(0.5, 0.48, "No data in this view", ha="center", va="center", transform=ax.transAxes,
+                color="#8a7c6d", fontsize=10)
+        return
+    y = list(range(len(labels)))
+    ax.barh(y, vals, color=colors[: len(vals)], height=0.56, edgecolor="none")
+    ax.set_yticks(y)
+    ax.set_yticklabels([str(x)[:22] for x in labels])
+    ax.invert_yaxis()
+    ax.set_title(title, loc="left", color="#2b2118", fontsize=15, fontweight="bold")
+    ax.grid(axis="y", visible=False)
+    ax.grid(axis="x", color="#e8dfd2", linewidth=0.7)
+    ax.set_axisbelow(True)
+    mx = max(vals)
+    ax.set_xlim(0, mx * 1.38 if mx else 1)
+    ax.set_xticks([])
+    ax.spines[["top", "right", "bottom"]].set_visible(False)
+    ax.tick_params(axis="y", length=0)
+    for i, v in enumerate(vals):
+        extra = ""
+        if counts is not None and i < len(counts) and vals[i] > 0:
+            extra = f"  ({counts[i]}%)"
+        ax.text(v + (mx * 0.035 if mx else 0), i, f"{v:,}{extra}", va="center", fontsize=12,
+                color="#2b2118", fontweight="bold")
+
+
+def _mpl_stacked_bars(ax, title: str, categories: list[str], series: list[tuple[str, list[int], str]],
+                      xlabel: str = "Controls"):
+    if not categories:
+        ax.axis("off")
+        ax.set_title(title, loc="left", color="#2b2118", fontsize=15, fontweight="bold")
+        ax.text(0.5, 0.48, "No data in this view", ha="center", va="center", transform=ax.transAxes,
+                color="#8a7c6d", fontsize=10)
+        return
+    y = list(range(len(categories)))
+    left = [0] * len(categories)
+    totals = [sum(vals[i] for _, vals, _ in series) for i in range(len(categories))]
+    for name, vals, color in series:
+        ax.barh(y, vals, left=left, color=color, height=0.55, label=name, edgecolor="none")
+        for i, v in enumerate(vals):
+            active = sum(1 for _, other_vals, _ in series if other_vals[i] > 0)
+            if v > 0 and totals[i] > 0 and active > 1 and (v / max(totals)) >= 0.10:
+                ax.text(left[i] + v / 2, y[i], str(v), ha="center", va="center", fontsize=10.5,
+                        color="#fffdf9", fontweight="bold")
+        left = [l + v for l, v in zip(left, vals)]
+    ax.set_yticks(y)
+    ax.set_yticklabels([str(c)[:22] for c in categories])
+    ax.invert_yaxis()
+    ax.set_title(title, loc="left", color="#2b2118", fontsize=15, fontweight="bold")
+    ax.grid(axis="y", visible=False)
+    ax.grid(axis="x", color="#e8dfd2", linewidth=0.7)
+    ax.set_axisbelow(True)
+    mx = max(totals) if totals else 1
+    ax.set_xlim(0, mx * 1.24)
+    ax.set_xlabel(xlabel, fontsize=10.5)
+    ax.spines[["top", "right"]].set_visible(False)
+    ax.tick_params(axis="y", length=0)
+    for i, total in enumerate(totals):
+        ax.text(total + mx * 0.025, i, f"{total:,}", va="center", fontsize=11.5, color="#2b2118", fontweight="bold")
+    ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.18), ncol=4, fontsize=11, handlelength=1.0,
+              columnspacing=1.1)
+
+
+def _mpl_trend(ax, title: str, rows: list[dict]):
+    import matplotlib.pyplot as plt
+    from datetime import timedelta
+    stamps = []
+    for row in rows:
+        value = row.get("ts")
+        if isinstance(value, datetime):
+            dt = value
+        elif isinstance(value, str) and value.strip():
+            try:
+                dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            except Exception:
+                continue
+        else:
+            continue
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        stamps.append(dt.timestamp())
+    if not stamps:
+        ax.axis("off")
+        ax.set_title(title, loc="left", color="#2b2118", fontsize=15, fontweight="bold")
+        ax.text(0.5, 0.48, "No timestamped alerts in this view", ha="center", va="center", transform=ax.transAxes,
+                color="#8a7c6d", fontsize=10)
+        return
+    start, end = min(stamps), max(stamps)
+    span = max(end - start, 1)
+    if span <= 36 * 3600:
+        bin_sec = max(1800, int(span / 12 // 3600 + 1) * 3600)
+        fmt = "%H:%M"
+    elif span <= 14 * 86400:
+        bin_sec = max(86400, int(span / 12 // 86400 + 1) * 86400)
+        fmt = "%d %b"
+    else:
+        bin_sec = max(7 * 86400, int(span / 12 // (7 * 86400) + 1) * 7 * 86400)
+        fmt = "%d %b"
+    n = max(1, min(16, int((end - start) / bin_sec) + 1))
+    counts = [0] * n
+    for ts in stamps:
+        idx = min(n - 1, int((ts - start) / bin_sec))
+        counts[idx] += 1
+    labels = [(datetime.fromtimestamp(start + i * bin_sec, tz=timezone.utc)).strftime(fmt) for i in range(n)]
+    x = list(range(n))
+    ax.bar(x, counts, color="#e3b58c", width=0.72, edgecolor="none", zorder=2)
+    ax.plot(x, counts, color="#c56f2d", linewidth=2.2, marker="o", markersize=4, zorder=3)
+    ax.fill_between(x, counts, color="#c56f2d", alpha=0.10, zorder=1)
+    ax.set_xticks(x)
+    ax.set_xticklabels(labels, rotation=35, ha="right")
+    ax.set_title(title, loc="left", color="#2b2118", fontsize=15, fontweight="bold")
+    ax.set_ylabel("Alerts", fontsize=10.5)
+    ax.grid(axis="x", visible=False)
+    ax.grid(axis="y", color="#e8dfd2", linewidth=0.7)
+    ax.set_axisbelow(True)
+    ax.spines[["top", "right"]].set_visible(False)
+    peak = max(counts)
+    if peak:
+        peak_i = counts.index(peak)
+        ax.annotate(f"{peak:,}", (x[peak_i], peak), textcoords="offset points", xytext=(0, 7),
+                    ha="center", fontsize=12, color="#8a3d12", fontweight="bold")
+    ax.set_ylim(0, max(peak * 1.28, 1))
+
+
+def dashboard_chart_png(kind: str, summary: dict, rows: list[dict]) -> bytes:
+    """Render a multi-panel report dashboard (donuts, stacked bars, trend, top lists)."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    family = _mpl_font()
+    with plt.rc_context(_mpl_style(family)):
+        if kind == "compliance":
+            fig, axes = plt.subplots(2, 2, figsize=(10.5, 7.7))
+            s = summary or {}
+            status_labels = ["Pass", "Fail", "Waiting", "N/A"]
+            status_vals = [int(s.get("pass", 0)), int(s.get("fail", 0)), int(s.get("not_verified", 0)), int(s.get("not_applicable", 0))]
+            _mpl_donut(axes[0, 0], "Requirement status", status_labels, status_vals,
+                       ["#3f8f5f", "#b83b32", "#c58a2c", "#8b7d6f"], "requirements")
+            # evidence result mix + per-server and top-control breakdowns
+            result_order = ["pass", "fail", "not_verified", "not_applicable"]
+            result_labels = {"pass": "Pass", "fail": "Fail", "not_verified": "Waiting", "not_applicable": "N/A"}
+            result_colors = {"pass": "#3f8f5f", "fail": "#b83b32", "not_verified": "#c58a2c", "not_applicable": "#8b7d6f"}
+            counts = {k: 0 for k in result_order}
+            host_data: dict[str, dict[str, int]] = {}
+            control_data: dict[str, dict[str, int]] = {}
+            for r in rows:
+                res = str(r.get("result") or "not_verified").lower()
+                if res not in counts:
+                    res = "not_verified"
+                counts[res] += 1
+                host = str(r.get("host") or "(fleet)")
+                hv = host_data.setdefault(host, {k: 0 for k in ("pass", "fail", "not_verified", "not_applicable")})
+                hv[res] += 1
+                ctrl = str(r.get("control") or "control")
+                cv = control_data.setdefault(ctrl, {"pass": 0, "fail": 0, "not_verified": 0, "not_applicable": 0})
+                cv[res] += 1
+            _mpl_counts(axes[0, 1], "Control evidence results", [result_labels[k] for k in result_order],
+                        [counts[k] for k in result_order], [result_colors[k] for k in result_order])
+            top_hosts = sorted(host_data.items(), key=lambda kv: (-sum(kv[1].values()), kv[0]))[:7]
+            _mpl_stacked_bars(
+                axes[1, 0], "Evidence rows by server",
+                [h for h, _ in top_hosts],
+                [(result_labels[k], [hv[k] for _, hv in top_hosts], result_colors[k]) for k in result_order],
+                xlabel="Evidence rows",
+            )
+            top_ctrl = sorted(control_data.items(), key=lambda kv: (-(kv[1]["fail"] + kv[1]["not_verified"]), -sum(kv[1].values()), kv[0]))[:7]
+            _mpl_stacked_bars(
+                axes[1, 1], "Top controls by result",
+                [c for c, _ in top_ctrl],
+                [(result_labels[k], [cv[k] for _, cv in top_ctrl], result_colors[k]) for k in result_order],
+                xlabel="Controls",
+            )
+        else:
+            fig, axes = plt.subplots(3, 2, figsize=(10.5, 9.9))
+            severity_order = ["CRITICAL", "HIGH", "MEDIUM", "LOW"]
+            severity_colors = {"CRITICAL": "#9f2f2a", "HIGH": "#c56f2d", "MEDIUM": "#bd9448", "LOW": "#7e8b63"}
+            sev = {k: 0 for k in severity_order}
+            statuses: dict[str, int] = {}
+            categories: dict[str, int] = {}
+            hosts: dict[str, int] = {}
+            titles: dict[str, int] = {}
+            for row in rows:
+                severity = str(row.get("severity") or "").upper()
+                if severity in sev:
+                    sev[severity] += 1
+                st_raw = str(row.get("status") or "new")
+                st = {"acked": "Acknowledged", "false_positive": "False positive", "snoozed": "Snoozed",
+                      "resolved": "Resolved", "new": "New"}.get(st_raw, st_raw.replace("_", " ").title())
+                statuses[st] = statuses.get(st, 0) + 1
+                cat = str(row.get("category") or "Other")
+                categories[cat] = categories.get(cat, 0) + 1
+                host = str(row.get("host") or "(unknown)")
+                hosts[host] = hosts.get(host, 0) + 1
+                title = str(row.get("title") or "(untitled)")
+                titles[title] = titles.get(title, 0) + 1
+            _mpl_donut(axes[0, 0], "Alerts by severity", [k.title() for k in severity_order],
+                       [sev[k] for k in severity_order], [severity_colors[k] for k in severity_order], "alerts")
+            status_keys = sorted(statuses)
+            status_palette = ["#c56f2d", "#d6a06c", "#8f735c", "#6f8b63", "#b83b32", "#8b7d6f"]
+            _mpl_donut(axes[0, 1], "Alerts by status", [s[:22] for s in status_keys],
+                       [statuses[s] for s in status_keys], [status_palette[i % len(status_palette)] for i in range(len(status_keys))], "alerts")
+            _mpl_trend(axes[1, 0], "Alert activity over time", rows)
+            cat_items = sorted(categories.items(), key=lambda kv: (-kv[1], kv[0]))[:6]
+            _mpl_counts(axes[1, 1], "Top categories", [k for k, _ in cat_items], [v for _, v in cat_items],
+                        ["#c56f2d", "#d18a54", "#d9a474", "#c2926d", "#ab8568", "#96765e"][:len(cat_items)],
+                        counts=[round(v / max(len(rows), 1) * 100) for _, v in cat_items])
+            host_items = sorted(hosts.items(), key=lambda kv: (-kv[1], kv[0]))[:6]
+            _mpl_counts(axes[2, 0], "Top servers", [k for k, _ in host_items], [v for _, v in host_items],
+                        ["#7d8f69", "#94a47e", "#a9b58e", "#b8ae8c", "#b59d83", "#a88a72"][:len(host_items)],
+                        counts=[round(v / max(len(rows), 1) * 100) for _, v in host_items])
+            title_items = sorted(titles.items(), key=lambda kv: (-kv[1], kv[0]))[:5]
+            _mpl_counts(axes[2, 1], "Most frequent titles", [k for k, _ in title_items], [v for _, v in title_items],
+                        ["#8f735c", "#9d816a", "#a88c74", "#b0967f", "#b9a18b"][:len(title_items)],
+                        counts=[round(v / max(len(rows), 1) * 100) for _, v in title_items])
+        fig.subplots_adjust(left=0.26, right=0.98, top=0.94, bottom=0.12, wspace=0.45, hspace=0.56)
+        # The y-axis labels in the stacked panels need a little extra left space.
+        buf = io.BytesIO()
+        fig.savefig(buf, format="png", dpi=150)
+        plt.close(fig)
+    return buf.getvalue()
+

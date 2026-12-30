@@ -840,7 +840,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
         sev = {k: sum(1 for r in rows if str(r.get("severity") or "").upper() == k) for k in ("CRITICAL", "HIGH", "MEDIUM", "LOW")}
         summary = [("Filtered alerts", len(rows)), ("CRITICAL", sev["CRITICAL"]), ("HIGH", sev["HIGH"]),
                    ("MEDIUM", sev["MEDIUM"]), ("LOW", sev["LOW"]), ("Template", tpl["label"]), ("Prepared by", tpl["prepared_by"])]
-        chart = report_svc.chart_png(report_svc.chart_panels("alerts", report_svc.summary_dict(summary), rows))
+        chart = report_svc.dashboard_chart_png("alerts", report_svc.summary_dict(summary), rows)
         payload = report_svc.build_pdf(
             title=tpl["title"], subtitle=tpl["subtitle"], prepared_by=tpl["prepared_by"], footer=tpl["footer"],
             accent=tpl["accent"], generated_at=_fmt_ts(utcnow()), filter_note=_alert_filter_note(status, severity, category, agent, q),
@@ -865,7 +865,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
         sev = {k: sum(1 for r in rows if str(r.get("severity") or "").upper() == k) for k in ("CRITICAL", "HIGH", "MEDIUM", "LOW")}
         summary = [("Filtered alerts", len(rows)), ("CRITICAL", sev["CRITICAL"]), ("HIGH", sev["HIGH"]),
                    ("MEDIUM", sev["MEDIUM"]), ("LOW", sev["LOW"]), ("Template", tpl["label"]), ("Prepared by", tpl["prepared_by"])]
-        chart = report_svc.chart_png(report_svc.chart_panels("alerts", report_svc.summary_dict(summary), rows))
+        chart = report_svc.dashboard_chart_png("alerts", report_svc.summary_dict(summary), rows)
         payload = report_svc.build_docx(
             kind="alerts", title=tpl["title"], subtitle=tpl["subtitle"], prepared_by=tpl["prepared_by"],
             footer=tpl["footer"], accent=tpl["accent"], generated_at=_fmt_ts(utcnow()),
@@ -1156,7 +1156,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
                    ("Template", tpl["label"]), ("Prepared by", tpl["prepared_by"])]
         filter_note = _compliance_filter_note(status, host, q)
         note = "Exported from the Alderson Fleet compliance view. Control-to-requirement mappings are an internal working map; have the control owner review them before handing the report to an auditor."
-        chart = report_svc.chart_png(report_svc.chart_panels("compliance", post["summary"], rows))
+        chart = report_svc.dashboard_chart_png("compliance", post["summary"], rows)
         columns = report_svc.compliance_columns(tpl["key"])
         if format_name == "pdf":
             payload = report_svc.build_pdf(title=tpl["title"], subtitle=tpl["subtitle"], prepared_by=tpl["prepared_by"],
