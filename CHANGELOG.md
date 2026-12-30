@@ -2,6 +2,16 @@
 
 All notable changes to Alderson Fleet, newest first. The dashboard Changelog page reads this file.
 
+## [0.19.0] - 2026-12-31
+**Summary:** No log lines dropped when the manager is down, faster IP blocking, fairer alert limits and a warning before the disk fills.
+- Agent: when its queue is full it stops reading and continues later, instead of deleting the oldest logs. Large batches are split so the manager never refuses them.
+- Agent: blocking an IP no longer waits for a running scan, and a server shows as online before its first file scan is finished.
+- Alerts: High alerts have their own per-minute limit, so a flood of Medium alerts cannot hide them. "File change then process" is raised once per server instead of once per process.
+- A message goes to Teams, Telegram and e-mail when the manager disk reaches 80% and again at 90%.
+- Compliance: SSH checks judge the value sshd really uses, including files in sshd_config.d. The inactive-account check reads the right file, and password lifetime above 365 days no longer passes. Scores can change after this update.
+- One failing scheduled job no longer stops the others, old task records are cleaned up, and the nginx log in Docker no longer grows without limit.
+- Tests run on GitHub for every push.
+
 ## [0.18.0] - 2026-12-30
 **Summary:** One message per incident instead of one per alert, a new Teams card, and an IP Forensics page.
 - Alerts from the same IP are collected for 5 minutes, also across servers, and sent as one message to Teams, Telegram and e-mail. Critical goes out at once. A single Medium alert stays on the dashboard only.

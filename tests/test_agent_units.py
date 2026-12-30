@@ -30,13 +30,61 @@ def test_spool_enqueue_due_fail_backoff_and_done(tmp_path):
     sp.db.execute("UPDATE outbox SET next_try = 0")
     assert sp.due()[0]["id"] == i1
 
-    # prune keeps the newest max_rows rows
-    sp2 = Spool(str(tmp_path / "spool2.db"))
-    for i in range(10):
-        sp2.enqueue("events", {"n": i})
-    dropped = sp2.prune(max_rows=4)
-    assert dropped == 6 and sp2.pending_count() == 4
-    assert [d["payload"]["n"] for d in sp2.due()] == [6, 7, 8, 9]
+    assert not sp.is_full() and sp.is_full(max_bytes=1)
+
+
+def test_collect_pauses_instead_of_dropping_when_spool_is_full(tmp_path):
+    ag = _bare_agent(tmp_path)
+    ag.spool.enqueue("events", {"events": [{"seq": 1}]})
+    ag.spool.is_full = lambda: True
+    ag.collect_events = lambda: pytest.fail("must not read while the spool is full")
+    ag.stop.wait = lambda _: ag.stop.set()
+    ag.collect_loop()
+    assert ag.spool.pending_count() == 1
+
+
+def test_split_events_respects_count_and_bytes():
+    small = [{"seq": i, "raw": "x"} for i in range(4500)]
+    assert [len(p) for p in agent_main._split_events(small)] == [2000, 2000, 500]
+    big = [{"seq": i, "raw": "\u00e9" * 4000} for i in range(2000)]
+    parts = agent_main._split_events(big)
+    assert len(parts) > 1 and [e for p in parts for e in p] == big
+    assert all(len(json.dumps(p, ensure_ascii=False).encode()) < 8 * 1024 * 1024 for p in parts)
+
+
+def test_block_ip_does_not_wait_for_a_running_scan(tmp_path):
+    ag = _bare_agent(tmp_path)
+    done = threading.Event()
+    ag.execute_active_response = lambda payload: done.set() or {"ok": True}
+    ag.send_pending = lambda: {}
+
+    class Client:
+        def tasks(self):
+            return [{"id": 1, "type": "sca_scan"}, {"id": 2, "type": "active_response"}]
+
+    ag.client = Client()
+    ag.run_sca = lambda: {}
+    ag._task_lock.acquire()  # a scan is running
+    try:
+        assert ag.handle_tasks() == 2
+        assert done.wait(5)
+        assert 1 in ag._active_tasks  # still queued: handed out again, it is not started twice
+    finally:
+        ag._task_lock.release()
+
+
+def test_sshd_option_uses_the_first_value_sshd_reads(tmp_path):
+    ssh = tmp_path / "etc" / "ssh"
+    (ssh / "sshd_config.d").mkdir(parents=True)
+    main = ssh / "sshd_config"
+    check = {"type": "sshd_option", "key": "PermitRootLogin", "pattern": "(no|prohibit-password)"}
+    main.write_text("Include /etc/ssh/sshd_config.d/*.conf\nPermitRootLogin no\n")
+    assert sca.evaluate(check, str(tmp_path))["result"] == "pass"
+    (ssh / "sshd_config.d" / "01-x.conf").write_text("permitrootlogin yes\n")
+    out = sca.evaluate(check, str(tmp_path))
+    assert out["result"] == "fail" and "01-x.conf" in out["evidence"]
+    main.write_text("#PermitRootLogin no\nMatch User bob\n  PermitRootLogin no\n")
+    assert sca.evaluate(check, str(tmp_path))["result"] == "fail"
 
 
 def test_file_tailer_reads_appends_and_rotation(tmp_path):

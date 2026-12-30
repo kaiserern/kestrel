@@ -4,7 +4,7 @@
 # are NOT a certified reproduction of a CIS Benchmark; the control owner must
 # review the mapping before it is used as audit evidence.
 id: rhel9-cis-l1
-version: "1.1.0"
+version: "1.2.0"
 os_family: rhel
 title: "RHEL 9 hardening baseline (CIS L1 subset)"
 checks:
@@ -12,41 +12,41 @@ checks:
     title: "SSH root login is disabled"
     severity: high
     compliance: ["pci_dss:2.2.7", "pci_dss:8.2.1", "iso_27001:A.8.5"]
-    type: file_glob_regex
-    paths: ["/etc/ssh/sshd_config", "/etc/ssh/sshd_config.d/*.conf"]
-    pattern: '(?im)^\s*PermitRootLogin\s+(no|prohibit-password)\b'
+    type: sshd_option
+    key: PermitRootLogin
+    pattern: '(no|prohibit-password)'
     remediation: "Set PermitRootLogin no in /etc/ssh/sshd_config, then reload sshd."
   - id: RHEL9-SSH-02
     title: "SSH password authentication is disabled"
     severity: medium
     compliance: ["pci_dss:8.3.1", "iso_27001:A.8.5"]
-    type: file_glob_regex
-    paths: ["/etc/ssh/sshd_config", "/etc/ssh/sshd_config.d/*.conf"]
-    pattern: '(?im)^\s*PasswordAuthentication\s+no\b'
+    type: sshd_option
+    key: PasswordAuthentication
+    pattern: 'no'
     remediation: "Set PasswordAuthentication no; use key-based authentication."
   - id: RHEL9-SSH-03
     title: "SSH MaxAuthTries <= 4"
     severity: medium
     compliance: ["pci_dss:8.3.1", "iso_27001:A.8.5"]
-    type: file_glob_regex
-    paths: ["/etc/ssh/sshd_config", "/etc/ssh/sshd_config.d/*.conf"]
-    pattern: '(?im)^\s*MaxAuthTries\s+[1-4]\b'
+    type: sshd_option
+    key: MaxAuthTries
+    pattern: '[1-4]'
     remediation: "Set MaxAuthTries 4."
   - id: RHEL9-SSH-04
     title: "SSH X11 forwarding is disabled"
     severity: low
     compliance: ["iso_27001:A.8.20"]
-    type: file_glob_regex
-    paths: ["/etc/ssh/sshd_config", "/etc/ssh/sshd_config.d/*.conf"]
-    pattern: '(?im)^\s*X11Forwarding\s+no\b'
+    type: sshd_option
+    key: X11Forwarding
+    pattern: 'no'
     remediation: "Set X11Forwarding no."
   - id: RHEL9-SSH-05
     title: "SSH LoginGraceTime <= 60 seconds"
     severity: low
     compliance: ["iso_27001:A.8.5"]
-    type: file_glob_regex
-    paths: ["/etc/ssh/sshd_config", "/etc/ssh/sshd_config.d/*.conf"]
-    pattern: '(?im)^\s*LoginGraceTime\s+([1-9]|[1-5][0-9]|60)\b'
+    type: sshd_option
+    key: LoginGraceTime
+    pattern: '([1-9]|[1-5][0-9]|60)'
     remediation: "Set LoginGraceTime 60."
   - id: RHEL9-PWD-01
     title: "Password lifetime at most 365 days"
@@ -54,7 +54,7 @@ checks:
     compliance: ["iso_27001:A.5.17"]
     type: file_regex
     path: "/etc/login.defs"
-    pattern: '(?m)^\s*PASS_MAX_DAYS\s+[1-9][0-9]{0,2}\b'
+    pattern: '(?m)^\s*PASS_MAX_DAYS\s+([1-9]\d?|[12]\d{2}|3[0-5]\d|36[0-5])\b'
     remediation: "Set PASS_MAX_DAYS 365 (or lower, e.g. 90) in /etc/login.defs."
   - id: RHEL9-PWD-02
     title: "Password minimum length 8 (login.defs)"
@@ -279,49 +279,49 @@ checks:
     title: "SSH empty passwords are refused"
     severity: high
     compliance: ["pci_dss:8.2.1", "iso_27001:A.8.5"]
-    type: file_glob_regex
-    paths: ["/etc/ssh/sshd_config", "/etc/ssh/sshd_config.d/*.conf"]
-    pattern: '(?im)^\s*PermitEmptyPasswords\s+no\b'
+    type: sshd_option
+    key: PermitEmptyPasswords
+    pattern: 'no'
     remediation: "Set PermitEmptyPasswords no."
   - id: RHEL9-SSH-07
     title: "SSH idle sessions time out"
     severity: medium
     compliance: ["pci_dss:8.2.8", "iso_27001:A.8.5"]
-    type: file_glob_regex
-    paths: ["/etc/ssh/sshd_config", "/etc/ssh/sshd_config.d/*.conf"]
-    pattern: '(?im)^\s*ClientAliveInterval\s+([1-9]\d{0,2}|900)\b'
+    type: sshd_option
+    key: ClientAliveInterval
+    pattern: '([1-9]\d{0,2}|900)'
     remediation: "Set ClientAliveInterval 900 and ClientAliveCountMax 1."
   - id: RHEL9-SSH-08
     title: "SSH logs verbose authentication detail"
     severity: low
     compliance: ["pci_dss:10.2.1", "iso_27001:A.8.15"]
-    type: file_glob_regex
-    paths: ["/etc/ssh/sshd_config", "/etc/ssh/sshd_config.d/*.conf"]
-    pattern: '(?im)^\s*LogLevel\s+(VERBOSE|INFO)\b'
+    type: sshd_option
+    key: LogLevel
+    pattern: '(VERBOSE|INFO)'
     remediation: "Set LogLevel VERBOSE."
   - id: RHEL9-SSH-09
     title: "SSH TCP forwarding is disabled"
     severity: medium
     compliance: ["pci_dss:2.2.4", "iso_27001:A.8.20"]
-    type: file_glob_regex
-    paths: ["/etc/ssh/sshd_config", "/etc/ssh/sshd_config.d/*.conf"]
-    pattern: '(?im)^\s*AllowTcpForwarding\s+no\b'
+    type: sshd_option
+    key: AllowTcpForwarding
+    pattern: 'no'
     remediation: "Set AllowTcpForwarding no unless tunnels are a documented need."
   - id: RHEL9-SSH-10
     title: "SSH refuses user environment files"
     severity: medium
     compliance: ["pci_dss:2.2.1", "iso_27001:A.8.9"]
-    type: file_glob_regex
-    paths: ["/etc/ssh/sshd_config", "/etc/ssh/sshd_config.d/*.conf"]
-    pattern: '(?im)^\s*PermitUserEnvironment\s+no\b'
+    type: sshd_option
+    key: PermitUserEnvironment
+    pattern: 'no'
     remediation: "Set PermitUserEnvironment no."
   - id: RHEL9-SSH-11
     title: "SSH shows a login banner"
     severity: low
     compliance: ["pci_dss:2.2.1", "iso_27001:A.8.9"]
-    type: file_glob_regex
-    paths: ["/etc/ssh/sshd_config", "/etc/ssh/sshd_config.d/*.conf"]
-    pattern: '(?im)^\s*Banner\s+/etc/issue\.net\b'
+    type: sshd_option
+    key: Banner
+    pattern: '/etc/issue\.net'
     remediation: "Set Banner /etc/issue.net and put the warning text in /etc/issue.net."
   - id: RHEL9-PWD-05
     title: "Password minimum length is 12 (pwquality)"
@@ -360,9 +360,9 @@ checks:
     severity: medium
     compliance: ["pci_dss:8.2.6", "iso_27001:A.5.18"]
     type: file_regex
-    path: /etc/login.defs
-    pattern: '(?m)^\s*INACTIVE\s+([1-9]|[12]\d|30)\b'
-    remediation: "Set INACTIVE 30 in /etc/login.defs."
+    path: /etc/default/useradd
+    pattern: '(?m)^\s*INACTIVE\s*=\s*([1-9]|[12]\d|30)\b'
+    remediation: "Run useradd -D -f 30 (sets INACTIVE=30 in /etc/default/useradd)."
   - id: RHEL9-PWD-10
     title: "Password expiry warns at least 7 days ahead"
     severity: low

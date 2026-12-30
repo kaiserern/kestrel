@@ -18,6 +18,7 @@ from ..config import Settings
 from ..store import Store, fmt_clock
 from . import cluster, incidents, ipforensics
 from .audit import log_action
+from .maintenance import check_disk
 
 CHECK_INTERVAL_SEC = 30
 JOBS = ("digest", "retention")
@@ -127,16 +128,18 @@ def tick(store: Store, settings: Settings, node_id: str, now: datetime | None = 
     """
     if not cluster.acquire_scheduler_lease(store, node_id):
         return []
-    try:
-        incidents.flush(store, settings)
-        ipforensics.backfill(store)
-    except Exception:  # noqa: BLE001 - the digest and the purge still have to run
-        logging.getLogger(__name__).exception("incident messages or IP backfill failed")
-    ran: list[str] = []
-    for job in due_jobs(store, settings, now):
-        run_job(store, settings, job)
-        ran.append(job)
-    return ran
+    def attempt(name: str, fn, *args) -> bool:
+        try:
+            fn(*args)
+            return True
+        except Exception:  # noqa: BLE001 - one failing job must not stop the others
+            logging.getLogger(__name__).exception("scheduled job %s failed", name)
+            return False
+
+    attempt("incidents", incidents.flush, store, settings)
+    attempt("ip backfill", ipforensics.backfill, store)
+    attempt("disk check", check_disk, store, settings)
+    return [job for job in due_jobs(store, settings, now) if attempt(job, run_job, store, settings, job)]
 
 
 async def scheduler_loop(store: Store, settings: Settings, node_id: str | None = None,

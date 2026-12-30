@@ -1,6 +1,7 @@
 """Agent daemon: enrollment, heartbeat, log collection, spool sending, FIM/SCA/vuln tasks."""
 from __future__ import annotations
 
+import contextlib
 import gzip
 import hashlib
 import json
@@ -159,6 +160,20 @@ def _version_tuple(value: str) -> tuple[int, ...]:
     return tuple(parts)
 
 
+def _split_events(events: list[dict], max_items: int = 2000, max_bytes: int = 6 * 1024 * 1024) -> list[list[dict]]:
+    """Slices the manager accepts: at most 2000 events and well under its 8 MiB body limit."""
+    out: list[list[dict]] = [[]]
+    size = 0
+    for ev in events:
+        n = len(json.dumps(ev, ensure_ascii=False).encode("utf-8", "replace")) + 2
+        if out[-1] and (len(out[-1]) >= max_items or size + n > max_bytes):
+            out.append([])
+            size = 0
+        out[-1].append(ev)
+        size += n
+    return out
+
+
 def _chunk_findings(findings: list[dict], max_items: int = 2000, max_bytes: int = 2 * 1024 * 1024) -> list[list[dict]]:
     """Split findings into chunks small enough for one report request.
 
@@ -195,7 +210,9 @@ class Agent:
         self.client = Client(cfg)
         self.stop = threading.Event()
         self._task_lock = threading.Lock()
+        self._active_tasks: set[int] = set()
         self._vuln_lock = threading.Lock()
+        self._fim_lock = threading.Lock()
         self._send_lock = threading.Lock()
         self.log_lock = threading.Lock()
         self._fim_watcher: fim.InotifyWatcher | None = None
@@ -285,9 +302,6 @@ class Agent:
         # split so each outbox item stays below ~500 events
         for i in range(0, len(batch), 250):
             self.spool.enqueue("events", {"events": batch[i : i + 250]})
-        dropped = self.spool.prune()
-        if dropped:
-            self.log(f"spool full: dropped the {dropped} oldest items (manager unreachable for too long?)")
         return len(batch)
 
     # ---------------------------------------------------------------- sender
@@ -311,9 +325,9 @@ class Agent:
             for it in event_items:
                 merged.extend(it["payload"].get("events") or [])
             ok = True
-            for i in range(0, len(merged), 2000):
+            for part in _split_events(merged):
                 try:
-                    self.client.ingest(merged[i : i + 2000])
+                    self.client.ingest(part)
                 except ApiError as exc:
                     ok = False
                     if exc.status in (401, 403):
@@ -385,7 +399,9 @@ class Agent:
         if not cfg.get("enabled", True):
             return {"enabled": False, "files": 0, "changes": 0}
         paths, exclude, max_bytes, _interval, _realtime = self.fim_config()
-        entries, changes = fim.full_scan(self.spool, paths, exclude, max_bytes)
+        # a second scan during the first one would see half a baseline and report the rest as created
+        with self._fim_lock:
+            entries, changes = fim.full_scan(self.spool, paths, exclude, max_bytes)
         if push_baseline:
             self.push_baseline(entries)
         self.push_fim_changes(changes)
@@ -401,9 +417,9 @@ class Agent:
         payload_entries.sort(key=lambda e: e["path"])
         # each chunk replaces only its own slice (after, upto] of the sorted paths
         after = ""
-        for i in range(0, len(payload_entries), 20000):
-            chunk = payload_entries[i : i + 20000]
-            upto = chunk[-1]["path"] if i + 20000 < len(payload_entries) else ""
+        for i in range(0, len(payload_entries), 10000):
+            chunk = payload_entries[i : i + 10000]
+            upto = chunk[-1]["path"] if i + 10000 < len(payload_entries) else ""
             self.spool.enqueue("fim_baseline", {"files": chunk, "replace": True, "after": after, "upto": upto})
             after = upto
 
@@ -430,6 +446,11 @@ class Agent:
                              f"changes there are found by the full scan every {interval}s")
             except Exception as exc:  # noqa: BLE001
                 self.log(f"inotify unavailable ({exc}); falling back to periodic polling")
+        # before the first change is handled: check_path needs the baseline. inotify queues meanwhile.
+        try:
+            self.log(f"fim initial scan: {self.run_fim_scan(push_baseline=True)}")
+        except Exception as exc:  # noqa: BLE001
+            self.log(f"fim initial scan error: {exc}")
         pending: set[str] = set()
         last_flush = time.time()
         while not self.stop.is_set():
@@ -835,15 +856,16 @@ class Agent:
     # ---------------------------------------------------------------- tasks
     def handle_tasks(self) -> int:
         """Fetch tasks and run each in its own thread so a slow scan never blocks heartbeats."""
-        if self._task_lock.locked():
-            return 0
-        tasks = self.client.tasks()
+        # the manager hands a scan out again after 2 h; skip one that is still queued or running here
+        tasks = [t for t in self.client.tasks() if int(t["id"]) not in self._active_tasks]
         for task in tasks:
+            self._active_tasks.add(int(task["id"]))
             threading.Thread(target=self._run_task, args=(task,), name="task", daemon=True).start()
         return len(tasks)
 
     def _run_task(self, task: dict) -> None:
-        with self._task_lock:
+        # scans run one at a time; blocking an IP cannot wait for them
+        with contextlib.nullcontext() if task.get("type") == "active_response" else self._task_lock:
             ttype = task.get("type")
             payload = task.get("payload") or {}
             status, result = "done", {}
@@ -869,6 +891,7 @@ class Agent:
             # through the spool, so a manager that is down right now still gets the result later
             self.spool.enqueue("task_result", {"task_id": int(task["id"]), "status": status, "result": result,
                                                "task_type": ttype or ""})
+            self._active_tasks.discard(int(task["id"]))
             self.send_pending()
             self.log(f"task {task['id']} {ttype} -> {status}")
 
@@ -889,35 +912,38 @@ class Agent:
         return out
 
     # ---------------------------------------------------------------- loops
+    def _beat(self) -> None:
+        beat = self.client.heartbeat()
+        if int(beat.get("config_rev") or 0) != int(self.cfg.config_rev or 0):
+            self.refresh_config(force=True)
+
     def control_loop(self) -> None:
-        last_hb = 0.0
-        last_cfg = 0.0
-        last_tasks = 0.0
+        steps = (("heartbeat", self._beat), ("task", self.handle_tasks), ("config", self.refresh_config))
+        due = {name: 0.0 for name, _ in steps}
         while not self.stop.is_set():
-            now = time.time()
-            try:
-                if now - last_cfg >= self.cfg.interval_config_sec:
-                    self.refresh_config()
-                    last_cfg = now
-                if now - last_tasks >= self.cfg.interval_task_sec:
-                    self.handle_tasks()
-                    last_tasks = now
-                if now - last_hb >= self.cfg.interval_heartbeat_sec:
-                    beat = self.client.heartbeat()
-                    last_hb = now
-                    if int(beat.get("config_rev") or 0) != int(self.cfg.config_rev or 0):
-                        self.refresh_config(force=True)
-            except ApiError as exc:
-                self.log(f"control loop api error: {exc}")
-                self.stop.wait(5)
-            except Exception as exc:  # noqa: BLE001
-                self.log(f"control loop error: {type(exc).__name__}: {exc}")
+            for name, step in steps:
+                if time.time() < due[name]:
+                    continue
+                # one try per step: a failing config or task call must not make the host look offline
+                try:
+                    step()
+                    due[name] = time.time() + getattr(self.cfg, f"interval_{name}_sec")
+                except Exception as exc:  # noqa: BLE001
+                    due[name] = time.time() + 15
+                    self.log(f"{name} error: {type(exc).__name__}: {exc}")
             self.stop.wait(1)
 
     def collect_loop(self) -> None:
+        paused = False
         while not self.stop.is_set():
             try:
-                self.enqueue_events(self.collect_events())
+                if self.spool.is_full():
+                    if not paused:
+                        self.log("spool full: reading paused, nothing dropped; it resumes once the manager takes data")
+                    paused = True
+                else:
+                    paused = False
+                    self.enqueue_events(self.collect_events())
             except Exception as exc:  # noqa: BLE001
                 self.log(f"collect error: {type(exc).__name__}: {exc}")
             self.stop.wait(2)
@@ -975,10 +1001,6 @@ class Agent:
         except Exception as exc:  # noqa: BLE001
             self.log(f"initial config refresh failed: {type(exc).__name__}: {exc}")
         self.log(f"agent {self.cfg.agent_id} starting; manager={self.cfg.manager_url}")
-        try:
-            self.run_fim_scan()
-        except Exception as exc:  # noqa: BLE001
-            self.log(f"fim initial scan error: {exc}")
         threads = [
             threading.Thread(target=self.control_loop, name="control", daemon=True),
             threading.Thread(target=self.collect_loop, name="collect", daemon=True),

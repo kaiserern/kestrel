@@ -207,8 +207,10 @@ def create_alert(store: Store, settings: Settings, alert: dict) -> int | None:
         # Per agent, not fleet-wide: a global cap of 8/min let one noisy host starve every
         # other host's alerts (measured: a burst of 8 rule hits silently dropped the 7th and
         # 8th alert). One host still cannot flood the queue.
+        # HIGH only competes with HIGH and CRITICAL: a flood of MEDIUM must not hide it.
         recent = c.execute(
-            "SELECT count(*) AS n FROM alerts WHERE agent_id = %s AND created_at > now() - interval '60 seconds'",
+            "SELECT count(*) AS n FROM alerts WHERE agent_id = %s AND created_at > now() - interval '60 seconds'"
+            + (" AND severity IN ('HIGH', 'CRITICAL')" if severity == "HIGH" else ""),
             (alert["agent_id"],),
         ).fetchone()
         if severity != "CRITICAL" and int((recent or {}).get("n") or 0) >= settings.max_alerts_per_min:

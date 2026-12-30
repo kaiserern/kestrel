@@ -96,7 +96,7 @@ def correlate(store: Store, event: dict) -> list[dict]:
                         f"{changes} file changes were recorded in the 15 minutes before this process ran. "
                         "Compare the changed paths with the command that ran."
                     ),
-                    "dedupe_key": f"{agent_id}|correlation|fim_then_exec|{entity or agent_id}",
+                    "dedupe_key": f"{agent_id}|correlation|fim_then_exec",
                 }
             )
     return out

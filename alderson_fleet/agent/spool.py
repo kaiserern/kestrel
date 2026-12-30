@@ -127,15 +127,14 @@ class Spool:
             (tries, time.time() + delay, error[:400], item_id),
         )
 
-    def prune(self, max_rows: int = 200000) -> int:
-        """Bound the spool: drop the oldest items above max_rows (oldest data is expendable)."""
-        conn = self.conn()
-        count = self.pending_count()
-        if count <= max_rows:
-            return 0
-        cut = count - max_rows
-        conn.execute("DELETE FROM outbox WHERE id IN (SELECT id FROM outbox ORDER BY id LIMIT ?)", (cut,))
-        return cut
+    def is_full(self, max_bytes: int = 1024 ** 3) -> bool:
+        """True when queued data reaches max_bytes: the caller stops reading logs, nothing is dropped.
+
+        ponytail: fixed 1 GiB; make it a group setting if hosts need a longer manager outage.
+        """
+        c = self.conn()
+        pages, free, size = (c.execute(f"PRAGMA {p}").fetchone()[0] for p in ("page_count", "freelist_count", "page_size"))
+        return (pages - free) * size >= max_bytes
 
     # -- FIM baseline -----------------------------------------------------
     def fim_rows(self, path: str | None = None) -> dict[str, dict]:

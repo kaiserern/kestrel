@@ -7,6 +7,7 @@ import hashlib
 import os
 import pwd
 import re
+import shlex
 import shutil
 import stat
 import subprocess
@@ -60,6 +61,27 @@ def _read(root: str, path: str) -> str | None:
             return fh.read(512 * 1024)
     except OSError:
         return None
+
+
+def _sshd_options(root: str, path: str = "/etc/ssh/sshd_config", depth: int = 0):
+    """(file, keyword, value) in the order sshd reads them, Include expanded in place.
+
+    ponytail: stops at the first Match block, so per-user or per-address overrides are not judged.
+    """
+    for line in (_read(root, path) or "").splitlines():
+        m = re.match(r"\s*(\w+)(?:\s*=\s*|\s+)(.*)", line)
+        if not m:
+            continue
+        key, value = m.group(1).lower(), m.group(2)
+        if key == "match":
+            return
+        if key != "include":
+            yield path, key, value.split("#")[0].strip().strip('"')
+        elif depth < 16:
+            for pattern in shlex.split(value, comments=True):
+                full = os.path.join(root, os.path.join("/etc/ssh", pattern).lstrip("/"))
+                for found in sorted(glob.glob(full)):
+                    yield from _sshd_options(root, "/" + os.path.relpath(found, root), depth + 1)
 
 
 def _cmd_runner(argv: list[str], timeout: int = 10) -> tuple[int, str]:
@@ -130,6 +152,13 @@ def evaluate(check: dict, root: str = "/", run=_cmd_runner) -> dict:
                     if match:
                         return {"result": "pass", "evidence": f"{'/' + os.path.relpath(path, root)}: {match.group(0).strip()[:120]}"}
             return {"result": "fail", "evidence": f"no match in {', '.join(check.get('paths') or [])[:200]}"}
+        if ctype == "sshd_option":
+            # sshd keeps the first value it reads, so only that one counts
+            for path, key, value in _sshd_options(root):
+                if key == check["key"].lower():
+                    ok = re.fullmatch(check["pattern"], value, re.IGNORECASE)
+                    return {"result": "pass" if ok else "fail", "evidence": f"{path}: {check['key']} {value[:120]}"}
+            return {"result": "fail", "evidence": f"{check['key']} is not set in sshd_config"}
         if ctype == "file_mode":
             full = os.path.join(root, check["path"].lstrip("/"))
             try:

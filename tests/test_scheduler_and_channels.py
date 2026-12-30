@@ -142,3 +142,25 @@ def test_sidecar_health_aggregates(monkeypatch):
     assert h["total_events_scored"] == 300
     assert h["avg_events_per_sec"] == 18.0
     assert h["p99_latency_ms"] == 400
+
+
+def test_failing_job_does_not_stop_the_others(store, settings, monkeypatch):
+    def boom(*_):
+        raise RuntimeError("down")
+
+    monkeypatch.setattr(scheduler.incidents, "flush", boom)
+    monkeypatch.setattr(scheduler, "due_jobs", lambda *_: ["digest", "retention"])
+    monkeypatch.setattr(scheduler, "run_job", lambda s, c, job: boom() if job == "digest" else {})
+    assert scheduler.tick(store, settings, "node-a") == ["retention"]
+
+
+def test_disk_warning_is_sent_once_per_level(store, settings, monkeypatch):
+    from collections import namedtuple
+
+    from alderson_fleet.manager import maintenance
+    usage = namedtuple("usage", "total used free")
+    sent = []
+    monkeypatch.setattr(notify, "notify_digest", lambda st, text: sent.append(text) or {"teams": True})
+    for used, level, messages in ((50, 0, 0), (81, 80, 1), (82, 80, 1), (91, 90, 2), (87, 90, 2), (70, 0, 2), (80, 80, 3)):
+        monkeypatch.setattr(maintenance.shutil, "disk_usage", lambda _, u=used: usage(100, u, 100 - u))
+        assert maintenance.check_disk(store, settings) == level and len(sent) == messages, used

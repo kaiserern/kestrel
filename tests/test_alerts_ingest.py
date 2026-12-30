@@ -205,3 +205,14 @@ def test_rate_cap_is_per_agent_not_fleet_wide(store, settings, fake_sidecar):
     sidecar = fake_sidecar(tiers=["incident_page"])
     out = ingest_events(store, settings, sidecar, other, _events(1))
     assert out["alerts"] >= 1, "the second agent was suppressed by the first agent's alert burst"
+
+
+def test_medium_flood_does_not_hide_a_high_alert(store, settings):
+    from alderson_fleet.manager.alerts import create_alert
+    aid = _agent(store, settings, host="vm-office-14")
+    for i in range(settings.max_alerts_per_min):
+        store.execute("INSERT INTO alerts(agent_id, tier, severity, category, dedupe_key, title) "
+                      "VALUES (%s, 'review', 'MEDIUM', 'auth', %s, 'filler')", (aid, f"m{i}"))
+    base = {"agent_id": aid, "category": "auth", "entity_id": "203.0.113.51", "title": "x"}
+    assert create_alert(store, settings, {**base, "severity": "MEDIUM", "dedupe_key": f"{aid}|m"}) is None
+    assert create_alert(store, settings, {**base, "severity": "HIGH", "dedupe_key": f"{aid}|h"})

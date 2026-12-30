@@ -47,10 +47,48 @@ def run_retention(store: Store, settings: Settings) -> dict:
         counts["enroll_tokens"] = c.execute(
             "DELETE FROM enroll_tokens WHERE expires_at < now() - interval '7 days'"
         ).rowcount
+        # bookkeeping, not logs; kept as long as the alerts and the audit log it belongs to
+        counts["alert_state"] = c.execute(
+            "DELETE FROM alert_state WHERE last_alert_ts < now() - (%s * interval '1 day')", (settings.alert_retention_days,)
+        ).rowcount
+        counts["agent_tasks"] = c.execute(
+            "DELETE FROM agent_tasks WHERE coalesce(finished_at, created_at) < now() - (%s * interval '1 day')",
+            (settings.audit_retention_days,),
+        ).rowcount
         c.commit()
     store.set_meta("last_retention_ts", str(time.time()))
     store.set_meta("last_retention_counts", json.dumps(counts))
     return counts
+
+
+DISK_TEXT = {
+    "en": "Alderson Fleet · disk {pct}% full\n{site}: {free:.1f} GB free of {total:.0f} GB on the manager disk.\n"
+          "No logs are deleted automatically. Add storage or move old backups before it runs out.",
+    "id": "Alderson Fleet · disk terisi {pct}%\n{site}: sisa {free:.1f} GB dari {total:.0f} GB di disk manager.\n"
+          "Log gak dihapus otomatis. Tambah storage atau pindahin backup lama sebelum penuh.",
+}
+
+
+def check_disk(store: Store, settings: Settings) -> int:
+    """Message the chat channels once when the disk passes 80% and once more at 90%. Returns the level."""
+    from .notify import alert_language, email_ready, notify_digest, with_channels
+
+    # ponytail: sees the manager's own volume; a database on another disk needs its own check
+    path = next((p for p in (settings.state_dir, settings.backup_dir) if os.path.isdir(p)), "/")
+    disk = shutil.disk_usage(path)
+    pct = 100 * disk.used / ((disk.used + disk.free) or 1)
+    level = 90 if pct >= 90 else 80 if pct >= 80 else 0
+    last = int(store.get_meta("disk_alert_level") or 0)
+    if level == last or (level < last and pct >= last - 5):  # 5 points of slack, so 80% does not flap
+        return last
+    if level > last:
+        st = with_channels(store, settings)
+        sent = notify_digest(st, DISK_TEXT[alert_language(st)].format(
+            pct=int(pct), site=settings.site, free=disk.free / 1e9, total=disk.total / 1e9))
+        if not any(sent.values()) and (st.telegram_configured or st.teams_configured or email_ready(st)):
+            return last  # every channel failed: try again on the next tick
+    store.set_meta("disk_alert_level", str(level))
+    return level
 
 
 def _pg_bin(name: str) -> str:

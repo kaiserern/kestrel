@@ -752,6 +752,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
 
     @app.get("/hosts/{agent_id}", response_class=HTMLResponse)
     def host_page(request: Request, agent_id: str):
+        require_page_user(request)
         row = next((r for r in _fleet_rows() if r["agent_id"] == agent_id), None)
         if not row:
             raise HTTPException(status_code=404, detail="host not found")
@@ -1211,6 +1212,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
     # ------------------------------------------------------------------ settings / admin
     @app.get("/settings", response_class=HTMLResponse)
     def settings_page(request: Request):
+        require_page_user(request)
         return _settings_view(request)
 
     def _settings_view(request: Request, new_token: str = "", new_secret: str = "") -> HTMLResponse:
