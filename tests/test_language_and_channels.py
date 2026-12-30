@@ -145,7 +145,7 @@ def test_alert_language_indonesian_by_default_and_english_override(store, settin
     card = notify.build_teams_card(alert, "vm-1", settings)
     assert card["conversationId"] == "19:abc@thread.tacv2"
     body = str(card["attachments"][0]["content"])
-    assert "ALERT KEAMANAN" in body and "APA YANG TERJADI" in body
+    assert "Cek dulu" in body and "Lihat log dan detail" in body
     from dataclasses import replace
     english_settings = replace(settings, notify_language="en")
     tg_en = notify.format_alert_telegram(alert, "vm-1", english_settings)

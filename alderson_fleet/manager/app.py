@@ -29,7 +29,7 @@ from . import ai_analyst
 from . import alerts as alert_svc
 from . import compliance as compliance_svc
 from ..changelog import load_changelog
-from . import maintenance, notify, reports, reporting as report_svc, security
+from . import incidents, ipforensics, maintenance, notify, reports, reporting as report_svc, security
 from .audit import log_action
 from .ingest import ingest_events
 from .scoring import Sidecar
@@ -153,6 +153,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
     templates.env.filters["sev_word"] = _sev_word
     templates.env.filters["cat_label"] = lambda c: category_label(c, i18n.current_lang.get())
     templates.env.filters["num"] = _fmt_num
+    templates.env.tests["ip"] = ipforensics.valid_ip
     templates.env.filters["res_word"] = lambda v: (
         {"pass": "lulus", "fail": "gagal", "not_verified": "menunggu", "not_applicable": "nggak berlaku"}.get(
             str(v), {"waiting": "menunggu", "n/a": "nggak berlaku", "pass": "lulus", "fail": "gagal"}.get(str(v), str(v)))
@@ -1171,6 +1172,29 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
         return _export_response(payload, fmt, "alderson-fleet-" + selected + "-compliance-" + tpl["key"])
 
     # ------------------------------------------------------------------ audit
+    # ------------------------------------------------------------------ IP forensics
+    @app.get("/ip", response_class=HTMLResponse)
+    def ip_page(request: Request, q: str = "", days: int = 0, logs: int = 0):
+        require_page_user(request)
+        q, days = q.strip()[:40], max(0, min(days, 3650))
+        valid = ipforensics.valid_ip(q)
+        found = ipforensics.summary(store, settings, q, days) if valid else None
+        return page(request, "ip.html", {
+            "q": q, "days": days, "f": found, "d": ipforensics.details(store, found) if found and logs else None,
+            "error": "" if valid or not q else "Type one valid IPv4 address, for example 10.20.3.15."})
+
+    @app.get("/ip/export.{fmt}")
+    def ip_export(request: Request, fmt: str, q: str = "", days: int = 0):
+        user = require_page_user(request)
+        q, days = q.strip()[:40], max(0, min(days, 3650))
+        if fmt not in ("pdf", "xlsx") or not ipforensics.valid_ip(q):
+            raise HTTPException(404)
+        found = ipforensics.summary(store, settings, q, days)
+        payload = report_svc.build_ip_report(fmt, found, ipforensics.details(store, found), days, request_language(request))
+        log_action(store, "ip.export", actor=user["username"], ip=client_ip(request), object=q,
+                   detail={"format": fmt, "days": days})
+        return _export_response(payload, fmt, "alderson-fleet-ip-" + q)
+
     @app.get("/audit", response_class=HTMLResponse)
     def audit_page(request: Request, q: str = "", page_no: int = 1):
         user = require_page_user(request)
@@ -1223,8 +1247,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
             ca_hint = ("Self-signed certificate: copy /etc/pki/tls/certs/fleet.crt from this host to "
                        "the VM and add --ca-bundle fleet.crt to the command above.")
         active = notify.with_channels(store, settings)
-        preview_alert = notify.sample_alert()
-        preview = notify.preview_payload(preview_alert, "web-gateway-01", active)
+        preview = notify.preview_payload(*incidents.sample(active), active)
         pref_fields: list[dict] = [
             {"key": "notify_show_server", "label": "Server", "desc": "Hostname or agent id"},
             {"key": "notify_show_category", "label": "Category", "desc": "Sign-in activity, file integrity, ..."},
@@ -1448,12 +1471,12 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
         if action != "test":
             return back("notice", "Notification settings saved")
         active = notify.with_channels(store, settings)
-        sample = notify.sample_alert()
+        sample, sample_host = incidents.sample(active)
         results = {}
         if active.telegram_configured:
-            results["Telegram"] = notify.send_telegram(active, notify.format_alert_telegram(sample, "web-gateway-01", active))
+            results["Telegram"] = notify.send_telegram(active, notify.format_alert_telegram(sample, sample_host, active))
         if active.teams_configured:
-            results["Teams"] = notify.send_teams(active, notify.build_teams_card(sample, "web-gateway-01", active))
+            results["Teams"] = notify.send_teams(active, notify.build_teams_card(sample, sample_host, active))
         if not results:
             return back("error", "Nothing to test: fill in the Telegram token and chat id, or the Teams webhook")
         sent_word = "terkirim" if request_language(request) == "id" else "sent"
@@ -1477,8 +1500,10 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
                 values["notify_categories"] = [str(x) for x in q.getlist("categories")] if hasattr(q, "getlist") else []
             values["notify_evidence_chars"] = q.get("notify_evidence_chars") or active.notify_evidence_chars
             values["notify_footer"] = q.get("notify_footer") or ""
+            values["notify_mode"] = q.get("notify_mode") or active.notify_mode
+            values["notify_language"] = q.get("notify_language", active.notify_language)
             active = notify.apply_alert_prefs(active, values, strict=False)
-        payload = notify.preview_payload(notify.sample_alert(), "web-gateway-01", active)
+        payload = notify.preview_payload(*incidents.sample(active), active)
         return JSONResponse(payload)
 
     @app.post("/settings/alert-prefs")
@@ -1506,6 +1531,9 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
             "notify_evidence_chars": str(form.get("notify_evidence_chars") or "320"),
             "notify_footer": str(form.get("notify_footer") or ""),
             "notify_language": str(form.get("notify_language") or ""),
+            "notify_mode": str(form.get("notify_mode") or "incident"),
+            "notify_wait_min": str(form.get("notify_wait_min") or "5"),
+            "notify_group_exclude": str(form.get("notify_group_exclude") or ""),
         }
         for field in notify.SHOW_FIELDS:
             values[field] = checked_true(field)
@@ -1519,12 +1547,12 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
         if action != "test":
             return back("notice", "Alert settings saved")
         active = notify.with_channels(store, settings)
-        sample = notify.sample_alert()
+        sample, sample_host = incidents.sample(active)
         results = {}
         if active.telegram_configured:
-            results["Telegram"] = notify.send_telegram(active, notify.format_alert_telegram(sample, "web-gateway-01", active))
+            results["Telegram"] = notify.send_telegram(active, notify.format_alert_telegram(sample, sample_host, active))
         if active.teams_configured:
-            results["Teams"] = notify.send_teams(active, notify.build_teams_card(sample, "web-gateway-01", active))
+            results["Teams"] = notify.send_teams(active, notify.build_teams_card(sample, sample_host, active))
         if not results:
             return back("error", "Nothing to test: configure Telegram or Teams above")
         sent_word = "terkirim" if request_language(request) == "id" else "sent"

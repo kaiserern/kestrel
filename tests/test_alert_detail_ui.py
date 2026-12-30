@@ -88,7 +88,7 @@ def test_alert_design_settings_and_live_preview(store, settings):
     assert page.status_code == 200
     for needle in ("Alert design and preview", 'id="alert-design"', 'id="alert-prefs-form"',
                    'data-preview-body="telegram"', 'data-preview-body="teams"', "HIGH ALERT",
-                   "ALDERSON FLEET · SECURITY ALERT", "WHAT TO CHECK", "WHAT HAPPENED"):
+                   "team-strip", "Check first", "WHAT TO CHECK", "WHAT HAPPENED"):
         assert needle in page.text, needle
     csrf = re.search(r'name="csrf" value="([^"]+)"', page.text).group(1)
 
@@ -119,7 +119,7 @@ def test_alert_design_settings_and_live_preview(store, settings):
     assert live.status_code == 200
     payload = live.json()
     assert "Preview note" in payload["telegram"] and "WHAT HAPPENED" in payload["telegram"]
-    assert "team-kicker" in payload["teams"] and "Preview note" in payload["teams"]
+    assert "team-strip" in payload["teams"] and "Preview note" in payload["teams"]
 
     # a specific category filter and validation when nothing is selected
     only = dict(form)

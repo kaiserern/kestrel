@@ -208,6 +208,20 @@
             {% endfor %}
           </select>
         </div>
+        <div class="pref-row">
+          <label class="field-label" for="pref-mode">Messages</label>
+          <select class="input input-sm" id="pref-mode" name="notify_mode">
+            <option value="incident" {% if settings.notify_mode == 'incident' %}selected{% endif %}>One per incident</option>
+            <option value="alert" {% if settings.notify_mode == 'alert' %}selected{% endif %}>One per alert</option>
+          </select>
+        </div>
+        <div class="pref-row">
+          <label class="field-label" for="pref-wait">Waiting time (minutes)</label>
+          <input class="input input-sm" id="pref-wait" name="notify_wait_min" type="number" min="1" max="60" value="{{ settings.notify_wait_min }}">
+        </div>
+        <label class="field-label" for="pref-exclude">Never group on these addresses</label>
+        <input class="input" id="pref-exclude" name="notify_group_exclude" value="{{ settings.notify_group_exclude }}" placeholder="10.20.0.5 10.30.0.0/24">
+        <p class="hint">One per incident: alerts from the same IP are collected, also across servers, and sent as one message after the waiting time. Critical goes out at once. The dashboard still keeps every alert. List your proxy, load balancer and scanner addresses here, so unrelated alerts are not mixed.</p>
         <div class="pref-cats">
           <label class="check-item pref-all"><input type="checkbox" name="all_categories" value="1" {% if prefs.all_categories %}checked{% endif %}> All categories</label>
           <div class="category-grid" aria-label="Alert categories">

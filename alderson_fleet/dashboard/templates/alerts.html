@@ -101,7 +101,7 @@
       <div class="al-meta">
         <a href="/hosts/{{ a.agent_id }}">{{ a.host or a.agent_id }}</a>
         <span>·</span> {{ a.category | cat_label }}
-        {% if a.entity_id %}<span>·</span> target <span class="mono">{{ a.entity_id }}</span>{% endif %}
+        {% if a.entity_id %}<span>·</span> target <span class="mono">{% if a.entity_id is ip %}<a class="link" href="/ip?q={{ a.entity_id | urlencode }}">{{ a.entity_id }}</a>{% else %}{{ a.entity_id }}{% endif %}</span>{% endif %}
         {% if a.case_id %}<span>·</span> <a href="/cases/{{ a.case_id }}">case #{{ a.case_id }}</a>{% endif %}
       </div>
       {% if a.description %}<p class="al-desc">{{ a.description }}</p>{% endif %}

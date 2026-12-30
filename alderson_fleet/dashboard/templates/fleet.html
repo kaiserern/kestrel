@@ -69,7 +69,7 @@
     {% if sources %}
     <div class="hbars">
       {% for r in sources %}
-      <div class="hbar"><span class="hbar-label mono">{{ r.entity_id }}</span><span class="hbar-track"><span style="width: {{ 100 * r.n / sources[0].n }}%"></span></span><span class="hbar-num">{{ r.n }}</span></div>
+      <div class="hbar"><span class="hbar-label mono">{% if r.entity_id is ip %}<a class="link" href="/ip?q={{ r.entity_id | urlencode }}">{{ r.entity_id }}</a>{% else %}{{ r.entity_id }}{% endif %}</span><span class="hbar-track"><span style="width: {{ 100 * r.n / sources[0].n }}%"></span></span><span class="hbar-num">{{ r.n }}</span></div>
       {% endfor %}
     </div>
     {% else %}<div class="empty">No source addresses in the last 24 hours.</div>{% endif %}

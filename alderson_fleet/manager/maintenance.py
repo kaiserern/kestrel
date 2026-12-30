@@ -28,6 +28,12 @@ def run_retention(store: Store, settings: Settings) -> dict:
         counts["alerts"] = c.execute(
             "DELETE FROM alerts WHERE ts < now() - (%s * interval '1 day')", (settings.alert_retention_days,)
         ).rowcount
+        counts["ip_activity"] = c.execute(
+            "DELETE FROM ip_activity WHERE last_ts < now() - (%s * interval '1 day')", (settings.event_retention_days,)
+        ).rowcount
+        counts["incidents"] = c.execute(
+            "DELETE FROM incidents WHERE updated_at < now() - interval '30 days'"
+        ).rowcount
         counts["sca_scans"] = c.execute(
             "DELETE FROM sca_scans WHERE finished_at < now() - (%s * interval '1 day')", (settings.scan_retention_days,)
         ).rowcount

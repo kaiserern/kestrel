@@ -41,11 +41,13 @@ def test_teams_card_shape():
     assert att["contentType"] == "application/vnd.microsoft.card.adaptive"
     card = att["content"]
     assert card["type"] == "AdaptiveCard"
-    assert card["body"][0]["items"][0]["text"] == "ALDERSON FLEET · SECURITY ALERT"
-    facts = {f["title"]: f["value"] for f in card["body"] if f.get("type") == "FactSet" for f in f["facts"]}
-    assert facts["Server"] == "vm-office-01"
-    assert facts["Case"] == "#7"
-    assert facts["Category"] == "File integrity"
+    assert "HIGH" in str(card["body"][0])
+    tiles = next(b for b in card["body"] if b["type"] == "ColumnSet")["columns"]
+    shown = {t["items"][0]["inlines"][0]["text"]: t["items"][1]["inlines"][0]["text"] for t in tiles}
+    assert shown["Server"] == "vm-office-01" and shown["Category"] == "File integrity"
+    details = next(b for b in card["body"] if b.get("id") == "details")
+    assert details["isVisible"] is False and "#7" in str(details)
+    assert card["actions"][-1]["targetElements"] == ["details"]
     assert card["actions"][0]["url"].startswith("https://fleet.example.internal/alerts")
 
 
@@ -139,7 +141,7 @@ def test_evidence_length_and_fields_are_configurable():
     assert "WHAT TO CHECK" not in text
     assert "WHAT HAPPENED" in text
     card = notify.build_teams_card(alert, "vm-office-01", st)["attachments"][0]["content"]
-    ev = [b for b in card["body"] if b.get("type") == "Container"][1]["items"][1]["inlines"][0]["text"]
+    ev = [b for b in card["body"] if b.get("type") == "Container"][-1]["items"][-1]["inlines"][0]["text"]
     assert len(ev) <= 81 and ev.endswith("…")
     st2 = Settings(notify_show_evidence=True, notify_show_description=False)
     text2 = notify.format_alert_telegram(_rich_alert(), "vm-office-01", st2)
@@ -154,12 +156,12 @@ def test_file_alert_card_shows_reason_and_both_hashes():
     st = Settings(dashboard_url="https://fleet.example.internal", notify_language="en")
     card = notify.build_teams_card(alert, "vm-1", st)["attachments"][0]["content"]
     body = str(card)
-    assert "Sudoers file modified (HIGH)" in card["body"][0]["items"][1]["text"]
+    assert card["body"][1]["text"] == "Sudoers file modified" and "HIGH" in str(card["body"][0])
     assert "FILE DETAILS" in body and "a" * 64 in body and "b" * 64 in body and "Teleport" in body
-    assert [a["url"] for a in card["actions"]] == [
+    assert [a["url"] for a in card["actions"] if "url" in a] == [
         "https://fleet.example.internal/alerts/5", "https://fleet.example.internal/cases/7"]
     indo = str(notify.build_teams_card(alert, "vm-1", Settings(notify_language="id")))
-    assert "File sudoers diubah (TINGGI)" in indo and "DETAIL FILE" in indo and "sesi Teleport" in indo
+    assert "File sudoers diubah" in indo and "TINGGI" in indo and "DETAIL FILE" in indo and "sesi Teleport" in indo
 
 
 def test_time_shows_wib_and_utc():
@@ -183,7 +185,7 @@ def test_preview_payload_uses_same_formatter_and_sample():
     payload = notify.preview_payload(notify.sample_alert(), "web-gateway-01", Settings())
     assert "HIGH ALERT" in payload["telegram"] and "WHAT TO CHECK" in payload["telegram"]
     assert "fleet.example.internal/alerts/128" in payload["telegram"]
-    assert "team-kicker" in payload["teams"] and "team-steps" in payload["teams"]
+    assert "team-strip" in payload["teams"] and "team-steps" in payload["teams"]
     assert "Field integrity" not in payload["telegram"]
 
 

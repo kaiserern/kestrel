@@ -1,0 +1,132 @@
+{% extends "base.html" %}
+{% block title %}IP Forensics · Alderson Fleet{% endblock %}
+{% block module %}IP Forensics{% endblock %}
+{% block heading %}IP Forensics{% endblock %}
+{% block note %}<p class="note">Type an IP address to see which servers it reached, when, and what it did there, from the logs of every agent.</p>{% endblock %}
+
+{% block content %}
+<form method="get" action="/ip" class="filter-row">
+  <input class="input input-sm grow mono" name="q" value="{{ q }}" placeholder="10.20.3.15" maxlength="40" aria-label="IP address" required>
+  <select class="input input-sm" name="days" aria-label="Period">
+    {% for value, label in [(0, 'All stored logs'), (1, 'Last 24 hours'), (7, 'Last 7 days'), (30, 'Last 30 days'), (90, 'Last 90 days')] %}
+    <option value="{{ value }}" {% if days == value %}selected{% endif %}>{{ label }}</option>
+    {% endfor %}
+  </select>
+  <button class="btn btn-secondary" type="submit">Search</button>
+</form>
+
+{% if f %}
+{% if f.backfill %}<p class="hint">Older logs are still being added in the background, so counts can still go up.</p>{% endif %}
+{% if not f.trail and not f.alerts %}
+<div class="empty">This address does not appear in the stored logs for this period.</div>
+{% else %}
+<div class="facts">
+  <div class="fact"><span class="fact-label">Servers reached</span><span class="fact-value">{{ f.servers | length | num }}</span></div>
+  <div class="fact"><span class="fact-label">Log lines</span><span class="fact-value">{{ f.hits | num }}</span></div>
+  <div class="fact"><span class="fact-label">Alerts</span><span class="fact-value">{{ f.alert_count | num }}</span></div>
+  <div class="fact"><span class="fact-label">First seen</span><span class="fact-value" style="font-size:13px">{{ f.first_ts | ts if f.first_ts else '-' }}</span></div>
+  <div class="fact"><span class="fact-label">Last seen</span><span class="fact-value" style="font-size:13px">{{ f.last_ts | ts if f.last_ts else '-' }}</span></div>
+  <div class="fact"><span class="fact-label">Known-bad list</span><span class="fact-value" style="font-size:15px">{{ 'Listed' if f.ioc else 'Not listed' }}</span></div>
+</div>
+<div class="inline-form wrap" style="margin-top:14px">
+  <a class="btn btn-secondary" href="/ip/export.pdf?q={{ f.ip | urlencode }}&amp;days={{ days }}">Export PDF</a>
+  <a class="btn btn-secondary" href="/ip/export.xlsx?q={{ f.ip | urlencode }}&amp;days={{ days }}">Export Excel</a>
+</div>
+
+<section class="section-block" aria-label="Servers reached"><div class="card">
+  <div class="section-head"><h2>Servers reached</h2><span class="section-meta">in the order they were reached</span></div>
+  <div class="table-wrap"><table class="ledger-table stack-table">
+    <thead><tr><th>Server</th><th>First seen</th><th>Last seen</th><th>Active days</th><th>Log lines</th><th>Through</th></tr></thead>
+    <tbody>
+      {% for s in f.servers %}
+      <tr>
+        <td><a class="link" href="/hosts/{{ s.agent_id }}">{{ s.host }}</a></td>
+        <td class="mono small">{{ s.first_ts | ts }}</td>
+        <td class="mono small">{{ s.last_ts | ts }}</td>
+        <td class="mono small">{{ s.days | length }}</td>
+        <td class="mono small">{{ s.hits | num }}</td>
+        <td class="small">{% for kind, n in s.kinds.items() %}<span>{{ kind | cat_label }}</span> <span class="mono muted">{{ n | num }}</span>{% if not loop.last %} · {% endif %}{% endfor %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table></div>
+</div></section>
+
+<section class="section-block" aria-label="Timeline"><div class="card">
+  <div class="section-head"><h2>Timeline</h2><span class="section-meta">per day, newest first</span></div>
+  <div class="table-wrap"><table class="ledger-table stack-table">
+    <thead><tr><th>From</th><th>Until</th><th>Server</th><th>Log type</th><th>Log lines</th></tr></thead>
+    <tbody>
+      {% for r in f.trail[:200] %}
+      <tr>
+        <td class="mono small">{{ r.first_ts | ts }}</td>
+        <td class="mono small">{{ r.last_ts | ts }}</td>
+        <td><a class="link" href="/hosts/{{ r.agent_id }}">{{ r.host }}</a></td>
+        <td class="small">{{ r.category | cat_label }}</td>
+        <td class="mono small">{{ r.hits | num }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table></div>
+  {% if f.trail | length > 200 %}<p class="hint">Showing the newest 200 rows. The export has more.</p>{% endif %}
+</div></section>
+
+<section class="section-block" aria-label="Related alerts"><div class="card">
+  <div class="section-head"><h2>Related alerts</h2><span class="section-meta">newest 100</span></div>
+  <ul class="row-list small">
+    {% for a in f.alerts %}
+    <li class="row-item">
+      <span class="mono small muted">{{ a.ts | ts }}</span>
+      <span class="small">{{ a.severity | sev_word }}</span>
+      <a class="link grow" href="/alerts/{{ a.id }}">{{ a.title }}</a>
+      <a class="link small" href="/hosts/{{ a.agent_id }}">{{ a.host }}</a>
+      {% if a.case_id %}<a class="link small" href="/cases/{{ a.case_id }}">case #{{ a.case_id }}</a>{% endif %}
+    </li>
+    {% else %}<li class="row-item muted">No alerts for this address in this period.</li>{% endfor %}
+  </ul>
+</div></section>
+
+{% if f.blocks %}
+<section class="section-block" aria-label="Block history"><div class="card">
+  <div class="section-head"><h2>Block history</h2></div>
+  <ul class="row-list small">
+    {% for b in f.blocks %}
+    <li class="row-item"><span class="mono small muted">{{ b.ts | ts }}</span><span class="grow">{{ b.host }}</span><span class="mono small">{{ b.status }}</span><span class="mono small">{{ (b.ttl_sec or 0) // 60 }} min</span><span class="small muted">{{ b.actor }}</span></li>
+    {% endfor %}
+  </ul>
+</div></section>
+{% endif %}
+
+<section class="section-block" id="logs" aria-label="Sign-ins and original logs"><div class="card">
+  <div class="section-head"><h2>Sign-ins and original logs</h2></div>
+  {% if not d %}
+  <p class="section-lead">This reads the original log lines and can take a few seconds.</p>
+  <a class="btn btn-primary" href="/ip?q={{ f.ip | urlencode }}&amp;days={{ days }}&amp;logs=1#logs">Show sign-ins and logs</a>
+  {% else %}
+  {% if d.partial %}<p class="hint">Only part of the logs is shown. Choose a shorter period to see the rest.</p>{% endif %}
+  <div class="table-wrap"><table class="ledger-table stack-table">
+    <thead><tr><th>Server</th><th>User tried</th><th>Failed</th><th>Successful</th><th>First seen</th><th>Last seen</th></tr></thead>
+    <tbody>
+      {% for r in d.logins %}
+      <tr>
+        <td>{{ r.host }}</td><td class="mono small">{{ r.user }}</td><td class="mono small">{{ r.failed | num }}</td>
+        <td class="mono small">{% if r.ok %}<b>{{ r.ok | num }}</b>{% else %}0{% endif %}</td>
+        <td class="mono small">{{ r.first_ts | ts }}</td><td class="mono small">{{ r.last_ts | ts }}</td>
+      </tr>
+      {% else %}<tr><td colspan="6" class="muted">No sign-in attempts found.</td></tr>{% endfor %}
+    </tbody>
+  </table></div>
+  <ul class="row-list small" style="margin-top:14px">
+    {% for e in d.lines %}
+    <li class="row-item stack-sm">
+      <div class="row-line"><span class="mono small muted">{{ e.ts | ts }}</span><span class="grow">{{ e.host }}</span><span class="small">{{ e.category | cat_label }}</span></div>
+      <pre class="evidence-block">{{ e.raw }}</pre>
+    </li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+</div></section>
+{% endif %}
+<p class="hint">Only activity that was logged shows up here. Behind a proxy, NAT or VPN one address can be many people, and with DHCP the same address can move to another device.</p>
+{% endif %}
+{% endblock %}

@@ -13,6 +13,7 @@ import psycopg
 from ..common import classify, clean_text
 from ..config import Settings
 from ..store import Store, ts_to_dt, utcnow
+from . import ipforensics
 from .alerts import alert_from_event, create_alert
 from .correlation import correlate
 from .detection import detect_event
@@ -232,6 +233,12 @@ def ingest_events(store: Store, settings: Settings, sidecar: Sidecar, agent_id: 
     inserted_seq = {int(r["seq"]) for r in inserted_rows if r["seq"]}
     accepted = len(inserted_rows)
     dup += len(fresh) - accepted
+    try:
+        ipforensics.add(store, (
+            (agent_id, item["ts"], item["category"], item["raw"])
+            for item in scored_events if not item["seq"] or int(item["seq"]) in inserted_seq))
+    except Exception:  # noqa: BLE001 - the events are stored; only the IP summary misses this batch
+        log.exception("IP summary not updated (agent %s)", agent_id)
 
     # correlation counts stored events, this batch included, so it has to run after the INSERT
     for item in scored_events:

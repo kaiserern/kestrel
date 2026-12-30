@@ -1,6 +1,7 @@
 """Shared helpers for the Alderson VM sensor."""
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import re
@@ -101,6 +102,18 @@ def extract_ip(text: str) -> str:
             return candidate
     return ""
 
+
+def all_ips(text: str) -> list[str]:
+    """Every distinct IPv4 address in a log line, without loopback, 0.0.0.0 and broadcast."""
+    found: dict[str, None] = {}
+    for candidate in dict.fromkeys(IPV4_RE.findall(text or "")):
+        try:
+            ipaddress.IPv4Address(candidate)
+        except ValueError:
+            continue
+        if not candidate.startswith(("127.", "0.")) and candidate != "255.255.255.255":
+            found[candidate] = None
+    return list(found)
 
 def short_name(path: str) -> str:
     return Path(path).name

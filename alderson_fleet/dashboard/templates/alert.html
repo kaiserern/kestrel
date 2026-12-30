@@ -10,7 +10,7 @@
   <div class="fact"><span class="fact-label">Status</span><span class="fact-value" style="font-size:15px">{{ a.status.replace('_', ' ') }}</span>
     {% if a.ack_by %}<span class="fact-of">by {{ a.ack_by }}</span>{% endif %}</div>
   <div class="fact"><span class="fact-label">When</span><span class="fact-value" style="font-size:13px">{{ a.ts | ts }}</span><span class="fact-of">{{ a.ts | ago }}</span></div>
-  <div class="fact"><span class="fact-label">Target</span><span class="fact-value mono" style="font-size:13px">{{ a.entity_id or '-' }}</span><span class="fact-of">{{ a.category | cat_label }}</span></div>
+  <div class="fact"><span class="fact-label">Target</span><span class="fact-value mono" style="font-size:13px">{% if a.entity_id is ip %}<a class="link" href="/ip?q={{ a.entity_id | urlencode }}">{{ a.entity_id }}</a>{% else %}{{ a.entity_id or '-' }}{% endif %}</span><span class="fact-of">{{ a.category | cat_label }}</span></div>
   <div class="fact"><span class="fact-label">Raised by</span><span class="fact-value" style="font-size:15px">{{ a | origin }}</span></div>
 </div>
 

@@ -2,6 +2,13 @@
 
 All notable changes to Alderson Fleet, newest first. The dashboard Changelog page reads this file.
 
+## [0.18.0] - 2026-12-30
+**Summary:** One message per incident instead of one per alert, a new Teams card, and an IP Forensics page.
+- Alerts from the same IP are collected for 5 minutes, also across servers, and sent as one message to Teams, Telegram and e-mail. Critical goes out at once. A single Medium alert stays on the dashboard only.
+- After the message, the incident stays quiet unless it gets more severe or reaches another server. Settings has the waiting time, addresses to never group on, and a switch back to one message per alert.
+- The Teams card is redesigned: severity strip, number tiles, a short timeline and the first thing to check. The log and other details open with a button.
+- New IP Forensics page: type an IPv4 address to see which servers it reached, when, through which log type, its sign-in attempts, alerts and blocks. Export to PDF and Excel. Logs stored before this version are added in the background.
+
 ## [0.17.1] - 2026-12-30
 **Summary:** Tidy exports in PDF, Word, Excel and CSV, and a daily digest in Indonesian.
 - Charts in PDF and Word are redrawn: no overlapping labels or oversized bars, and long alert titles keep the file path at the end.

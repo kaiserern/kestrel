@@ -16,7 +16,7 @@ from datetime import datetime
 
 from ..config import Settings
 from ..store import Store, fmt_clock
-from . import cluster
+from . import cluster, incidents, ipforensics
 from .audit import log_action
 
 CHECK_INTERVAL_SEC = 30
@@ -127,6 +127,11 @@ def tick(store: Store, settings: Settings, node_id: str, now: datetime | None = 
     """
     if not cluster.acquire_scheduler_lease(store, node_id):
         return []
+    try:
+        incidents.flush(store, settings)
+        ipforensics.backfill(store)
+    except Exception:  # noqa: BLE001 - the digest and the purge still have to run
+        logging.getLogger(__name__).exception("incident messages or IP backfill failed")
     ran: list[str] = []
     for job in due_jobs(store, settings, now):
         run_job(store, settings, job)

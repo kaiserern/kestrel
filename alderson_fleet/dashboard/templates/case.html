@@ -54,7 +54,7 @@
       </div>
       <div class="alert-meta">
         {{ a.category | cat_label }}
-        {% if a.entity_id %} · target <span class="mono">{{ a.entity_id }}</span>{% endif %}
+        {% if a.entity_id %} · target <span class="mono">{% if a.entity_id is ip %}<a class="link" href="/ip?q={{ a.entity_id | urlencode }}">{{ a.entity_id }}</a>{% else %}{{ a.entity_id }}{% endif %}</span>{% endif %}
         {% if a.rule_product %} · product {{ a.rule_product }}{% endif %}
       </div>
       {% if a.description %}<p class="alert-desc">{{ a.description }}</p>{% endif %}

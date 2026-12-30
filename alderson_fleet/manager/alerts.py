@@ -1,16 +1,34 @@
 """Alert creation: tier gate, dedupe/cooldown, rate limit, case attach, notifications."""
 from __future__ import annotations
 
+import logging
 import re
 from concurrent.futures import ThreadPoolExecutor
 
 from ..common import SECURITY_CATEGORIES, redact
 from ..config import Settings
 from ..store import Store, utcnow
-from . import notify
+from . import incidents, notify
+
+log = logging.getLogger(__name__)
 
 # a slow Telegram/Teams/SMTP server must not hold up ingest
 _notify_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="notify")
+
+
+
+def _dispatch(store: Store, settings: Settings, alert: dict, host: str) -> None:
+    """Hand a stored alert to its incident, or send it by itself in per-alert mode."""
+    # the scheduler sends the collected incidents; without it every alert goes out by itself
+    if settings.notify_mode == "incident" and settings.scheduler_enabled:
+        try:
+            if incidents.record(store, settings, alert, host):
+                _notify_pool.submit(incidents.flush, store, settings)
+            return
+        except Exception:  # noqa: BLE001 - never lose the message because grouping failed
+            log.exception("alert %s could not be grouped, sending it by itself", alert["id"])
+    _notify_pool.submit(notify.notify_alert, settings, alert, host)
+
 
 # origin -> why this kind of alert exists, for the detail page
 ORIGIN_WHY = {
@@ -247,10 +265,10 @@ def create_alert(store: Store, settings: Settings, alert: dict) -> int | None:
     if alert_id is not None:
         active = notify.with_channels(store, settings)
         has_channel = active.telegram_configured or active.teams_configured or notify.email_ready(active)
-        if has_channel and notify.should_notify(active, severity, alert.get("category") or ""):
+        if has_channel:
             host_row = store.query_one("SELECT host FROM agents WHERE agent_id = %s", (alert["agent_id"],))
-            _notify_pool.submit(
-                notify.notify_alert,
+            _dispatch(
+                store,
                 active,
                 {
                     "id": alert_id,

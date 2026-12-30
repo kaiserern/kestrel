@@ -53,6 +53,9 @@ class Settings:
     notify_show_link: bool = True
     notify_evidence_chars: int = 320
     notify_footer: str = ""
+    notify_mode: str = "incident"  # or "alert": one message per alert
+    notify_wait_min: int = 5
+    notify_group_exclude: str = ""  # proxies and scanners: never group on these addresses
     session_cookie: str = "alfleet_session"
     cookie_secure: bool = False
     enrollment_ttl_hours: int = 24

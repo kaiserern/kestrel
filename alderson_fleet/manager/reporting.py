@@ -76,8 +76,18 @@ REPORT_ID = {
     "False positive": "Bukan ancaman",
     "Pass": "Lulus", "Fail": "Gagal", "Waiting": "Menunggu", "Waiting for data": "Menunggu data",
     "N/A": "N/A", "Not applicable": "Nggak berlaku",
+    "IP forensics": "Forensik IP", "Activity": "Aktivitas", "Sign-in": "Login", "Alert": "Alert", "Log line": "Baris log",
+    "Log lines": "Baris log", "Type": "Jenis", "Seen": "Terlihat", "log lines, until": "baris log, sampai", "until": "sampai",
+    "failed": "gagal", "successful": "berhasil", "Last": "Terakhir", "days": "hari", "All stored logs": "Semua log yang tersimpan",
+    "On the known-bad list": "Masuk daftar IP bahaya", "Not on the known-bad list": "Nggak ada di daftar IP bahaya",
+    "Log lines per server": "Baris log per server", "Log lines per type": "Baris log per jenis",
+    "Not every original log line is included.": "Nggak semua baris log asli ikut di sini.",
 }
 NOTES = {
+    "ip": {
+        "en": "Only logged activity is included. Behind a proxy, NAT or VPN one address can be many people.",
+        "id": "Isinya cuma aktivitas yang kecatat di log. Di belakang proxy, NAT, atau VPN, satu IP bisa dipakai banyak orang.",
+    },
     "alerts": {
         "en": "Shows the latest 5,000 matching alerts. Long evidence is shortened here; the CSV has all of it.",
         "id": "Berisi maksimal 5.000 alert terbaru yang cocok. Bukti yang panjang dipotong di sini, versi lengkapnya ada di CSV.",
@@ -375,6 +385,14 @@ def dashboard_chart_png(kind: str, summary: dict, rows: list[dict], lang: str = 
             ax = _panel(fig, x, h1 + 2 * GAP, half, h2, tr(title, lang))
             _legend(ax, [(tr(l, lang), RESULT_COLORS[k]) for k, l in zip(RESULT_ORDER, ("Pass", "Fail", "Waiting", "N/A"))])
             _bars(ax, [(name, [(c[k], RESULT_COLORS[k]) for k in RESULT_ORDER]) for name, c in data], 0, lang, top=0.98)
+    elif kind == "ip":
+        servers = [(s["host"], s["hits"]) for s in sorted(rows, key=lambda s: -s["hits"])[:10]]
+        h1, h2 = height(len(servers)), height(len(summary))
+        fig = figure(h1 + h2 + 3 * GAP)
+        for y, h, title, data in ((GAP, h1, "Log lines per server", servers),
+                                  (h1 + 2 * GAP, h2, "Log lines per type", list(summary.items()))):
+            ax = _panel(fig, GAP, y, full, h, tr(title, lang))
+            _bars(ax, [(k, [(v, DEFAULT_ACCENT)]) for k, v in data], sum(v for _, v in data), lang)
     else:
         total = len(rows)
         severities = dict(_top([{"s": str(r.get("severity") or "").upper()} for r in rows], "s", 99, "-"))
@@ -463,6 +481,7 @@ _WIDTHS = {
     ("requirement", "requirement_status", "host", "control", "result"): [95, 34, 50, 54, 34],
     ("ts", "severity", "status", "category", "host", "title", "evidence"): [34, 17, 25, 30, 32, 54, 75],
     ("ts", "severity", "status", "category", "host", "title"): [40, 20, 30, 38, 40, 99],
+    ("ts", "kind", "host", "evidence"): [38, 34, 42, 153],
 }
 
 
@@ -810,6 +829,63 @@ def build_report(fmt: str, kind: str, *, rows: list[dict], tpl: dict, filters: d
     if fmt == "xlsx":
         return build_xlsx(counts=counts, chart_rows=rows, **common)
     return {"pdf": build_pdf, "docx": build_docx}[fmt](chart=dashboard_chart_png(kind, counts or {}, rows, lang), **common)
+
+
+def build_ip_report(fmt: str, found: dict, detail: dict, days: int, lang: str) -> bytes:
+    """IP forensics as PDF or Excel: numbers first, then one table with everything that was found."""
+    from .notify import category_label, ilang
+
+    def row(ts, kind: str, host: str, text: str) -> dict:
+        return {"ts": ts, "kind": tr(kind, lang), "host": host, "evidence": text}
+
+    rows = [row(r["first_ts"], "Activity", r["host"], f"{category_label(r['category'], lang)}: {r['hits']:,} "
+                f"{tr('log lines, until', lang)} {fmt_time(r['last_ts'], lang)}") for r in found["trail"][:2000]]
+    rows += [row(r["first_ts"], "Sign-in", r["host"], f"{r['user']}: {r['failed']:,} {tr('failed', lang)}, "
+                 f"{r['ok']:,} {tr('successful', lang)}, {tr('until', lang)} {fmt_time(r['last_ts'], lang)}")
+             for r in detail["logins"]]
+    rows += [row(a["ts"], "Alert", a["host"], f"#{a['id']} {show(a['severity'], lang)}: {ilang(a['title'], lang)}")
+             for a in found["alerts"]]
+    rows += [row(e["ts"], "Log line", e["host"], e["raw"]) for e in detail["lines"]]
+    columns = _columns(lang, ("ts", "When"), ("kind", "Type"), ("host", "Server"), ("evidence", "Detail"))
+    summary = [(tr("Server", lang), len(found["servers"])), (tr("Log lines", lang), found["hits"]),
+               (tr("Alerts", lang), found["alert_count"])]
+    period = f"{tr('Last', lang)} {days} {tr('days', lang)}" if days else tr("All stored logs", lang)
+    listed = tr("On the known-bad list" if found["ioc"] else "Not on the known-bad list", lang)
+    seen = f"{fmt_time(found['first_ts'], lang)} – {fmt_time(found['last_ts'], lang)}" if found["trail"] else "-"
+    tpl = resolve_template("audit", default_title=f"{tr('IP forensics', lang)} {found['ip']}",
+                           default_subtitle=f"{tr('Seen', lang)} {seen}. {listed}.", lang=lang)
+    meta = f"{tr('Generated', lang)} {fmt_time(utcnow(), lang)} · {period}"
+    note = NOTES["ip"]["id" if lang == "id" else "en"]
+    if detail["partial"]:
+        note += " " + tr("Not every original log line is included.", lang)
+    if fmt == "pdf":
+        kinds = {category_label(k, lang): v for k, v in list(found["kinds"].items())[:8]}
+        return build_pdf(title=tpl["title"], subtitle=tpl["subtitle"], meta=meta, prepared_by=tpl["prepared_by"],
+                         footer=tpl["footer"], accent=tpl["accent"], summary=summary, columns=columns, rows=rows,
+                         chart=dashboard_chart_png("ip", kinds, found["servers"], lang), note=note, lang=lang)
+    wb = Workbook()
+    ws = wb.active
+    ws.title = tr("Summary", lang)
+    for text in (tpl["title"], tpl["subtitle"], meta, note):
+        ws.append([_safe_cell(text)])
+    ws["A1"].font = Font(name="Calibri", bold=True, size=16)
+    for r, (label, value) in enumerate(summary, start=6):
+        ws.cell(row=r, column=1, value=label)
+        ws.cell(row=r, column=2, value=value).number_format = "#,##0"
+    ws.column_dimensions["A"].width = 26
+    data = wb.create_sheet(tr("Detail", lang))
+    _header_cells(data, 1, [label for _, label in columns], tpl["accent"])
+    for c, width in enumerate((30, 14, 24, 110), start=1):
+        data.column_dimensions[get_column_letter(c)].width = width
+    for r, item in enumerate(rows, start=2):
+        for c, (key, _) in enumerate(columns, start=1):
+            cell = data.cell(row=r, column=c, value=_safe_cell(_fmt_value(item[key], iso=True)))
+            cell.alignment = Alignment(wrap_text=True, vertical="top")
+    data.freeze_panes = "A2"
+    data.auto_filter.ref = data.dimensions
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
 
 
 def compliance_report_rows(post: dict) -> list[dict]:
