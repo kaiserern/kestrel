@@ -15,7 +15,7 @@ import time
 from datetime import datetime
 
 from ..config import Settings
-from ..store import Store
+from ..store import Store, fmt_clock
 from . import cluster
 from .audit import log_action
 
@@ -33,9 +33,18 @@ def _validate_hhmm(value: str) -> str:
     raise ValueError("time must be HH:MM")
 
 
+def _in_wib_and_utc(hhmm: str) -> str:
+    """A server-clock HH:MM in both zones, so nobody has to know what TZ the container runs in."""
+    try:
+        hour, minute = _validate_hhmm(hhmm).split(":")
+    except ValueError:
+        return ""
+    return fmt_clock(datetime.now().replace(hour=int(hour), minute=int(minute)).astimezone())
+
+
 def schedule_config(store: Store, settings: Settings) -> dict:
     """Current schedule, meta overrides env defaults."""
-    return {
+    cfg = {
         "digest_enabled": store.get_meta("sched_digest_enabled", "1" if settings.digest_enabled else "0") == "1",
         "digest_time": store.get_meta("sched_digest_time", settings.digest_time) or settings.digest_time,
         "retention_enabled": store.get_meta(
@@ -46,6 +55,9 @@ def schedule_config(store: Store, settings: Settings) -> dict:
         "last_digest_ts": store.get_meta("last_digest_ts"),
         "last_retention_ts": store.get_meta("last_retention_ts"),
     }
+    cfg["digest_clock"] = _in_wib_and_utc(cfg["digest_time"])
+    cfg["retention_clock"] = _in_wib_and_utc(cfg["retention_time"])
+    return cfg
 
 
 def save_schedule(store: Store, *, digest_enabled: bool, digest_time: str, retention_enabled: bool,

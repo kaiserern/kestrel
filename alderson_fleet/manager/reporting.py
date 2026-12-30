@@ -31,6 +31,8 @@ from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.platypus import Image as RLImage
 from reportlab.platypus import KeepTogether, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
+from ..store import WIB, fmt_time
+
 from docx import Document
 from docx.enum.section import WD_ORIENT
 from docx.enum.text import WD_ALIGN_PARAGRAPH
@@ -212,11 +214,14 @@ def chart_panels(kind: str, summary: dict, rows: list[dict]) -> list[dict]:
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")
 
 
-def _fmt_value(value) -> str:
+_ISO_TS = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d\S*(?:Z|[+-]\d\d:\d\d)")
+
+
+def _fmt_value(value, iso: bool = False) -> str:
     if value is None:
         return ""
-    if hasattr(value, "strftime"):
-        return value.strftime("%d %b %Y, %H:%M UTC")
+    if hasattr(value, "strftime") or (isinstance(value, str) and _ISO_TS.fullmatch(value)):
+        return fmt_time(value, iso=iso)
     return _CONTROL.sub("", str(value))
 
 
@@ -601,15 +606,16 @@ def build_xlsx(
     _style_excel_header(data_ws, 1, len(columns), accent)
     for r_i, row in enumerate(rows, start=2):
         for c_i, (key, _) in enumerate(columns, start=1):
-            value = _safe_cell(row.get(key, ""))
-            if isinstance(value, datetime):
-                value = value.strftime("%Y-%m-%d %H:%M UTC")
+            value = row.get(key, "")
+            if isinstance(value, (datetime, str)):
+                value = _fmt_value(value, iso=True)  # year first, so the column still sorts
+            value = _safe_cell(value)
             data_ws.cell(row=r_i, column=c_i, value=value)
             data_ws.cell(row=r_i, column=c_i).alignment = Alignment(wrap_text=True, vertical="top")
             data_ws.cell(row=r_i, column=c_i).font = Font(name="Calibri", size=9)
     data_ws.freeze_panes = "A2"
     data_ws.auto_filter.ref = data_ws.dimensions
-    widths = {"evidence": 70, "raw": 70, "title": 42, "check_title": 32, "requirement_title": 34, "host": 18, "control": 18, "status": 13, "severity": 12, "ts": 21, "checked_at": 21}
+    widths = {"evidence": 70, "raw": 70, "title": 42, "check_title": 32, "requirement_title": 34, "host": 18, "control": 18, "status": 13, "severity": 12, "ts": 36, "checked_at": 36}
     for c_i, (key, _) in enumerate(columns, start=1):
         data_ws.column_dimensions[get_column_letter(c_i)].width = widths.get(key, 16)
     buf = io.BytesIO()
@@ -980,7 +986,7 @@ def _mpl_trend(ax, title: str, rows: list[dict]):
     for ts in stamps:
         idx = min(n - 1, int((ts - start) / bin_sec))
         counts[idx] += 1
-    labels = [(datetime.fromtimestamp(start + i * bin_sec, tz=timezone.utc)).strftime(fmt) for i in range(n)]
+    labels = [(datetime.fromtimestamp(start + i * bin_sec, tz=WIB)).strftime(fmt) for i in range(n)]
     x = list(range(n))
     ax.bar(x, counts, color="#e3b58c", width=0.72, edgecolor="none", zorder=2)
     ax.plot(x, counts, color="#c56f2d", linewidth=2.2, marker="o", markersize=4, zorder=3)
@@ -989,6 +995,7 @@ def _mpl_trend(ax, title: str, rows: list[dict]):
     ax.set_xticklabels(labels, rotation=35, ha="right")
     ax.set_title(title, loc="left", color="#2b2118", fontsize=15, fontweight="bold")
     ax.set_ylabel("Alerts", fontsize=10.5)
+    ax.set_xlabel("WIB (UTC + 7 hours)", fontsize=9)
     ax.grid(axis="x", visible=False)
     ax.grid(axis="y", color="#e8dfd2", linewidth=0.7)
     ax.set_axisbelow(True)

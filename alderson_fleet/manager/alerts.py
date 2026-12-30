@@ -1,6 +1,7 @@
 """Alert creation: tier gate, dedupe/cooldown, rate limit, case attach, notifications."""
 from __future__ import annotations
 
+import re
 from concurrent.futures import ThreadPoolExecutor
 
 from ..common import SECURITY_CATEGORIES, redact
@@ -42,6 +43,51 @@ NEXT_STEPS = {
 NEXT_STEPS["integrity"] = NEXT_STEPS["fim"]
 DEFAULT_STEPS = ["Read the evidence line: is it part of normal work on this server?",
                  "If it is expected, mark it as “Not a threat”. If not, acknowledge it and write down what you find in the case."]
+
+_WHO_CHANGED = "Did someone on the team do this, or was there a package update at that time?"
+# first match wins: path pattern, kind, why it matters, what to check
+FILE_KINDS = [(re.compile(p), kind, why, steps) for p, kind, why, steps in (
+    (r"/etc/sudoers\.d/.*teleport", "Sudoers",
+     "A file in this folder can give a user root access through sudo. Judging by the name, Teleport probably "
+     "manages it when a user signs in. It still needs a check.",
+     ["Match it with the Teleport sessions at the same time.",
+      "Read the file and make sure the sudo rights are reasonable.",
+      "If nobody recognises it, revoke the access and escalate."]),
+    (r"/etc/sudoers", "Sudoers",
+     "This file decides who can become root through sudo.",
+     [_WHO_CHANGED, "Read the file and make sure the sudo rights are reasonable.",
+      "If nobody recognises it, revoke the access and escalate."]),
+    (r"/etc/ssh/|/root/\.ssh/", "SSH",
+     "SSH files decide who can sign in to this server and how. A new key here can be a way back in for an attacker.",
+     [_WHO_CHANGED, "Look for SSH keys or settings that nobody recognises.",
+      "If something is wrong, remove the key and check who signed in."]),
+    (r"/etc/(ana)?cron|/var/spool/cron", "Cron",
+     "Cron runs commands on a schedule, often as root. Attackers use it to keep their program running.",
+     [_WHO_CHANGED, "Read the command in the file and which account runs it.",
+      "If nobody recognises it, disable the job and look for its process."]),
+    (r"/etc/(passwd|shadow|group|gshadow)", "Account",
+     "This file holds the accounts, passwords or groups on this server. It changes when an account is added or edited.",
+     [_WHO_CHANGED, "Look for new accounts, or accounts that now have uid 0.",
+      "If nobody recognises it, lock the account and check who signed in."]),
+    (r"/usr/s?bin/|/s?bin/", "Program",
+     "Programs in this folder are used by the whole system. Outside a package update they should not change.",
+     [_WHO_CHANGED, "Compare the file with the one from the package (rpm -Vf or dpkg -V).",
+      "If it does not match, isolate the server and escalate."]),
+    (r"", "System",
+     "This is a system setting. A wrong or unknown change can affect the whole server.",
+     [_WHO_CHANGED, "If not, compare the file with a backup and check who was signed in."]),
+)]
+
+
+def file_kind(path: str) -> tuple[str, str, list[str]]:
+    """(kind, why it matters, what to check) for a watched file."""
+    return next((kind, why, steps) for pattern, kind, why, steps in FILE_KINDS if pattern.match(path))
+
+
+def steps_for(category: str, entity_id: str = "") -> list[str]:
+    if category in ("fim", "integrity") and (entity_id or "").startswith("file:"):
+        return file_kind(entity_id[5:])[2]
+    return NEXT_STEPS.get(category, DEFAULT_STEPS)
 
 
 def origin(alert: dict) -> str:
@@ -224,6 +270,7 @@ def create_alert(store: Store, settings: Settings, alert: dict) -> int | None:
                     "rule_product": alert.get("rule_product") or "",
                     "tier": alert.get("tier") or "",
                     "source": alert.get("source") or "",
+                    "file": alert.get("file"),
                 },
                 (host_row or {}).get("host") or alert["agent_id"],
             )

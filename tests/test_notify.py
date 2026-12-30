@@ -1,6 +1,9 @@
 """Notification formatting: Telegram HTML, Teams Adaptive Card, thresholds, digest."""
+from datetime import datetime, timezone
+
 from alderson_fleet.config import Settings
 from alderson_fleet.manager import notify
+from alderson_fleet.store import fmt_time
 
 
 def _alert(**kw):
@@ -38,7 +41,7 @@ def test_teams_card_shape():
     assert att["contentType"] == "application/vnd.microsoft.card.adaptive"
     card = att["content"]
     assert card["type"] == "AdaptiveCard"
-    assert card["body"][0]["text"] == "ALDERSON FLEET · SECURITY ALERT"
+    assert card["body"][0]["items"][0]["text"] == "ALDERSON FLEET · SECURITY ALERT"
     facts = {f["title"]: f["value"] for f in card["body"] if f.get("type") == "FactSet" for f in f["facts"]}
     assert facts["Server"] == "vm-office-01"
     assert facts["Case"] == "#7"
@@ -121,7 +124,8 @@ def test_alert_preferences_can_hide_each_message_field():
     fact_titles = {f["title"] for f in card["body"] if f.get("type") == "FactSet" for f in f["facts"]}
     assert fact_titles == set()
     body_types = [b.get("type") for b in card["body"]]
-    assert "FactSet" not in body_types and "Container" not in body_types
+    assert "FactSet" not in body_types and body_types.count("Container") == 1  # header only
+    assert "vm-office-01" not in str(card)
     assert "actions" not in card
     assert "Contact the on-call analyst at ext. 120" in str(card)
 
@@ -135,11 +139,33 @@ def test_evidence_length_and_fields_are_configurable():
     assert "WHAT TO CHECK" not in text
     assert "WHAT HAPPENED" in text
     card = notify.build_teams_card(alert, "vm-office-01", st)["attachments"][0]["content"]
-    ev = [b for b in card["body"] if b.get("type") == "Container"][0]["items"][0]["inlines"][0]["text"]
+    ev = [b for b in card["body"] if b.get("type") == "Container"][1]["items"][1]["inlines"][0]["text"]
     assert len(ev) <= 81 and ev.endswith("…")
     st2 = Settings(notify_show_evidence=True, notify_show_description=False)
     text2 = notify.format_alert_telegram(_rich_alert(), "vm-office-01", st2)
     assert "EVIDENCE" in text2 and "WHAT HAPPENED" not in text2
+
+
+def test_file_alert_card_shows_reason_and_both_hashes():
+    path = "/etc/sudoers.d/teleport-dev"
+    alert = _alert(title=f"File integrity: modified {path}", entity_id=f"file:{path}", file={
+        "path": path, "change": "modified", "mode": "0440", "uid": 0, "gid": 0, "size": 61,
+        "sha256": "b" * 64, "old_sha256": "a" * 64})
+    st = Settings(dashboard_url="https://fleet.example.internal", notify_language="en")
+    card = notify.build_teams_card(alert, "vm-1", st)["attachments"][0]["content"]
+    body = str(card)
+    assert "Sudoers file modified (HIGH)" in card["body"][0]["items"][1]["text"]
+    assert "FILE DETAILS" in body and "a" * 64 in body and "b" * 64 in body and "Teleport" in body
+    assert [a["url"] for a in card["actions"]] == [
+        "https://fleet.example.internal/alerts/5", "https://fleet.example.internal/cases/7"]
+    indo = str(notify.build_teams_card(alert, "vm-1", Settings(notify_language="id")))
+    assert "File sudoers diubah (TINGGI)" in indo and "DETAIL FILE" in indo and "sesi Teleport" in indo
+
+
+def test_time_shows_wib_and_utc():
+    utc = timezone.utc
+    assert fmt_time(datetime(2026, 12, 29, 16, 55, tzinfo=utc), "en") == "29 Dec 2026, 23:55 WIB (16:55 UTC)"
+    assert fmt_time(datetime(2026, 12, 29, 18, 0, tzinfo=utc), "en") == "30 Dec 2026, 01:00 WIB (29 Dec 2026, 18:00 UTC)"
 
 
 def test_alert_category_filter_and_severity_threshold():

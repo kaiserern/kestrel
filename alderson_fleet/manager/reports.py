@@ -6,7 +6,7 @@ from datetime import timedelta
 
 from ..config import Settings
 from ..store import Store, ts_to_dt, utcnow
-from .alerts import create_alert, severity_for
+from .alerts import create_alert, file_kind, severity_for
 from .audit import log_action
 
 CRITICAL_FIM_PREFIXES = ("/etc/", "/usr/bin/", "/usr/sbin/", "/bin/", "/sbin/", "/root/.ssh/", "/var/spool/cron")
@@ -199,9 +199,10 @@ def report_fim_changes(store: Store, settings: Settings, agent_id: str, body: di
             "template_key": f"fim:{change}",
             "dedupe_key": f"{agent_id}|fim|{change}|{path}",
             "title": f"File integrity: {change} {path}",
-            "description": f"Critical file change {path} ({change}) reported by the agent.",
+            "description": file_kind(path)[1],
             "syntax_evidence": change,
             "raw": json.dumps({"path": path, "change": change, "sha256": ch.get("sha256"), "old": ch.get("old_sha256")}),
+            "file": {"path": path, "change": change, **{k: ch.get(k) for k in ("mode", "uid", "gid", "size", "sha256", "old_sha256")}},
         }
         if create_alert(store, settings, payload) is not None:
             alerts += 1

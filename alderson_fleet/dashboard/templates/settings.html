@@ -141,7 +141,7 @@
     <h2>Automation and alerts</h2>
     <span class="section-meta">last digest {{ state.last_digest | ago or 'never' }}</span>
   </div>
-  <p class="section-lead">One alert goes out to every channel that is configured. The manager checks this schedule every 30 seconds and runs each job once a day, on the server's clock.</p>
+  <p class="section-lead">One alert goes out to every channel that is configured. The manager checks this schedule every 30 seconds and runs each job once a day. The hours you fill in follow the server's clock; the WIB and UTC time is shown next to each one.</p>
   <ul class="row-list small" style="margin-top:10px">
     <li class="row-item"><span class="grow">Telegram</span><span class="mono">{{ 'configured' if settings.telegram_configured else 'not configured' }}</span></li>
     <li class="row-item"><span class="grow">Microsoft Teams</span><span class="mono">{{ 'configured' if settings.teams_configured else 'not configured' }}</span></li>
@@ -152,9 +152,11 @@
     <label class="check-item"><input type="checkbox" name="digest_enabled" value="1" {% if schedule.digest_enabled %}checked{% endif %}> Daily digest</label>
     <label class="field-label" for="digest-time">at</label>
     <input class="input input-sm" id="digest-time" name="digest_time" type="time" value="{{ schedule.digest_time }}" style="width:110px">
+    <span class="mono small">= {{ schedule.digest_clock }}</span>
     <label class="check-item"><input type="checkbox" name="retention_enabled" value="1" {% if schedule.retention_enabled %}checked{% endif %}> Retention clean-up</label>
     <label class="field-label" for="retention-time">at</label>
     <input class="input input-sm" id="retention-time" name="retention_time" type="time" value="{{ schedule.retention_time }}" style="width:110px">
+    <span class="mono small">= {{ schedule.retention_clock }}</span>
     <button class="btn btn-primary" type="submit">Save schedule</button>
   </form>
   <form method="post" action="/settings/digest" class="inline-form" style="margin-top:8px">

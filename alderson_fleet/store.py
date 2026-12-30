@@ -9,7 +9,7 @@ import os
 import threading
 import time
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import psycopg
@@ -40,6 +40,34 @@ def ts_to_dt(value) -> datetime | None:
         except ValueError:
             return None
         return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+
+# ponytail: WIB has no daylight saving, so a fixed offset is exact; use zoneinfo if another zone is ever needed
+WIB = timezone(timedelta(hours=7), "WIB")
+_MONTHS = {
+    "en": "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(),
+    "id": "Jan Feb Mar Apr Mei Jun Jul Agu Sep Okt Nov Des".split(),
+}
+
+
+def fmt_clock(value) -> str:
+    """'19:43 WIB (12:43 UTC)'"""
+    dt = ts_to_dt(value)
+    return f"{dt.astimezone(WIB):%H:%M} WIB ({dt.astimezone(timezone.utc):%H:%M} UTC)" if dt else ""
+
+
+def fmt_time(value, lang: str = "en", iso: bool = False) -> str:
+    """'30 Dec 2026, 19:43 WIB (12:43 UTC)'; the UTC date is added only when the day differs."""
+    dt = ts_to_dt(value)
+    if dt is None:
+        return "" if value is None else str(value)
+    wib, utc = dt.astimezone(WIB), dt.astimezone(timezone.utc)
+    months = _MONTHS.get(lang, _MONTHS["en"])
+
+    def day(d):
+        return f"{d:%Y-%m-%d}" if iso else f"{d:%d} {months[d.month - 1]} {d.year}"
+    utc_day = "" if wib.date() == utc.date() else day(utc) + ", "
+    return f"{day(wib)}, {wib:%H:%M} WIB ({utc_day}{utc:%H:%M} UTC)"
 
 
 def dt_to_ts(value) -> float | None:

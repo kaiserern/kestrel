@@ -22,7 +22,7 @@ from fastapi.staticfiles import StaticFiles
 from ..config import Settings
 from ..common import redact
 from .. import i18n
-from ..store import Store, get_store, ts_to_dt, utcnow
+from ..store import Store, fmt_clock, fmt_time, get_store, ts_to_dt, utcnow
 from ..version import __version__
 from . import agents as agent_svc
 from . import ai_analyst
@@ -97,13 +97,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
         if value is None:
             return "-"
         if hasattr(value, "strftime"):
-            text = value.strftime("%d %b %Y, %H:%M UTC")
-            if i18n.current_lang.get() == "id":
-                text = (text.replace("Jan", "Jan").replace("Feb", "Feb").replace("Mar", "Mar")
-                        .replace("Apr", "Apr").replace("May", "Mei").replace("Jun", "Jun")
-                        .replace("Jul", "Jul").replace("Aug", "Agu").replace("Sep", "Sep")
-                        .replace("Oct", "Okt").replace("Nov", "Nov").replace("Dec", "Des"))
-            return text
+            return fmt_time(value, i18n.current_lang.get())
         return str(value)
 
     def _fmt_ago(value):
@@ -160,8 +154,8 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
     templates.env.filters["cat_label"] = lambda c: category_label(c, i18n.current_lang.get())
     templates.env.filters["num"] = _fmt_num
     templates.env.filters["res_word"] = lambda v: (
-        {"pass": "lulus", "fail": "gagal", "not_verified": "menunggu", "not_applicable": "tidak berlaku"}.get(
-            str(v), {"waiting": "menunggu", "n/a": "tidak berlaku", "pass": "lulus", "fail": "gagal"}.get(str(v), str(v)))
+        {"pass": "lulus", "fail": "gagal", "not_verified": "menunggu", "not_applicable": "nggak berlaku"}.get(
+            str(v), {"waiting": "menunggu", "n/a": "nggak berlaku", "pass": "lulus", "fail": "gagal"}.get(str(v), str(v)))
         if i18n.current_lang.get() == "id" else
         {"pass": "pass", "fail": "fail", "not_verified": "waiting", "not_applicable": "n/a"}.get(str(v), str(v))
     )
@@ -460,7 +454,6 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
             "notice": request.query_params.get("notice", ""),
             "error": request.query_params.get("error", ""),
             "path": request.url.path,
-            "today": utcnow().strftime("%A, %d %B %Y"),
             "lang": lang,
             "next_path": next_path,
             "notify_language": notify.with_channels(store, settings).notify_language,
@@ -576,7 +569,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
         raw_hours = {r["h"]: int(r["n"]) for r in store.query(
             "SELECT date_trunc('hour', ts) AS h, count(*) AS n FROM alerts "
             "WHERE ts > now() - interval '24 hours' GROUP BY 1")}
-        hourly = [{"label": (cur_hour - timedelta(hours=i)).strftime("%H"),
+        hourly = [{"label": fmt_clock(cur_hour - timedelta(hours=i)),
                    "n": raw_hours.get(cur_hour - timedelta(hours=i), 0)} for i in range(23, -1, -1)]
         hourly_max = max([b["n"] for b in hourly] or [0]) or 1
         raw_case_hours = {r["h"]: int(r["n"]) for r in store.query(
@@ -602,8 +595,8 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
             "alerts_24h": summary["alerts_24h"],
             "cases_24h": sum(case_series),
             "peak": max(alert_series or [0]),
-            "labels": [hourly[0]["label"] + ":00", hourly[6]["label"] + ":00", hourly[12]["label"] + ":00",
-                       hourly[18]["label"] + ":00", "now"],
+            "labels": [hourly[0]["label"], hourly[6]["label"], hourly[12]["label"],
+                       hourly[18]["label"], "now"],
         }
         events_24h = int(store.scalar("SELECT count(*) FROM events WHERE ts > now() - interval '24 hours'") or 0)
         sca = store.query_one(
@@ -973,7 +966,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
             ev["raw"] = redact(ev["raw"], maxlen=500)
         return page(request, "alert.html", {
             "a": alert, "related": related, "why": alert_svc.ORIGIN_WHY[alert_svc.origin(alert)],
-            "steps": alert_svc.NEXT_STEPS.get(alert["category"], alert_svc.DEFAULT_STEPS),
+            "steps": alert_svc.steps_for(alert["category"], alert["entity_id"]),
         })
 
     @app.post("/alerts/{alert_id}/action")
@@ -1380,7 +1373,6 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
                 "evidence_options": evidence_options,
                 "preview_alert": preview["telegram"],
                 "preview_teams": preview["teams"],
-                "preview_when": notify._when(preview_alert.get("ts")),
                 "groups": groups,
                 "tokens": tokens,
                 "users": users,

@@ -35,7 +35,7 @@ services:
     build:
       context: ../..
       dockerfile: deploy/docker/Dockerfile.sidecar
-    image: alderson-fleet-sidecar:${ALDFLEET_VERSION:-0.16.1}
+    image: alderson-fleet-sidecar:${ALDFLEET_VERSION:-0.17.0}
     restart: unless-stopped
     logging: *logging
     mem_limit: 1536m
@@ -45,7 +45,7 @@ services:
     build:
       context: ../..
       dockerfile: deploy/docker/Dockerfile.sidecar
-    image: alderson-fleet-sidecar:${ALDFLEET_VERSION:-0.16.1}
+    image: alderson-fleet-sidecar:${ALDFLEET_VERSION:-0.17.0}
     restart: unless-stopped
     logging: *logging
     mem_limit: 1536m
@@ -55,7 +55,7 @@ services:
     build:
       context: ../..
       dockerfile: deploy/docker/Dockerfile.manager
-    image: alderson-fleet-manager:${ALDFLEET_VERSION:-0.16.1}
+    image: alderson-fleet-manager:${ALDFLEET_VERSION:-0.17.0}
     restart: unless-stopped
     logging: *logging
     depends_on:

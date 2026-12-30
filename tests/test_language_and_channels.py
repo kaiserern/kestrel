@@ -99,9 +99,9 @@ def test_language_switch_guide_and_indonesian_alert_pages(store, settings):
     client.cookies.set("alfleet_lang", "id")
     indo = client.get("/alerts?category=auth")
     assert indo.status_code == 200
-    for needle in ("Peringatan", "Semua peringatan", "Filter peringatan", "Aktivitas login",
-                   "Percobaan login SSH untuk pengguna tidak dikenal admin dari 198.51.100.9",
-                   "Ada yang mencoba login sebagai pengguna yang tidak ada di server ini. [T1110.001]",
+    for needle in ("Alert", "Semua alert", "Filter alert", "Aktivitas login",
+                   "Ada yang coba login SSH pakai user nggak dikenal admin dari 198.51.100.9",
+                   "Ada yang coba login pakai user yang nggak ada di server ini. [T1110.001]",
                    "Panduan", "EN"):
         assert needle in indo.text, needle
     assert 'href="/guide"' in indo.text and 'class="lang-opt is-active" href="/language/id' in indo.text
@@ -109,7 +109,7 @@ def test_language_switch_guide_and_indonesian_alert_pages(store, settings):
     guide_id = client.get("/guide")
     assert guide_id.status_code == 200
     for needle in ("Panduan", "TEAMS_WEBHOOK_URL", "TEAMS_DEFAULT_CONVERSATION_ID",
-                   "Menyiapkan webhook Microsoft Teams", "Menyiapkan Telegram"):
+                   "Pasang webhook Microsoft Teams", "Pasang Telegram"):
         assert needle in guide_id.text, needle
     client.cookies.set("alfleet_lang", "en")
     guide_en = client.get("/guide")
@@ -117,7 +117,7 @@ def test_language_switch_guide_and_indonesian_alert_pages(store, settings):
 
     client.cookies.set("alfleet_lang", "id")
     settings_page = client.get("/settings")
-    for needle in ("Pengaturan", "TEAMS_WEBHOOK_URL", "TEAMS_DEFAULT_CONVERSATION_ID", "Bahasa peringatan"):
+    for needle in ("Pengaturan", "TEAMS_WEBHOOK_URL", "TEAMS_DEFAULT_CONVERSATION_ID", "Bahasa alert"):
         assert needle in settings_page.text, needle
 
 
@@ -132,20 +132,20 @@ def test_alert_language_indonesian_by_default_and_english_override(store, settin
     _login(client)
     detail = client.get("/alerts/1")
     assert detail.status_code == 200
-    for needle in ("Apa yang terjadi", "Alasan pemicu", "Yang perlu diperiksa",
-                   "Percobaan login SSH untuk pengguna tidak dikenal admin dari 198.51.100.9",
-                   "Ada yang mencoba login sebagai pengguna yang tidak ada di server ini. [T1110.001]"):
+    for needle in ("Apa yang terjadi", "Kenapa alert ini muncul", "Yang perlu dicek",
+                   "Ada yang coba login SSH pakai user nggak dikenal admin dari 198.51.100.9",
+                   "Ada yang coba login pakai user yang nggak ada di server ini. [T1110.001]"):
         assert needle in detail.text, needle
 
     settings.teams_webhook = "https://teams.example/webhook"
     settings.teams_default_conversation_id = "19:abc@thread.tacv2"
     tg = notify.format_alert_telegram(alert, "vm-1", settings)
-    assert "PERINGATAN" in tg and "APA YANG TERJADI" in tg and "YANG PERLU DIPERIKSA" in tg
-    assert "Percobaan login SSH untuk pengguna tidak dikenal admin dari 198.51.100.9" in tg
+    assert "ALERT TINGGI" in tg and "APA YANG TERJADI" in tg and "YANG PERLU DICEK" in tg
+    assert "Ada yang coba login SSH pakai user nggak dikenal admin dari 198.51.100.9" in tg
     card = notify.build_teams_card(alert, "vm-1", settings)
     assert card["conversationId"] == "19:abc@thread.tacv2"
     body = str(card["attachments"][0]["content"])
-    assert "PERINGATAN KEAMANAN" in body and "APA YANG TERJADI" in body
+    assert "ALERT KEAMANAN" in body and "APA YANG TERJADI" in body
     from dataclasses import replace
     english_settings = replace(settings, notify_language="en")
     tg_en = notify.format_alert_telegram(alert, "vm-1", english_settings)

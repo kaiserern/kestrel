@@ -143,9 +143,9 @@
     <div class="band-col">
       <div class="band-head"><span class="eyebrow">Last 24 hours</span><span class="sec-meta">{{ summary.alerts_24h | num }} alerts · peak {{ hourly_max }}</span></div>
       <div class="pulse" role="img" aria-label="Alert count by hour in the last 24 hours">
-        {% for b in hourly %}<i class="{% if b.n %}has{% endif %}" style="height: {{ ((100 * b.n / hourly_max) | round(0)) if b.n else 4 }}%" title="{{ b.label }}:00 — {{ b.n }} alerts"></i>{% endfor %}
+        {% for b in hourly %}<i class="{% if b.n %}has{% endif %}" style="height: {{ ((100 * b.n / hourly_max) | round(0)) if b.n else 4 }}%" title="{{ b.label }} — {{ b.n }} alerts"></i>{% endfor %}
       </div>
-      <div class="pulse-cap"><span>{{ hourly[0].label }}:00</span><span>now</span></div>
+      <div class="pulse-cap"><span>{{ hourly[0].label }}</span><span>now</span></div>
       <div class="assure-sub">{{ sev24.get('CRITICAL', 0) }} critical in 24h · high and medium are in the queue above</div>
     </div>
     <div class="band-col">

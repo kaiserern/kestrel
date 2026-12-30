@@ -13,7 +13,7 @@ import psycopg
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
 from ..config import Settings
-from ..store import Store, utcnow
+from ..store import Store, fmt_time, utcnow
 
 
 def run_retention(store: Store, settings: Settings) -> dict:
@@ -195,7 +195,7 @@ def daily_digest(store: Store, settings: Settings) -> str:
     from .notify import category_label
 
     lines = [
-        f"Alderson Fleet · daily digest · {utcnow().strftime('%d %b %Y, %H:%M UTC')}",
+        f"Alderson Fleet · daily digest · {fmt_time(utcnow())}",
         f"{settings.site} / {settings.tenant}",
         "",
         f"Servers reporting in: {agents['online']} of {agents['total']}",

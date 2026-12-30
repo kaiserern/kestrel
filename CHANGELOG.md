@@ -2,6 +2,13 @@
 
 All notable changes to Alderson Fleet, newest first. The dashboard Changelog page reads this file.
 
+## [0.17.0] - 2026-12-30
+**Summary:** Clearer alert cards, every time in WIB and UTC, and Indonesian that reads like a person wrote it.
+- Teams alerts have a new card: header colored by severity, facts, evidence, why it matters, what to check, and buttons for the alert and its case. The Settings preview shows the same card.
+- File alerts show the path, owner, permission, size and the old and new hash. The reason and the checks now differ for sudoers, SSH, cron, account, program and system files.
+- Times on the dashboard, in alerts and in exports show WIB and UTC together. Settings shows what the digest and clean-up hours mean in both.
+- The Indonesian text on the dashboard, in the guide and in alerts is rewritten in everyday language.
+
 ## [0.16.1] - 2026-12-30
 **Summary:** Audit fixes: no duplicate log lines, long Telegram alerts arrive, exports survive control characters, Docker can use every option.
 - Agent: rotated files are no longer sent again, wildcards skip rsyslog's copies when the whole journal is collected, and busy files are read up to 5,000 lines per poll instead of 300.
