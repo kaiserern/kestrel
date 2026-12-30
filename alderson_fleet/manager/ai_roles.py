@@ -31,7 +31,7 @@ ROLE_CATALOG: list[dict] = [
     {"id": "detection-engineer", "label": "Detection Engineer", "codename": "Forge", "kind": "ai",
      "profile": "extended", "description": "Drafts a rule or a tuning for this case; it is never switched on automatically."},
     {"id": "responder", "label": "SecOps Verification", "codename": "Enforcer", "kind": "engine",
-     "profile": "always", "description": "Checks on the server that an approved block works, and undoes it on request; no model call."},
+     "profile": "always", "description": "Checks on the server that an approved action worked, and undoes it on request; no model call."},
 ]
 
 CORE_ROLES: tuple[str, ...] = ("triage", "correlation", "investigation", "reporter")
@@ -148,9 +148,11 @@ ROLE_PROMPTS: dict[str, str] = {
         "Role: IR Lead. Write a response plan that a person will carry out; nothing runs automatically. "
         'Return JSON with "summary" (at most 500 characters: the goal and the urgency) and up to 5 "checks", '
         "each one step in order, at most 300 characters, with what it could break and how to undo it. "
-        "Only name addresses, accounts and servers that are in the evidence. If blocking an attacking public "
-        'address for a short time would clearly help, add "actions": at most 3 objects '
-        '{"action": "block_ip", "target": "<IPv4 from the alerts>", "reason": "<one short sentence>"}. '
+        "Only name addresses, accounts and servers that are in the evidence. If one would clearly help, add "
+        '"actions": at most 3 objects {"action": "...", "target": "...", "reason": "<one short sentence>"}. '
+        'The action is block_ip (target: public IPv4), kill_process (target: "<pid> <name>"), quarantine_file '
+        "(target: full path), disable_user (target: user name) or isolate_host (target: empty; only for a server "
+        "that is clearly taken over). Copy each target exactly from the alerts. "
         "These are only proposals: an administrator approves or rejects each one. Otherwise leave it out."
     ),
     "detection-engineer": (

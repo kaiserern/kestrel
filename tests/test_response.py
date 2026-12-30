@@ -1,4 +1,9 @@
 """Propose, approve, check and undo a block; automatic triage."""
+import os
+import subprocess
+import tempfile
+import time
+
 import pytest
 
 from alderson_fleet.agent import active
@@ -25,10 +30,10 @@ def _status(store, action_id):
 
 def test_block_needs_approval_and_can_be_undone(store, settings):
     aid, case = _case(store, settings)
-    row = response.propose(store, settings, case, IP, "brute force", "AI analyst")
+    row = response.propose(store, settings, case, "block_ip", IP, "brute force", "AI analyst")
     assert row["status"] == "proposed" and agents.pending_tasks(store, aid) == []
-    with pytest.raises(ValueError, match="already proposed"):
-        response.propose(store, settings, case, IP, "", "budi")
+    with pytest.raises(ValueError, match="already"):
+        response.propose(store, settings, case, "block_ip", IP, "", "budi")
     response.record_result(store, aid, 0, True, {"response_action_id": row["id"]})
     assert _status(store, row["id"]) == "proposed"  # an agent cannot approve for us
 
@@ -51,8 +56,8 @@ def test_addresses_that_may_not_be_blocked(store, settings):
     aid, case = _case(store, settings)
     for target, why in (("8.8.4.4", "not in the alerts"), ("10.1.2.3", "public"), ("224.0.0.1", "public"), ("x", "valid")):
         with pytest.raises(ValueError, match=why):
-            response.propose(store, settings, case, target, "", "AI analyst")
-    row = response.propose(store, settings, case, IP, "", "budi")
+            response.propose(store, settings, case, "block_ip", target, "", "AI analyst")
+    row = response.propose(store, settings, case, "block_ip", IP, "", "budi")
     with pytest.raises(ValueError, match="your own"):
         response.decide(store, settings, row["id"], "approve", "admin", IP)
     store.set_meta("response_protected", response.clean_protected("45.83.64.0/24"))  # added after the proposal
@@ -67,7 +72,7 @@ def test_addresses_that_may_not_be_blocked(store, settings):
 
 def test_old_proposals_and_unanswered_blocks_are_closed(store, settings):
     aid, case = _case(store, settings)
-    old = response.propose(store, settings, case, IP, "", "budi")["id"]
+    old = response.propose(store, settings, case, "block_ip", IP, "", "budi")["id"]
     store.execute("UPDATE response_actions SET ts = now() - interval '2 hours'")
     with pytest.raises(ValueError, match="Too late"):
         response.decide(store, settings, old, "approve", "admin", ADMIN_IP)
@@ -124,3 +129,95 @@ def test_agent_checks_the_firewall():
     assert unclear["ok"] and unclear["verified"] is None
     assert active.unblock_ip(IP, run=nft(1, missing, rc=1))["ok"] is True
     assert active.unblock_ip(IP, run=nft(0))["ok"] is False
+
+
+def test_targets_come_from_the_alerts_only(store, settings):
+    aid, case = _case(store, settings)
+    cfg = {"enabled": True, "allowed_actions": list(response.ACTIONS), "protected_users": ["admin1"]}
+    agents.set_group_config(store, "default", {"active_response": cfg}, actor="t", ip="")
+    store.execute("UPDATE alerts SET raw = %s", (
+        'type=SYSCALL ppid=7 pid=4321 uid=1001 comm="xmrig" exe="/tmp/.x/xmrig"\n'
+        "sshd[991]: Accepted publickey for budi from 45.83.64.10\n"
+        "sshd[992]: Accepted password for admin1 from 45.83.64.10 /usr/bin/bash /root/.ssh/authorized_keys",))
+    found = response.targets(store, case, aid)
+    assert "4321 xmrig" in found["kill_process"] and "7 xmrig" not in found["kill_process"]
+    assert list(found["quarantine_file"]) == ["/tmp/.x/xmrig"]
+    assert list(found["disable_user"]) == ["budi", "admin1"]
+    for action, target in (("disable_user", "admin1"), ("disable_user", "root"), ("disable_user", "siti"),
+                           ("quarantine_file", "/usr/bin/bash"), ("quarantine_file", "/tmp/../etc/passwd"),
+                           ("kill_process", "1 systemd"), ("reboot", "x")):
+        with pytest.raises(ValueError):
+            response.propose(store, settings, case, action, target, "", "budi")
+    row = response.propose(store, settings, case, "kill_process", "4321 xmrig", "", "budi")
+    response.decide(store, settings, row["id"], "approve", "admin", ADMIN_IP)
+    [task] = agents.pending_tasks(store, aid)
+    assert task["payload"]["before"] > 0
+    response.record_result(store, aid, task["id"], True, {"verified": True})
+    with pytest.raises(ValueError):
+        response.decide(store, settings, row["id"], "undo", "admin", ADMIN_IP)
+
+
+def test_stop_process_checks_name_and_start_time():
+    proc = subprocess.Popen(["sleep", "60"])
+    try:
+        assert "another process" in active.kill_process(f"{proc.pid} xmrig", time.time())["error"]
+        assert "another process" in active.kill_process(f"{proc.pid} sleep", time.time() - 3600)["error"]
+        assert proc.poll() is None
+        assert active.kill_process(f"{proc.pid} sleep", time.time() + 5)["verified"] is True
+    finally:
+        proc.kill()
+        proc.wait()
+    assert active.kill_process("1 systemd", time.time())["ok"] is False
+
+
+def test_quarantine_keeps_the_file_and_can_put_it_back():
+    with tempfile.TemporaryDirectory(dir="/tmp") as base:
+        bad, folder = f"{base}/bad.sh", f"{base}/q"
+        with open(bad, "w") as f:
+            f.write("evil")
+        os.chmod(bad, 0o750)
+        assert active.move_file(bad, folder, 5)["ok"] and not os.path.exists(bad)
+        assert active.put_back(folder, 5)["ok"]
+        assert open(bad).read() == "evil" and os.stat(bad).st_mode & 0o777 == 0o750
+        with pytest.raises(FileExistsError):
+            active.put_back(folder, 5)
+        os.symlink(bad, f"{base}/link")
+        with pytest.raises(OSError):
+            active.move_file(f"{base}/link", folder, 6)
+        os.symlink(base, f"{base}/dir")
+        with pytest.raises(OSError):
+            active.move_file(f"{base}/dir/bad.sh", folder, 7)
+    for path in ("/etc/passwd", "/usr/bin/bash", "/root/.ssh/authorized_keys", "/opt/alderson-docker/x", "/tmp/../etc/x"):
+        assert not active.can_move(path)
+
+
+def test_isolation_keeps_the_manager_and_is_lifted_when_it_is_lost():
+    calls = []
+
+    def run(argv, timeout=10):
+        calls.append(argv)
+        return 0, ""
+
+    def lost():
+        raise OSError("no route")
+
+    ok = active.isolate_host("https://198.51.100.9:8443", ["10.0.0.0/24"], 600, lambda: None, run)
+    assert ok["verified"] is True
+    timer = next(i for i, c in enumerate(calls) if c[0] == "systemd-run")
+    rules = next(i for i, c in enumerate(calls) if "policy drop" in c[-1])
+    assert timer < rules and "198.51.100.9 tcp dport 8443 accept" in calls[rules][-1]
+    calls.clear()
+    assert active.isolate_host("https://198.51.100.9:8443", [], 600, lost, run)["ok"] is False
+    assert ["nft", "delete", "table", "inet", active.ISOLATE] in calls
+    calls.clear()
+    assert "manager runs on this server" in active.isolate_host("https://127.0.0.1:8443", [], 600, lost, run)["error"]
+    assert "by IP address" in active.isolate_host("https://manager.example", [], 600, lost, run)["error"]
+    assert calls == []
+
+
+def test_user_expiry_is_read_and_checked(tmp_path):
+    shadow = tmp_path / "shadow"
+    shadow.write_text("budi:x:20000:0:99999:7:::\nsiti:x:20000:0:99999:7::21000:\n")
+    assert active.account_end("budi", shadow) == "" and active.account_end("siti", shadow) == "21000"
+    assert active.account_end("ldapuser", shadow) is None
+    assert active.set_user("budi", "0", run=lambda argv, timeout=10: (0, ""), shadow=shadow)["ok"] is False

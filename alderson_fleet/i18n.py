@@ -1210,3 +1210,22 @@ UI_ID.update({
     "Your own public addresses, partners and customers. This counts for every block, also one a person starts.": "IP publik kantor, partner, dan pelanggan. Berlaku buat semua blokir, termasuk yang dimulai orang.",
 })
 ATTR_ID.update({"Actions": "Tindakan", "Address to block": "IP yang mau diblokir"})
+
+UI_ID.update({
+    "Stop process": "Stop proses", "Quarantine file": "Karantina file", "Disable user": "Matikan user",
+    "Isolate server": "Isolasi server", "Propose": "Usulkan", "Undo": "Batalkan", "Approve and run": "Setujui dan jalankan",
+    "done, not checked": "beres, belum dicek", "done, checked on the server": "beres, sudah dicek di server",
+    "stopped": "sudah distop", "time is up": "waktunya sudah habis", "This cannot be undone.": "Ini nggak bisa dibatalin.",
+    "Everyone loses the connection to this server, except the manager and the addresses in isolate_allow.": "Semua orang putus dari server ini, kecuali manager dan IP di isolate_allow.",
+    "Block an address, stop a process, quarantine a file, disable a user or isolate this server. Analysts and the AI can only propose; an administrator approves. Blocks and isolation end by themselves.": "Blokir IP, stop proses, karantina file, matikan user, atau isolasi server ini. Analis dan AI cuma bisa ngusulin, yang nyetujuin admin. Blokir dan isolasi lepas sendiri kalau waktunya habis.",
+    "Actions are turned off for this server's group. An administrator can turn it on in the group settings (active_response).": "Tindakan lagi dimatikan buat grup server ini. Admin bisa nyalain di pengaturan grup (active_response).",
+    "This action is turned off for this server's group": "Tindakan ini lagi dimatikan buat grup server ini",
+    "Files in this place are never moved": "File di lokasi ini nggak boleh dipindah", "This user is never disabled": "User ini nggak boleh dimatikan",
+    "This target is not in the alerts of this case": "Target ini nggak ada di alert kasus ini",
+    "This was already proposed or done": "Ini sudah diusulkan atau sudah dijalankan",
+    "Action proposed": "Tindakan sudah diusulkan", "Action sent to the server": "Tindakan sudah dikirim ke server",
+    "Checks on the server that an approved action worked, and undoes it on request; no model call.": "Ngecek di server kalau tindakan yang disetujui beneran jalan, dan batalin kalau diminta; tanpa panggil model.",
+})
+UI_ID.update({f"The limit of {n} per hour for this action is reached": f"Batas {n} kali per jam buat tindakan ini sudah tercapai"
+              for n in (3, 5, 10, 20)})
+ATTR_ID.update({"Action and target": "Tindakan dan target"})

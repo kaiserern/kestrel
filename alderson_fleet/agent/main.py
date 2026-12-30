@@ -898,14 +898,30 @@ class Agent:
     def execute_active_response(self, payload: dict) -> dict:
         ar = self.group_cfg("active_response")
         action = payload.get("action")
-        # undoing our own block stays possible after the group was switched off
-        if action != "unblock_ip" and (not ar.get("enabled") or action not in (ar.get("allowed_actions") or [])):
+        target, key = str(payload.get("target") or ""), int(payload.get("response_action_id") or 0)
+        # undoing our own action stays possible after the group was switched off
+        if action not in ("unblock_ip", "restore_file", "enable_user", "release_host") and (not ar.get("enabled") or action not in (ar.get("allowed_actions") or [])):
             return {"ok": False, "error": "active response not allowed"}
         max_ttl = int(ar.get("max_ttl_sec") or 900)
         if action == "block_ip":
-            out = active.block_ip(str(payload.get("target") or ""), int(payload.get("ttl_sec") or 300), max_ttl)
+            out = active.block_ip(target, int(payload.get("ttl_sec") or 300), max_ttl)
         elif action == "unblock_ip":
-            out = active.unblock_ip(str(payload.get("target") or ""))
+            out = active.unblock_ip(target)
+        elif action == "kill_process":
+            out = active.kill_process(target, float(payload.get("before") or 0))
+        elif action in ("quarantine_file", "restore_file"):
+            out = active.file_action(action, target, self.cfg.state_dir, key)
+        elif action == "disable_user":
+            out = active.disable_user(target, ar.get("protected_users") or [],
+                                      lambda end: self.spool.set_state(f"user_end:{key}", end))
+        elif action == "enable_user":
+            end = self.spool.get_state(f"user_end:{key}")
+            out = {"ok": False, "error": "the old value is not known here"} if end is None else active.set_user(target, end)
+        elif action == "isolate_host":
+            out = active.isolate_host(self.cfg.manager_url, ar.get("isolate_allow") or [],
+                                      int(payload.get("ttl_sec") or 3600), self.client.healthz)
+        elif action == "release_host":
+            out = active.release_host()
         else:
             out = {"ok": False, "error": "action not supported"}
         if payload.get("response_action_id"):

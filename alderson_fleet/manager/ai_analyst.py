@@ -2,7 +2,7 @@
 
 The model reads a bounded, redacted evidence packet built by the manager and may
 ask for the few read-only lookups in ``ai_tools``. It has no database credentials,
-writes no SQL and cannot change a server; it can only propose a block that an administrator decides on. Results
+writes no SQL and cannot change a server; it can only propose an action that an administrator decides on. Results
 are advisory text stored in ``ai_runs`` / ``ai_steps`` and rendered for a human.
 """
 from __future__ import annotations
@@ -608,12 +608,10 @@ def run_graph(store: Store, settings, run_id: int, case_id: int, profile: str) -
 
 
 def _propose(store: Store, settings, run_id: int, case_id: int, actions: list[dict]) -> None:
-    """The model's proposals; response.propose refuses any address that is not in the case's own alerts."""
+    """The model's proposals; response.propose refuses any target that is not in the case's own alerts."""
     for a in actions:
-        if a.get("action") != "block_ip":
-            continue
         try:
-            response.propose(store, settings, case_id, str(a.get("target") or ""), _redacted(a.get("reason"), 300),
+            response.propose(store, settings, case_id, str(a.get("action") or ""), str(a.get("target") or ""), _redacted(a.get("reason"), 300),
                              "AI analyst", run_id=run_id)
         except ValueError as exc:
             log.info("proposal of run %s not kept: %s", run_id, exc)

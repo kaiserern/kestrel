@@ -2,6 +2,14 @@
 
 All notable changes to Alderson Fleet, newest first. The dashboard Changelog page reads this file.
 
+## [0.25.0] - 2026-12-31
+**Summary:** Four new actions from the case page, all off until you allow them and all approved by an administrator.
+- Stop a process, quarantine a file, disable a user or isolate a server, next to blocking an address. Add them to `active_response.allowed_actions` of a group to allow them.
+- Every target must be in the case's own alerts, and system services, system users, SSH keys and system folders are refused on the server itself.
+- A quarantined file, a disabled user and an isolated server can be put back with Undo. A stopped process cannot.
+- Isolation keeps the manager reachable, ends by itself after an hour, and is lifted at once when the manager cannot be reached.
+- Update the agents first; try each action on a lab server before you allow it elsewhere.
+
 ## [0.24.0] - 2026-12-31
 **Summary:** Block an address from the case page after approval, check that it works, undo it, and let the AI read urgent cases by itself.
 - The case page has an Actions section: the AI analyst (extended profile) and analysts propose a temporary block, an administrator approves or turns it down.

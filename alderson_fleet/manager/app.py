@@ -1025,14 +1025,15 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
             "ai": ai, "ai_steps": ai_steps, "actions": response_svc.for_case(store, settings, case),
         })
 
-    @app.post("/cases/{case_id}/block")
-    def case_block(request: Request, case_id: int, target: str = Form(""), csrf: str = Form("")):
+    @app.post("/cases/{case_id}/action")
+    def case_propose(request: Request, case_id: int, target: str = Form(""), csrf: str = Form("")):
         user = require_page_user(request)
         check_csrf(request, user, csrf)
         require_role(user, "analyst")
         try:
-            response_svc.propose(store, settings, case_id, target, "", user["username"], ip=client_ip(request))
-            result = "notice=Block+proposed"
+            action, _, target = target.partition("|")
+            response_svc.propose(store, settings, case_id, action, target, "", user["username"], ip=client_ip(request))
+            result = "notice=Action+proposed"
         except ValueError as exc:
             result = f"error={urllib.parse.quote_plus(str(exc))}"
         return RedirectResponse(f"/cases/{case_id}?{result}#actions", status_code=303)
@@ -1047,7 +1048,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
             raise HTTPException(status_code=404, detail="action not found")
         try:
             response_svc.decide(store, settings, action_id, verb, user["username"], client_ip(request))
-            result = "notice=" + {"approve": "Block+sent+to+the+server", "reject": "Proposal+turned+down",
+            result = "notice=" + {"approve": "Action+sent+to+the+server", "reject": "Proposal+turned+down",
                                   "undo": "Undo+sent+to+the+server"}[verb]
         except ValueError as exc:
             result = f"error={urllib.parse.quote_plus(str(exc))}"

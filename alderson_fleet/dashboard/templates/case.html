@@ -179,16 +179,16 @@
   {% endif %}
 </div></section>
 {% endif %}
-{% if actions.rows or actions.ips %}
+{% if actions.rows or actions.open %}
 <section class="section-block" id="actions" aria-label="Actions"><div class="card">
   <div class="section-head"><h2>Actions</h2><span class="section-meta">{{ actions.rows | length }}</span></div>
-  <p class="note">Block a public address on this server for a short time. Analysts and the AI can only propose; an administrator approves. The block ends by itself.</p>
-  {% if not actions.allowed %}<p class="hint">Blocking is turned off for this server's group. An administrator can turn it on in the group settings (active_response).</p>
-  {% elif actions.candidates and user.role in ('analyst', 'admin') %}
-  <form method="post" action="/cases/{{ case.id }}/block" class="inline-form wrap">
+  <p class="note">Block an address, stop a process, quarantine a file, disable a user or isolate this server. Analysts and the AI can only propose; an administrator approves. Blocks and isolation end by themselves.</p>
+  {% if not actions.allowed %}<p class="hint">Actions are turned off for this server's group. An administrator can turn it on in the group settings (active_response).</p>
+  {% elif actions.choices and user.role in ('analyst', 'admin') %}
+  <form method="post" action="/cases/{{ case.id }}/action" class="inline-form wrap">
     <input type="hidden" name="csrf" value="{{ csrf }}">
-    <select class="input input-sm" name="target" aria-label="Address to block">{% for ip in actions.candidates %}<option>{{ ip }}</option>{% endfor %}</select>
-    <button class="btn btn-secondary" type="submit">Propose a block</button>
+    <select class="input input-sm" name="target" aria-label="Action and target">{% for c in actions.choices %}<optgroup label="{{ c.name }}">{% for t in c.targets %}<option value="{{ c.action }}|{{ t }}">{{ c.name }}: {{ t }}</option>{% endfor %}</optgroup>{% endfor %}</select>
+    <button class="btn btn-secondary" type="submit">Propose</button>
   </form>
   {% endif %}
   <ul class="row-list">
@@ -196,7 +196,7 @@
     <li class="row-item stack-sm">
       <div class="row-line">
         <span class="mono small muted">{{ r.ts | ts }}</span>
-        <span class="grow"><span>Block IP</span> <a class="link mono" href="/ip?q={{ r.target | urlencode }}">{{ r.target }}</a> <span class="small muted">{{ r.ttl_sec // 60 }} min</span></span>
+        <span class="grow"><span>{{ r.name }}</span> {% if r.action == 'block_ip' %}<a class="link mono" href="/ip?q={{ r.target | urlencode }}">{{ r.target }}</a>{% else %}<span class="mono">{{ r.target }}</span>{% endif %}{% if r.ttl_sec %} <span class="small muted">{{ r.ttl_sec // 60 }} min</span>{% endif %}</span>
         <span class="level-pill">{{ r.label }}</span>
       </div>
       <div class="alert-meta"><span>Proposed by</span> {{ r.actor }}{% if r.decided_by %} · <span>decided by</span> {{ r.decided_by }} · {{ r.decided_at | ts }}{% endif %}</div>
@@ -205,9 +205,10 @@
       {% if r.status == 'proposed' and user.role in ('analyst', 'admin') or r.live and user.role == 'admin' %}
       <form method="post" class="inline-form">
         <input type="hidden" name="csrf" value="{{ csrf }}">
-        {% if r.live %}<button class="btn btn-secondary btn-sm" formaction="/actions/{{ r.id }}/undo" type="submit">Undo the block</button>
+        {% if r.live %}<button class="btn btn-secondary btn-sm" formaction="/actions/{{ r.id }}/undo" type="submit">Undo</button>
         {% else %}
-        {% if user.role == 'admin' %}<button class="btn btn-danger btn-sm" formaction="/actions/{{ r.id }}/approve" type="submit">Approve and block</button>{% endif %}
+        {% if r.action == 'isolate_host' %}<span class="hint">Everyone loses the connection to this server, except the manager and the addresses in isolate_allow.</span>{% elif r.action == 'kill_process' %}<span class="hint">This cannot be undone.</span>{% endif %}
+        {% if user.role == 'admin' %}<button class="btn btn-danger btn-sm" formaction="/actions/{{ r.id }}/approve" type="submit">Approve and run</button>{% endif %}
         <button class="btn btn-secondary btn-sm" formaction="/actions/{{ r.id }}/reject" type="submit">Turn down</button>
         {% endif %}
       </form>
