@@ -5,6 +5,7 @@ import glob
 import itertools
 import json
 import os
+import re
 import shutil
 import subprocess
 import threading
@@ -51,10 +52,12 @@ def _rotated_path(path: str, inode: int) -> str | None:
     return None
 
 
-def read_new_lines(spool: Spool, path: str, max_bytes: int = 2_000_000, max_lines: int = 10_000) -> list[str]:
+def read_new_lines(spool: Spool, path: str, max_bytes: int = 2_000_000, max_lines: int = 10_000,
+                   first_bytes: int | None = None) -> list[str]:
     """Read appended lines from a log file, tracking inode+offset in spool state.
 
     At most max_lines per call; the rest stays for the next poll, nothing is skipped.
+    first_bytes limits the history read from a file seen for the first time.
     """
     key = f"off:{path}"
     try:
@@ -69,7 +72,7 @@ def read_new_lines(spool: Spool, path: str, max_bytes: int = 2_000_000, max_line
         pass
     try:
         if inode is None:
-            offset = max(0, st.st_size - max_bytes)  # first sight: recent history only
+            offset = max(0, st.st_size - (first_bytes or max_bytes))  # first sight: recent history only
         elif inode != st.st_ino:
             old = _rotated_path(path, inode)
             if old:
@@ -88,14 +91,27 @@ def read_new_lines(spool: Spool, path: str, max_bytes: int = 2_000_000, max_line
     return lines
 
 
-_SKIP_LOG_EXT = (".gz", ".xz", ".bz2", ".zst", ".zip", ".lz4", ".sqlite", ".db", ".journal", ".rpm", ".deb", ".so")
+_SKIP_LOG_EXT = (".gz", ".xz", ".bz2", ".zst", ".zip", ".lz4", ".sqlite", ".db", ".journal", ".rpm", ".deb", ".so", ".pcap")
+# secure-20261228, messages.1: read_new_lines already finishes these through the live file's
+# inode; reading them under their own name sent the same lines (and alerts) again.
+# app-20261228.log is still read: many applications name their live file like that.
+_ROTATED_LOG = re.compile(r"(\.\d+|-\d{8}(-?\d{1,10})?)$")
+_SYSSTAT_BINARY = re.compile(r"/(sa|sysstat)/sa\d+$")
+# What rsyslog writes from the journal on RHEL and Debian/Ubuntu.
+_SYSLOG_COPIES = {f"/var/log/{n}" for n in (
+    "messages", "secure", "cron", "maillog", "spooler",
+    "syslog", "auth.log", "kern.log", "mail.log", "daemon.log", "user.log", "cron.log")}
+# Per file and poll (2 s). The old 32 KB/300 lines let any file above 150 lines/s lag forever.
+_TAIL_LIMITS = {"max_bytes": 1_000_000, "max_lines": 5_000, "first_bytes": 32_000}
 
 
 def _is_collectable_log(path: str) -> bool:
     low = path.lower()
     if any(low.endswith(ext) for ext in _SKIP_LOG_EXT):
         return False
-    if "/var/log/journal/" in low or low.endswith(("/wtmp", "/btmp", "/lastlog")):
+    if "/var/log/journal/" in low or low.endswith(("/wtmp", "/btmp", "/lastlog", "/tallylog", "/faillog")):
+        return False
+    if _ROTATED_LOG.search(low) or _SYSSTAT_BINARY.search(low):
         return False
     if low == "/var/log/alderson-fleet/agent.log":
         return False
@@ -117,15 +133,21 @@ def _glob_files(pattern: str) -> list[str]:
     return found
 
 
-def tail_files(spool: Spool, patterns: list[str], kind: str = "file") -> list[dict]:
+def tail_files(spool: Spool, patterns: list[str], kind: str = "file", journal_all: bool = False) -> list[dict]:
+    """New lines of every matching file.
+
+    journal_all: the whole journal is collected too, so wildcards skip rsyslog's copies of it.
+    """
+    # ponytail: a host that receives remote syslog into these files must list them by name
+    # in collect.files (an exact path is never skipped)
     events = []
     seen: set[str] = set()
     for pattern in patterns:
         for path in _glob_files(pattern):
-            if path in seen:
+            if path in seen or (journal_all and "*" in pattern and path in _SYSLOG_COPIES):
                 continue
             seen.add(path)
-            for line in read_new_lines(spool, path, max_bytes=32_000, max_lines=300):
+            for line in read_new_lines(spool, path, **_TAIL_LIMITS):
                 events.append({"source": f"file:{path}", "raw": line, "ts": time.time(), "kind": kind})
     return events
 
@@ -137,7 +159,7 @@ def tail_docker(spool: Spool) -> list[dict]:
     for pattern in patterns:
         for path in sorted(glob.glob(pattern)):
             container = Path(path).parent.name[:12]
-            for line in read_new_lines(spool, path, max_bytes=32_000, max_lines=300):
+            for line in read_new_lines(spool, path, **_TAIL_LIMITS):
                 raw = line
                 try:
                     obj = json.loads(line)

@@ -1,7 +1,7 @@
 from pathlib import Path
 from typing import Any
 
-from alderson_fleet.agent.readers import journal_terms, tail_files
+from alderson_fleet.agent.readers import _is_collectable_log, journal_terms, tail_files
 from alderson_fleet.agent.spool import Spool
 from alderson_fleet.manager.agents import DEFAULT_GROUP_CONFIG
 
@@ -41,3 +41,21 @@ def test_tail_files_recursive_skips_binary_symlink_and_compressed(tmp_path: Path
     assert f"file:{root / 'linked.log'}" not in sources
     assert {"line one", "line two", "request ok"} <= raws
     assert "must not be read" not in raws
+
+
+def test_rotated_and_binary_logs_are_not_collected_again():
+    for name in ("secure-20261228", "messages.1", "app.log.2", "app.log-2026122801", "sa/sa28", "tallylog"):
+        assert not _is_collectable_log(f"/var/log/{name}"), name
+    for name in ("secure", "app-20261228.log", "postgresql-Mon.log", "audit/audit.log"):
+        assert _is_collectable_log(f"/var/log/{name}"), name
+
+
+def test_wildcard_skips_syslog_copies_only_with_full_journal(tmp_path: Path, monkeypatch):
+    from alderson_fleet.agent import readers
+
+    log = tmp_path / "messages"
+    log.write_text("one\n")
+    monkeypatch.setattr(readers, "_SYSLOG_COPIES", {str(log)})
+    spool = Spool(str(tmp_path / "spool.db"))
+    assert tail_files(spool, [str(tmp_path / "mess*")], journal_all=True) == []
+    assert [e["raw"] for e in tail_files(spool, [str(log)], journal_all=True)] == ["one"]

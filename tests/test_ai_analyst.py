@@ -187,7 +187,7 @@ def test_plain_text_and_partial_json_fallbacks(monkeypatch):
             return self
         def __exit__(self, *args):
             return False
-        def read(self):
+        def read(self, _limit=-1):
             return json.dumps({"choices": [{"message": {"content": self.content}}], "usage": {}}).encode()
     from alderson_fleet.config import Settings
     st = Settings(ai_base_url="http://model.test/v1", ai_model="ai-test")

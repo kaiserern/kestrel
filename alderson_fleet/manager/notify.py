@@ -333,14 +333,9 @@ def _clip(text: str, limit: int) -> str:
     return value[: max(limit - 1, 1)].rstrip() + "…"
 
 
-def _clip_html(text: str, limit: int = 3900) -> str:
-    if len(text) <= limit:
-        return text
-    cut = text[:limit]
-    last_lt, last_gt = cut.rfind("<"), cut.rfind(">")
-    if last_lt > last_gt:
-        cut = cut[:last_lt]
-    return cut.rstrip() + "…"
+def _no_md_link(text: str) -> str:
+    """Teams renders Markdown in titles and facts; log text must not become a [label](url) link."""
+    return str(text or "").replace("](", "] (")
 
 
 def _when(ts) -> str:
@@ -443,8 +438,20 @@ def alert_content(alert: dict, host: str, settings: Settings) -> dict:
 
 
 def format_alert_telegram(alert: dict, host: str, settings: Settings) -> str:
-    """Telegram HTML message for one alert, designed for a quick decision."""
+    """Telegram HTML message for one alert, designed for a quick decision.
+
+    Too long: rebuild with shorter blocks. Cutting the finished HTML leaves a tag open and
+    Telegram rejects the whole message.
+    """
     c = alert_content(alert, host, settings)
+    for desc_max, evidence_max in ((900, 1000), (400, 400), (150, 100)):
+        text = _telegram_html(c, desc_max, evidence_max)
+        if len(text) <= 3900:
+            return text
+    return _telegram_html({**c, "facts": [], "description": "", "evidence": "", "steps": [], "footer": ""}, 0, 0)
+
+
+def _telegram_html(c: dict, desc_max: int, evidence_max: int) -> str:
     lang = c.get("lang", "en")
     sev_label = (SEVERITY_ID.get(c["severity"], "PERINGATAN") if lang == "id" else c["severity"])
     head = f"<b>{sev_label} {'PERINGATAN' if lang == 'id' else 'ALERT'}</b>"
@@ -458,9 +465,9 @@ def format_alert_telegram(alert: dict, host: str, settings: Settings) -> str:
             value = f"<code>{_esc(fact['value'], 180)}</code>" if fact["code"] else _esc(fact["value"], 240)
             lines.append(f"<b>{_esc(fact['label'])}</b> · {value}")
     if c["description"]:
-        lines += ["", "<b>APA YANG TERJADI</b>" if lang == "id" else "<b>WHAT HAPPENED</b>", _esc(c["description"], 900)]
+        lines += ["", "<b>APA YANG TERJADI</b>" if lang == "id" else "<b>WHAT HAPPENED</b>", _esc(c["description"], desc_max)]
     if c["evidence"]:
-        lines += ["", "<b>BUKTI</b>" if lang == "id" else "<b>EVIDENCE</b>", f"<pre>{_esc(c['evidence'], 1000)}</pre>"]
+        lines += ["", "<b>BUKTI</b>" if lang == "id" else "<b>EVIDENCE</b>", f"<pre>{_esc(c['evidence'], evidence_max)}</pre>"]
     if c["steps"]:
         lines += ["", "<b>YANG PERLU DIPERIKSA</b>" if lang == "id" else "<b>WHAT TO CHECK</b>"]
         lines += [f"{i}. {_esc(step, 220)}" for i, step in enumerate(c["steps"], 1)]
@@ -469,7 +476,7 @@ def format_alert_telegram(alert: dict, host: str, settings: Settings) -> str:
         lines += ["", f'<a href="{html.escape(c["link"], quote=True)}">{label}</a>']
     if c["footer"]:
         lines += ["", f"<i>{_esc(c['footer'], 240)}</i>"]
-    return _clip_html("\n".join(lines)[:3900])
+    return "\n".join(lines)
 
 
 def format_alert_text(alert: dict, host: str, settings: Settings) -> str:
@@ -517,14 +524,14 @@ def build_teams_card(alert: dict, host: str, settings: Settings) -> dict:
             "color": _severity_color(c["severity"]), "spacing": "Small", "wrap": True,
         },
         {
-            "type": "TextBlock", "text": c["title"], "size": "Large",
+            "type": "TextBlock", "text": _no_md_link(c["title"]), "size": "Large",
             "weight": "Bolder", "wrap": True, "spacing": "None",
         },
     ]
     if c["facts"]:
         body.append({
             "type": "FactSet", "spacing": "Medium",
-            "facts": [{"title": f["label"], "value": f["value"]} for f in c["facts"]],
+            "facts": [{"title": f["label"], "value": _no_md_link(f["value"])} for f in c["facts"]],
         })
     if c["description"]:
         body.append({
@@ -770,7 +777,7 @@ def build_digest_teams_card(text: str, settings: Settings) -> dict:
     title = lines[0] if lines else "Alderson Fleet digest"
     body = [{"type": "TextBlock", "size": "Medium", "weight": "Bolder", "wrap": True, "text": title}]
     for line in lines[1:]:
-        body.append({"type": "TextBlock", "wrap": True, "spacing": "Small", "text": line})
+        body.append({"type": "TextBlock", "wrap": True, "spacing": "Small", "text": _no_md_link(line)})
     card: dict = {
         "type": "AdaptiveCard",
         "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
@@ -794,7 +801,7 @@ def notify_digest(settings: Settings, text: str, subject: str = "Alderson Fleet 
     """Send the digest to Telegram, Teams and e-mail."""
     result = {"telegram": False, "teams": False, "email": False}
     if settings.telegram_token and settings.telegram_chat:
-        result["telegram"] = post_telegram(settings, html.escape(text, quote=False).replace("\n", "\n")[:3900])
+        result["telegram"] = post_telegram(settings, _esc(text, 3000))
     if settings.teams_webhook:
         result["teams"] = post_teams(settings, build_digest_teams_card(text, settings))
     if email_ready(settings):

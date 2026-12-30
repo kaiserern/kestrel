@@ -120,7 +120,7 @@ def build_evidence(store: Store, case_id: int) -> tuple[dict, list[dict], dict, 
             "ts": _iso(row.get("ts")),
             "severity": str(row.get("severity") or ""),
             "category": str(row.get("category") or ""),
-            "entity_id": str(row.get("entity_id") or ""),
+            "entity_id": _redacted(row.get("entity_id"), 200),
             "title": _redacted(row.get("title"), 300),
             "description": _redacted(row.get("description"), 500),
             "evidence": _redacted(row.get("raw"), 600),
@@ -261,7 +261,9 @@ def _request_body(settings, role: str, evidence: dict, books: list[dict], prior:
         for book in books:
             system += f"\n--- playbook {book['name']} ---\n{book['text']}\n"
     payload = {"evidence": evidence, "prior_roles": prior}
-    user = "<alert_data>\n" + json.dumps(payload, ensure_ascii=False) + "\n</alert_data>"
+    # "<" stays valid JSON as \\u003c, and a log line cannot close the wrapper
+    data = json.dumps(payload, ensure_ascii=False).replace("<", "\\u003c")
+    user = "<alert_data>\n" + data + "\n</alert_data>"
     return json.dumps({
         "model": settings.ai_model,
         "temperature": 0,
@@ -282,7 +284,7 @@ def _call_model(settings, payload: bytes) -> tuple[dict, dict]:
     url = getattr(settings, "ai_base_url", "").rstrip("/") + "/chat/completions"
     req = urllib.request.Request(url, data=payload, headers=headers, method="POST")
     with urllib.request.urlopen(req, timeout=float(getattr(settings, "ai_timeout_sec", 20) or 20)) as resp:
-        doc = _parse_response_body(resp.read())
+        doc = _parse_response_body(resp.read(2_000_000))
     message = ((doc.get("choices") or [{}])[0].get("message") or {})
     content = message.get("content")
     if isinstance(content, list):
@@ -506,6 +508,13 @@ def start_run(store: Store, settings, case_id: int, actor: str, ip: str = "") ->
     case = store.query_one("SELECT id FROM cases WHERE id = %s", (int(case_id),))
     if not case:
         raise ValueError("case not found")
+    # a manager restart loses the in-memory queue; without this the case stays "running" forever
+    store.execute(
+        "UPDATE ai_runs SET status = 'error', finished_at = now(), error = 'interrupted (manager restarted)' "
+        "WHERE case_id = %s AND status IN ('queued','running') "
+        "AND COALESCE(started_at, ts) < now() - interval '30 minutes'",
+        (int(case_id),),
+    )
     active = store.query_one("SELECT id FROM ai_runs WHERE case_id = %s AND status IN ('queued','running')",
                              (int(case_id),))
     if active:

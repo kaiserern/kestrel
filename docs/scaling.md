@@ -6,7 +6,7 @@ workers on one host) using `scripts/bench_fleet.py` in an isolated database.
 
 ## 1. What the load actually is
 
-An agent sends **one request per `collect.send_interval_sec`** (default 10 s) and only when
+An agent sends **one request per `collect.send_interval_sec`** (default 5 s) and only when
 it has events; all queued events go into that single request. So the manager's load is
 *requests per second*, not events per second:
 
@@ -85,23 +85,25 @@ host tops out around 2.3k EPS with scoring fully off, so the upper 4,000 EPS end
 second manager and more sidecar workers (or a larger host), not a single-process tweak.
 Detection is the CPU-bound part: decoder indexes remove per-event scans of all decoders,
 and the process pool spreads detection across `ALDFLEET_DETECT_WORKERS`. ML is the other
-ceiling — per-event scoring on this box is tens of events/s, so the default production
-setting is `sample` with `ALDFLEET_ML_SAMPLE_EVERY=1000`; set `off` for pure ingest
-throughput or `all` only when the event rate is small.
+ceiling — per-event scoring on this box is tens of events/s, so on a busy
+fleet set `ALDFLEET_INGEST_ML_MODE=sample` with `ALDFLEET_ML_SAMPLE_EVERY=1000`, or `off` for
+pure ingest throughput. The built-in default is `all`, for small event rates only.
 
 Full-VM log collection is now the agent default (`journald_units: ["*"]`,
 `files: ["/var/log/**/*"]`, `docker: true`). That reaches application logs, PostgreSQL,
-web servers, `sysstat`, fail2ban and container stdout without per-host config. Size the
+web servers, fail2ban and container stdout without per-host config. Size the
 database for the extra volume: `/var/log` can be large (1.8 GB on the lab VM including
-the binary journal; the collector skips the journal, compressed files, symlinks and the
-agent's own log, and caps the first read to 32 KB/300 lines per file). For a busy office
+the binary journal; the collector skips the journal, compressed and rotated files, symlinks and
+the agent's own log, and reads only the last 32 KB of a file it sees for the first time). With
+`journald_units: ["*"]` wildcards also skip rsyslog's copies of the journal (`messages`, `secure`,
+`syslog`, ...); a host that receives remote syslog there must list those files by exact path. For a busy office
 fleet use a separate log volume or shorten retention for chatty groups; use
 `collect.files` / `collect.journald_units` group overrides only if a host genuinely needs
 a subset. Docker collection covers `/var/lib/docker/containers/*/*-json.log`.
 
 ## 3. Knobs, in order
 
-1. **`collect.send_interval_sec`** (group config, default 10): 20–30 s on chatty groups halves
+1. **`collect.send_interval_sec`** (group config, default 5): 20–30 s on chatty groups halves
    or thirds the request rate. Alerts arrive later by up to one interval.
 2. **Sidecar capacity**: add workers (`alderson-serve@<port>`, list them in
    `ALDFLEET_SIDECAR_URLS`) or raise `--threads`. Each worker holds ~450–500 MB of entity state.

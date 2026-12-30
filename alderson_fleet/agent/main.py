@@ -264,10 +264,12 @@ class Agent:
     def collect_events(self) -> list[dict]:
         cfg = self.group_cfg("collect")
         events: list[dict] = []
-        if cfg.get("journald_units"):
-            events += readers.tail_journald(self.spool, cfg.get("journald_units") or [])
+        units = cfg.get("journald_units") or []
+        if units:
+            events += readers.tail_journald(self.spool, units)
         if cfg.get("files"):
-            events += readers.tail_files(self.spool, cfg.get("files") or [])
+            journal_all = any(str(u or "").strip().lower() in ("*", "all") for u in units) and bool(shutil.which("journalctl"))
+            events += readers.tail_files(self.spool, cfg.get("files") or [], journal_all=journal_all)
         if cfg.get("docker"):
             events += readers.tail_docker(self.spool)
         return events

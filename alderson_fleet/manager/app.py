@@ -48,6 +48,12 @@ def role_at_least(user: dict | None, role: str) -> bool:
     return bool(user) and ROLE_RANK.get(user["role"], -1) >= ROLE_RANK.get(role, 99)
 
 
+def _safe_next(target: str) -> str:
+    """Local path only. Browsers read "/\\host" and "/<tab>/host" as "//host"."""
+    ok = target.startswith("/") and target[1:2] not in ("/", "\\") and target.isprintable()
+    return target if ok else "/fleet"
+
+
 def create_app(settings: Settings | None = None, store: Store | None = None, sidecar: Sidecar | None = None) -> FastAPI:
     settings = settings or Settings.from_env()
     store = store or get_store()
@@ -392,7 +398,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
     @app.get("/language/{lang}")
     def set_language(request: Request, lang: str, next: str = "/"):
         chosen = i18n.normalize_lang(lang, settings.default_language)
-        target = next if next.startswith("/") and not next.startswith("//") else "/fleet"
+        target = _safe_next(next)
         resp = RedirectResponse(target, status_code=303)
         resp.set_cookie(LANG_COOKIE, chosen, max_age=31536000, httponly=True, samesite="lax", secure=settings.cookie_secure)
         return resp
@@ -424,7 +430,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
         raw, _csrf = security.create_session(store, row["id"], ip=client_ip(request), user_agent=request.headers.get("user-agent", ""))
         store.execute("UPDATE users SET last_login_at = now() WHERE id = %s", (row["id"],))
         log_action(store, "login.ok", actor=username, ip=client_ip(request), object="session", detail={"role": row["role"]})
-        target = next if next.startswith("/") and not next.startswith("//") else "/fleet"
+        target = _safe_next(next)
         resp = RedirectResponse(target, status_code=303)
         resp.set_cookie(settings.session_cookie, raw, max_age=43200, httponly=True, samesite="lax", secure=settings.cookie_secure)
         return resp
@@ -1597,8 +1603,11 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
 
     @app.post("/settings/alert-prefs")
     async def settings_alert_prefs(request: Request):
+        # thread: the test send waits on Telegram/Teams and would freeze ingest on the event loop
+        return await run_in_threadpool(_save_alert_prefs, request, await request.form())
+
+    def _save_alert_prefs(request: Request, form):
         user = require_page_user(request)
-        form = await request.form()
         check_csrf(request, user, str(form.get("csrf") or ""))
         require_role(user, "admin")
         action = str(form.get("action") or "save")

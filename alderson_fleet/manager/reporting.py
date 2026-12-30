@@ -208,12 +208,16 @@ def chart_panels(kind: str, summary: dict, rows: list[dict]) -> list[dict]:
 
 # ------------------------------------------------------------------ data table helpers
 
+# not allowed in XML: openpyxl and python-docx raise on them (ANSI colours in container logs)
+_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")
+
+
 def _fmt_value(value) -> str:
     if value is None:
         return ""
     if hasattr(value, "strftime"):
         return value.strftime("%d %b %Y, %H:%M UTC")
-    return str(value)
+    return _CONTROL.sub("", str(value))
 
 
 def _esc(value, maxlen: int | None = None) -> str:
@@ -224,6 +228,8 @@ def _esc(value, maxlen: int | None = None) -> str:
 
 
 def _safe_cell(value):
+    if isinstance(value, str):
+        value = _CONTROL.sub("", value)
     if isinstance(value, str) and value.startswith(("=", "+", "-", "@", "\t", "\r")):
         return "'" + value
     return value
@@ -878,7 +884,7 @@ def _mpl_counts(ax, title: str, labels: list[str], values: list[int], colors: li
     y = list(range(len(labels)))
     ax.barh(y, vals, color=colors[: len(vals)], height=0.56, edgecolor="none")
     ax.set_yticks(y)
-    ax.set_yticklabels([str(x)[:22] for x in labels])
+    ax.set_yticklabels([str(x)[:22].replace("$", r"\$") for x in labels])
     ax.invert_yaxis()
     ax.set_title(title, loc="left", color="#2b2118", fontsize=15, fontweight="bold")
     ax.grid(axis="y", visible=False)
@@ -917,7 +923,7 @@ def _mpl_stacked_bars(ax, title: str, categories: list[str], series: list[tuple[
                         color="#fffdf9", fontweight="bold")
         left = [l + v for l, v in zip(left, vals)]
     ax.set_yticks(y)
-    ax.set_yticklabels([str(c)[:22] for c in categories])
+    ax.set_yticklabels([str(c)[:22].replace("$", r"\$") for c in categories])
     ax.invert_yaxis()
     ax.set_title(title, loc="left", color="#2b2118", fontsize=15, fontweight="bold")
     ax.grid(axis="y", visible=False)

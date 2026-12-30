@@ -170,3 +170,12 @@ def test_notify_alert_respects_category_filter(monkeypatch):
     assert not sent
     out = notify.notify_alert(st, _rich_alert(category="auth"), "vm-office-01")
     assert out["telegram"] is True and sent
+
+
+def test_long_telegram_alert_keeps_valid_html():
+    st = Settings(dashboard_url="https://fleet.example.internal", notify_evidence_chars=1000)
+    text = notify.format_alert_telegram(
+        _alert(title="<&" * 200, description="<&" * 900, raw="<&" * 900, entity_id="<&" * 200), "vm-01", st)
+    assert len(text) <= 3900
+    for tag in ("b", "code", "pre", "i"):
+        assert text.count(f"<{tag}>") == text.count(f"</{tag}>")

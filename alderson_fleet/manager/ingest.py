@@ -54,6 +54,7 @@ def _detect_pool() -> tuple[ProcessPoolExecutor | None, int]:
 
 def _detect_batch(settings: Settings, agent_id: str, items: list[dict]) -> list[list[dict]]:
     """Evaluate rules/IoC for a batch; uses worker processes when enabled."""
+    global _DETECT_POOL
     if not items:
         return []
     pool, workers = _detect_pool()
@@ -70,6 +71,9 @@ def _detect_batch(settings: Settings, agent_id: str, items: list[dict]) -> list[
         return out
     except Exception:  # worker died or pool unavailable: never drop events/alerts
         log.exception("parallel detection failed; falling back to in-process detection")
+        if _DETECT_POOL is pool:  # a broken pool never recovers; the next batch starts a new one
+            _DETECT_POOL = None
+        pool.shutdown(wait=False)
         return [detect_event(settings, agent_id, item) for item in items]
 
 

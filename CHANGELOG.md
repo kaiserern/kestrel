@@ -2,6 +2,15 @@
 
 All notable changes to Alderson Fleet, newest first. The dashboard Changelog page reads this file.
 
+## [0.16.1] - 2026-12-30
+**Summary:** Audit fixes: no duplicate log lines, long Telegram alerts arrive, exports survive control characters, Docker can use every option.
+- Agent: rotated files are no longer sent again, wildcards skip rsyslog's copies when the whole journal is collected, and busy files are read up to 5,000 lines per poll instead of 300.
+- Telegram alerts that are too long are shortened block by block instead of being cut inside a tag and rejected.
+- Excel and Word exports no longer fail on control characters in log text.
+- Docker: AI analyst, model sampling, detection workers and language can be set in `.env`; container logs are limited to 3 × 20 MB; the Changelog page works in the image.
+- AI analyst: a run interrupted by a restart no longer blocks its case; log text cannot close the data wrapper; targets are redacted.
+- Login and language redirects accept local paths only; a test alert no longer freezes the manager while it waits; a crashed detection worker pool is recreated.
+
 ## [0.16.0] - 2026-12-30
 **Summary:** Teams webhook fields now match the team's environment names, plus a bilingual web UI, Guide page and Indonesian alert content.
 - Settings → Automation now exposes `TEAMS_WEBHOOK_URL` and `TEAMS_DEFAULT_CONVERSATION_ID` (and reads the same names from the environment, including `ALDFLEET_TEAMS_WEBHOOK` / `ALDFLEET_TEAMS_DEFAULT_CONVERSATION_ID`). When set, the conversation ID is sent as `conversationId` in Teams webhook payloads.

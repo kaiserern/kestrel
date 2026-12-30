@@ -9,10 +9,15 @@ name: alderson-fleet
 # Agents still run on the VMs themselves (systemd, deploy/install-agent.sh); they talk to the
 # manager over HTTPS (nginx) or, on a pilot network, to the published manager port.
 
+x-logging: &logging  # without a limit container logs fill the disk
+  driver: json-file
+  options: {max-size: "20m", max-file: "3"}
+
 services:
   db:
     image: postgres:16-alpine
     restart: unless-stopped
+    logging: *logging
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-alderson_fleet}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?copy deploy/docker/.env.example to .env and set POSTGRES_PASSWORD}
@@ -30,8 +35,9 @@ services:
     build:
       context: ../..
       dockerfile: deploy/docker/Dockerfile.sidecar
-    image: alderson-fleet-sidecar:${ALDFLEET_VERSION:-0.16.0}
+    image: alderson-fleet-sidecar:${ALDFLEET_VERSION:-0.16.1}
     restart: unless-stopped
+    logging: *logging
     mem_limit: 1536m
     memswap_limit: 1536m
 
@@ -39,8 +45,9 @@ services:
     build:
       context: ../..
       dockerfile: deploy/docker/Dockerfile.sidecar
-    image: alderson-fleet-sidecar:${ALDFLEET_VERSION:-0.16.0}
+    image: alderson-fleet-sidecar:${ALDFLEET_VERSION:-0.16.1}
     restart: unless-stopped
+    logging: *logging
     mem_limit: 1536m
     memswap_limit: 1536m
 
@@ -48,8 +55,9 @@ services:
     build:
       context: ../..
       dockerfile: deploy/docker/Dockerfile.manager
-    image: alderson-fleet-manager:${ALDFLEET_VERSION:-0.16.0}
+    image: alderson-fleet-manager:${ALDFLEET_VERSION:-0.16.1}
     restart: unless-stopped
+    logging: *logging
     depends_on:
       db:
         condition: service_healthy
@@ -71,6 +79,16 @@ services:
       ALDFLEET_DASHBOARD_URL: ${ALDFLEET_DASHBOARD_URL:-}
       ALDFLEET_EVENT_RETENTION_DAYS: ${ALDFLEET_EVENT_RETENTION_DAYS:-365}
       ALDFLEET_ALERT_RETENTION_DAYS: ${ALDFLEET_ALERT_RETENTION_DAYS:-365}
+      # optional features; empty = the built-in default
+      ALDFLEET_INGEST_ML_MODE: ${ALDFLEET_INGEST_ML_MODE:-}
+      ALDFLEET_ML_SAMPLE_EVERY: ${ALDFLEET_ML_SAMPLE_EVERY:-}
+      ALDFLEET_DETECT_WORKERS: ${ALDFLEET_DETECT_WORKERS:-}
+      ALDFLEET_DEFAULT_LANGUAGE: ${ALDFLEET_DEFAULT_LANGUAGE:-}
+      ALDFLEET_NOTIFY_LANGUAGE: ${ALDFLEET_NOTIFY_LANGUAGE:-}
+      ALDFLEET_AI_BASE_URL: ${ALDFLEET_AI_BASE_URL:-}
+      ALDFLEET_AI_MODEL: ${ALDFLEET_AI_MODEL:-}
+      ALDFLEET_AI_API_KEY: ${ALDFLEET_AI_API_KEY:-}
+      ALDFLEET_AI_TIMEOUT_SEC: ${ALDFLEET_AI_TIMEOUT_SEC:-}
       TZ: ${TZ:-UTC}
     volumes:
       - alderson-backups:/var/backups/alderson-fleet
@@ -84,6 +102,7 @@ services:
     image: nginx:1.27-alpine
     profiles: ["tls"]
     restart: unless-stopped
+    logging: *logging
     depends_on:
       manager:
         condition: service_healthy

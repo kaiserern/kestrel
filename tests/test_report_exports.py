@@ -174,3 +174,16 @@ def test_dashboard_chart_renders_detailed_png():
                  for i in range(30)]
     comp_png = reporting.dashboard_chart_png("compliance", {"pass": 4, "fail": 2, "not_verified": 1, "not_applicable": 0}, comp_rows)
     assert comp_png.startswith(b"\x89PNG") and len(comp_png) > 50_000
+
+
+def test_export_values_drop_control_characters():
+    assert reporting._fmt_value("\x1b[31mred\x00\n") == "[31mred\n"
+    assert reporting._safe_cell("\x1b=1+1") == "'=1+1"
+
+
+def test_next_redirect_stays_local():
+    from alderson_fleet.manager.app import _safe_next
+
+    assert _safe_next("/alerts?q=a b") == "/alerts?q=a b"
+    for bad in ("//evil.test", "/\\evil.test", "/\t/evil.test", "https://evil.test", ""):
+        assert _safe_next(bad) == "/fleet"

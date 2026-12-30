@@ -18,12 +18,12 @@ It is off by default. Existing installs keep working exactly as before: no model
 
 ## Enable in Settings
 
-1. Put the endpoint settings in `/etc/alderson-fleet/manager.env` (0600), never in the dashboard or database:
+1. Put the endpoint settings in `/etc/alderson-fleet/manager.env` (0600), or `deploy/docker/.env` for the Docker install, never in the dashboard or database:
    - `ALDFLEET_AI_BASE_URL` — OpenAI-compatible base URL, e.g. `http://127.0.0.1:20128/v1`
    - `ALDFLEET_AI_MODEL` — model id
    - `ALDFLEET_AI_API_KEY` — optional; stays in the environment and is never rendered
    - `ALDFLEET_AI_TIMEOUT_SEC` — default 20
-2. Restart the manager.
+2. Restart the manager (Docker: `docker compose up -d manager`).
 3. Open **Settings → AI analyst**. Turn on **Enable AI analyst** and pick a profile:
    - `core` — Triage, Evidence, Investigation, Reporting (4 AI passes)
    - `extended` — also Vulnerability, Compliance, Platform and CTI when the case has relevant data
