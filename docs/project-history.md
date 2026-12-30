@@ -478,6 +478,12 @@ each CTI snapshot refresh.
 - Shortened AI profile option labels (`core — 4 AI roles`, `extended — adds 4 optional roles`) with a clear one-line helper underneath; the mobile select no longer wraps or clips.
 - Added `color-scheme: dark` and orange accent to native selects/checkboxes so the checkbox is not a bright white browser default. Tests remain 242 passed.
 
+### v0.12.0 — Changelog page
+
+- Added `CHANGELOG.md` with every release from the first public v0.2.0 to this release, written as short plain-language summaries and bullets.
+- Added dashboard **Changelog** page (`/changelog`, sidebar System group, footer link) that renders the file as a warm timeline; newest release first with a “latest” marker.
+- Added `alderson_fleet/changelog.py` parser and tests; full suite now **244 passed** on this host.
+
 ---
 
 *Sources: git history of `kaiserern/alderson-fleet` through v0.9.0 (following `c1114b5`),
