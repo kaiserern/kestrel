@@ -169,11 +169,27 @@ def test_dashboard_chart_renders_detailed_png():
     alert_rows = [{"ts": now + timedelta(hours=i // 3), "severity": "HIGH", "status": "new",
                    "category": "auth", "host": "vm-1", "title": f"SSH attempt {i % 3}"} for i in range(24)]
     alert_png = reporting.dashboard_chart_png("alerts", {}, alert_rows)
-    assert alert_png.startswith(b"\x89PNG") and len(alert_png) > 80_000
+    assert alert_png.startswith(b"\x89PNG") and len(alert_png) > 40_000
     comp_rows = [{"host": "vm-1", "control": f"UB24-CTRL-{i % 4}", "result": ["pass", "fail", "not_verified"][i % 3]}
                  for i in range(30)]
     comp_png = reporting.dashboard_chart_png("compliance", {"pass": 4, "fail": 2, "not_verified": 1, "not_applicable": 0}, comp_rows)
-    assert comp_png.startswith(b"\x89PNG") and len(comp_png) > 50_000
+    assert comp_png.startswith(b"\x89PNG") and len(comp_png) > 40_000
+
+
+def test_exports_follow_the_language_and_long_titles_keep_the_path(store, settings):
+    _seed(store, settings)
+    client = TestClient(create_app(settings, store), follow_redirects=False)
+    _login(client)
+    client.cookies.set("alfleet_lang", "id")
+    csv_resp = client.get("/alerts/export.csv")
+    assert csv_resp.content.startswith(b"\xef\xbb\xbf")
+    assert "Waktu,Tingkat,Status,Kategori,Server,Judul,Bukti" in csv_resp.text and "Tinggi" in csv_resp.text
+    for url in ("/alerts/export.pdf", "/alerts/export.docx", "/alerts/export.pdf?q=nothing-matches", "/compliance/export.pdf",
+                "/compliance/export.docx", "/compliance/export.xlsx"):
+        assert client.get(url).status_code == 200, url
+    assert client.get("/alerts/export.exe").status_code == 404
+    short = reporting._middle("File integrity: modified /etc/ssh/sshd_config.d/50-redhat.conf", 40)
+    assert len(short) == 40 and short.endswith("/50-redhat.conf")
 
 
 def test_export_values_drop_control_characters():

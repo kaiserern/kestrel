@@ -2,6 +2,13 @@
 
 All notable changes to Alderson Fleet, newest first. The dashboard Changelog page reads this file.
 
+## [0.17.1] - 2026-12-30
+**Summary:** Tidy exports in PDF, Word, Excel and CSV, and a daily digest in Indonesian.
+- Charts in PDF and Word are redrawn: no overlapping labels or oversized bars, and long alert titles keep the file path at the end.
+- PDF and Word start with a one-page overview; the detail table follows on landscape pages with room for the evidence.
+- Excel: the charts no longer overlap, and row heights and print layout are set. CSV opens in Excel with correct characters and one line per record.
+- Exports and the daily digest follow the chosen language. The compliance CSV has readable column names instead of internal ones.
+
 ## [0.17.0] - 2026-12-30
 **Summary:** Clearer alert cards, every time in WIB and UTC, and Indonesian that reads like a person wrote it.
 - Teams alerts have a new card: header colored by severity, facts, evidence, why it matters, what to check, and buttons for the alert and its case. The Settings preview shows the same card.

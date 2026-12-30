@@ -118,7 +118,9 @@ def cmd_manager(args) -> int:
             print(out["text"])
             print(json.dumps({"sent": out["sent"]}))
         else:
-            print(daily_digest(store, settings))
+            from .manager.notify import with_channels
+
+            print(daily_digest(store, with_channels(store, settings)))
         return 0
     if args.subcommand == "test-notify":
         from .manager import notify

@@ -1,9 +1,7 @@
 """Compliance posture: map SCA results + derived fleet controls to framework requirements."""
 from __future__ import annotations
 
-import csv
 import fnmatch
-import io
 import json
 import time
 from pathlib import Path
@@ -436,17 +434,3 @@ def evidence_rows(store: Store, settings: Settings, framework: str) -> list[dict
                 }
             )
     return rows
-
-
-def evidence_csv(rows: list[dict]) -> str:
-    if not rows:
-        return ""
-    buf = io.StringIO()
-    writer = csv.DictWriter(buf, fieldnames=list(rows[0].keys()))
-    writer.writeheader()
-    # agent-supplied text must not run as a formula when the auditor opens this in Excel
-    writer.writerows(
-        {k: "'" + v if isinstance(v, str) and v.startswith(("=", "+", "-", "@", "\t", "\r")) else v for k, v in r.items()}
-        for r in rows
-    )
-    return buf.getvalue()

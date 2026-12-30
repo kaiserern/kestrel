@@ -1,7 +1,8 @@
+from dataclasses import replace
 from datetime import timedelta
 
 from alderson_fleet.manager import agents as agent_svc
-from alderson_fleet.manager import compliance, maintenance, reports
+from alderson_fleet.manager import compliance, maintenance, reporting, reports
 from alderson_fleet.store import utcnow
 
 
@@ -50,8 +51,8 @@ def test_sca_report_and_posture(store, settings):
 
     rows = compliance.evidence_rows(store, settings, "pci_dss")
     assert any(r["check_id"] == "RHEL9-AUD-01" and r["requirement"] == "10.2.1" for r in rows)
-    csv_text = compliance.evidence_csv(rows)
-    assert "framework,requirement" in csv_text and "check_id" in csv_text and "pci_dss" in csv_text
+    csv_text = reporting._csv_bytes(rows, reporting.evidence_columns()).decode("utf-8-sig")
+    assert csv_text.startswith("Framework,Requirement") and "RHEL9-AUD-01" in csv_text and "pci_dss" in csv_text
 
 
 def test_iso_posture_uses_same_scan(store, settings):
@@ -175,6 +176,8 @@ def test_digest_text(store, settings):
     assert "Servers reporting in: 1 of 1" in text
     assert "PCI DSS v4.0" in text
     assert "Audit readiness" in text
+    text = maintenance.daily_digest(store, replace(settings, notify_language="id"))
+    assert "Server aktif: 1 dari 1" in text and "Kesiapan audit" in text and "Audit readiness" not in text
     _ = aid
 
 def test_failed_vuln_scan_keeps_findings_open_and_is_not_fresh(store, settings):

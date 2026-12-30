@@ -825,13 +825,13 @@ def build_digest_teams_card(text: str, settings: Settings) -> dict:
     return payload
 
 
-def notify_digest(settings: Settings, text: str, subject: str = "Alderson Fleet · daily digest") -> dict:
-    """Send the digest to Telegram, Teams and e-mail."""
+def notify_digest(settings: Settings, text: str) -> dict:
+    """Send the digest to Telegram, Teams and e-mail. Its first line is the title."""
     result = {"telegram": False, "teams": False, "email": False}
     if settings.telegram_token and settings.telegram_chat:
         result["telegram"] = post_telegram(settings, _esc(text, 3000))
     if settings.teams_webhook:
         result["teams"] = post_teams(settings, build_digest_teams_card(text, settings))
     if email_ready(settings):
-        result["email"] = post_email(settings, subject, text)
+        result["email"] = post_email(settings, text.split("\n", 1)[0], text)
     return result

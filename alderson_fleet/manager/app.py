@@ -821,6 +821,13 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
             params += [f"%{q}%"] * 4
         return (("WHERE " + " AND ".join(where)) if where else ""), tuple(params)
 
+    def _export_response(payload: bytes, ext: str, name: str) -> Response:
+        office = "application/vnd.openxmlformats-officedocument."
+        media = {"csv": "text/csv", "pdf": "application/pdf", "xlsx": office + "spreadsheetml.sheet",
+                 "docx": office + "wordprocessingml.document"}[ext]
+        return Response(content=payload, media_type=media, headers={
+            "Content-Disposition": f'attachment; filename="{report_svc.safe_filename(name)}.{ext}"'})
+
     def _alert_export_rows(status: str, severity: str, category: str, agent: str, q: str, lang: str = "en"):
         clause, params = _alert_filter_clause(status, severity, category, agent, q)
         rows = store.query(
@@ -835,21 +842,6 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
             row["description"] = i18n.translate_text(row.get("description") or "", lang)
             row["evidence"] = row.get("raw") or row.get("syntax_evidence") or row.get("description") or ""
         return rows
-
-    def _alert_filter_note(status: str, severity: str, category: str, agent: str, q: str) -> str:
-        parts = []
-        if status:
-            parts.append(f"status={status}")
-        if severity:
-            parts.append(f"severity={severity}")
-        if category:
-            parts.append(f"category={notify.category_label(category)}")
-        if agent:
-            host = store.scalar("SELECT host FROM agents WHERE agent_id = %s", (agent,)) or agent
-            parts.append(f"server={host}")
-        if q:
-            parts.append(f"search={q}")
-        return "Filters: " + ", ".join(parts) if parts else "No filters applied"
 
     @app.get("/alerts", response_class=HTMLResponse)
     def alerts_page(request: Request, status: str = "", severity: str = "", category: str = "", agent: str = "",
@@ -878,71 +870,35 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
 
     @app.get("/alerts/export.csv")
     def alerts_export_csv(request: Request, status: str = "", severity: str = "", category: str = "", agent: str = "",
-                          q: str = "", template: str = "audit", title: str = "", subtitle: str = "",
-                          prepared_by: str = "", footer: str = ""):
+                          q: str = ""):
         user = require_page_user(request)
-        rows = report_svc.alert_export_rows(_alert_export_rows(status, severity, category, agent, q, request_language(request)))
-        columns = report_svc.alert_columns("audit")
-        payload = report_svc._csv_bytes(rows, columns)
-        tpl = report_svc.resolve_template(template, default_title="Alert report", default_subtitle="Filtered alert export",
-                                           title=title, subtitle=subtitle, prepared_by=prepared_by, footer=footer)
+        lang = request_language(request)
+        rows = report_svc.alert_export_rows(_alert_export_rows(status, severity, category, agent, q, lang))
+        payload = report_svc._csv_bytes(report_svc.display_rows(rows, lang), report_svc.alert_columns("audit", lang))
         log_action(store, "alerts.export", actor=user["username"], ip=client_ip(request),
-                   object=category or "all", detail={"format": "csv", "template": tpl["key"], "rows": len(rows)})
-        return Response(content=payload, media_type="text/csv", headers={
-            "Content-Disposition": f'attachment; filename="{report_svc.safe_filename("alderson-fleet-alerts-" + (category or "all"))}.csv"'
-        })
+                   object=category or "all", detail={"format": "csv", "rows": len(rows)})
+        return _export_response(payload, "csv", "alderson-fleet-alerts-" + (category or "all"))
 
-    @app.get("/alerts/export.pdf")
-    def alerts_export_pdf(request: Request, status: str = "", severity: str = "", category: str = "", agent: str = "",
-                          q: str = "", template: str = "audit", title: str = "", subtitle: str = "",
-                          prepared_by: str = "", footer: str = "", accent: str = ""):
+    @app.get("/alerts/export.{fmt}")
+    def alerts_export(request: Request, fmt: str, status: str = "", severity: str = "", category: str = "", agent: str = "",
+                      q: str = "", template: str = "audit", title: str = "", subtitle: str = "",
+                      prepared_by: str = "", footer: str = "", accent: str = ""):
         user = require_page_user(request)
-        raw_rows = _alert_export_rows(status, severity, category, agent, q, request_language(request))
-        rows = report_svc.alert_export_rows(raw_rows)
-        tpl = report_svc.resolve_template(template, default_title="Alert report",
-                                          default_subtitle="Filtered alert export from Alderson Fleet",
-                                          title=title, subtitle=subtitle, prepared_by=prepared_by, footer=footer, accent=accent)
-        sev = {k: sum(1 for r in rows if str(r.get("severity") or "").upper() == k) for k in ("CRITICAL", "HIGH", "MEDIUM", "LOW")}
-        summary = [("Filtered alerts", len(rows)), ("CRITICAL", sev["CRITICAL"]), ("HIGH", sev["HIGH"]),
-                   ("MEDIUM", sev["MEDIUM"]), ("LOW", sev["LOW"]), ("Template", tpl["label"]), ("Prepared by", tpl["prepared_by"])]
-        chart = report_svc.dashboard_chart_png("alerts", report_svc.summary_dict(summary), rows)
-        payload = report_svc.build_pdf(
-            title=tpl["title"], subtitle=tpl["subtitle"], prepared_by=tpl["prepared_by"], footer=tpl["footer"],
-            accent=tpl["accent"], generated_at=_fmt_ts(utcnow()), filter_note=_alert_filter_note(status, severity, category, agent, q),
-            summary=summary, chart_bytes=chart, columns=report_svc.alert_columns(tpl["key"]), rows=rows,
-            note="Exported from the Alderson Fleet alert view. Rows show the latest 5,000 matching alerts.",
-        )
+        if fmt not in ("pdf", "docx"):
+            raise HTTPException(404)
+        lang = request_language(request)
+        rows = report_svc.alert_export_rows(_alert_export_rows(status, severity, category, agent, q, lang))
+        tpl = report_svc.resolve_template(template, default_title=report_svc.tr("Alert report", lang),
+                                          default_subtitle=report_svc.tr("Alerts from Alderson Fleet", lang),
+                                          title=title, subtitle=subtitle, prepared_by=prepared_by, footer=footer,
+                                          accent=accent, lang=lang)
+        server = agent and (store.scalar("SELECT host FROM agents WHERE agent_id = %s", (agent,)) or agent)
+        payload = report_svc.build_report(fmt, "alerts", rows=rows, tpl=tpl, lang=lang, filters={
+            "status": status and report_svc.show(status, lang), "severity": severity and report_svc.show(severity, lang),
+            "category": category and notify.category_label(category, lang), "server": server, "search": q})
         log_action(store, "alerts.export", actor=user["username"], ip=client_ip(request), object=category or "all",
-                   detail={"format": "pdf", "template": tpl["key"], "rows": len(rows)})
-        return Response(content=payload, media_type="application/pdf", headers={
-            "Content-Disposition": f'attachment; filename="{report_svc.safe_filename("alderson-fleet-alerts-" + (category or "all") + "-" + tpl["key"])}.pdf"'
-        })
-
-    @app.get("/alerts/export.docx")
-    def alerts_export_docx(request: Request, status: str = "", severity: str = "", category: str = "", agent: str = "",
-                           q: str = "", template: str = "audit", title: str = "", subtitle: str = "",
-                           prepared_by: str = "", footer: str = "", accent: str = ""):
-        user = require_page_user(request)
-        rows = report_svc.alert_export_rows(_alert_export_rows(status, severity, category, agent, q, request_language(request)))
-        tpl = report_svc.resolve_template(template, default_title="Alert report",
-                                          default_subtitle="Filtered alert export from Alderson Fleet",
-                                          title=title, subtitle=subtitle, prepared_by=prepared_by, footer=footer, accent=accent)
-        sev = {k: sum(1 for r in rows if str(r.get("severity") or "").upper() == k) for k in ("CRITICAL", "HIGH", "MEDIUM", "LOW")}
-        summary = [("Filtered alerts", len(rows)), ("CRITICAL", sev["CRITICAL"]), ("HIGH", sev["HIGH"]),
-                   ("MEDIUM", sev["MEDIUM"]), ("LOW", sev["LOW"]), ("Template", tpl["label"]), ("Prepared by", tpl["prepared_by"])]
-        chart = report_svc.dashboard_chart_png("alerts", report_svc.summary_dict(summary), rows)
-        payload = report_svc.build_docx(
-            kind="alerts", title=tpl["title"], subtitle=tpl["subtitle"], prepared_by=tpl["prepared_by"],
-            footer=tpl["footer"], accent=tpl["accent"], generated_at=_fmt_ts(utcnow()),
-            filter_note=_alert_filter_note(status, severity, category, agent, q), summary=summary,
-            chart_bytes=chart, columns=report_svc.alert_columns(tpl["key"]), rows=rows,
-            note="Exported from the Alderson Fleet alert view. Rows show the latest 5,000 matching alerts.",
-        )
-        log_action(store, "alerts.export", actor=user["username"], ip=client_ip(request), object=category or "all",
-                   detail={"format": "docx", "template": tpl["key"], "rows": len(rows)})
-        return Response(content=payload, media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document", headers={
-            "Content-Disposition": f'attachment; filename="{report_svc.safe_filename("alderson-fleet-alerts-" + (category or "all") + "-" + tpl["key"])}.docx"'
-        })
+                   detail={"format": fmt, "template": tpl["key"], "rows": len(rows)})
+        return _export_response(payload, fmt, "alderson-fleet-alerts-" + (category or "all") + "-" + tpl["key"])
 
     @app.get("/alerts/{alert_id}", response_class=HTMLResponse)
     def alert_page(request: Request, alert_id: int):
@@ -1144,16 +1100,6 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
         post = compliance_svc.filter_posture(full_post, status=status, host=host, q=q)
         return selected, post, hosts
 
-    def _compliance_filter_note(status: str, host: str, q: str) -> str:
-        parts = []
-        if status:
-            parts.append(f"status={status}")
-        if host:
-            parts.append(f"server={host}")
-        if q:
-            parts.append(f"search={q}")
-        return "Filters: " + ", ".join(parts) if parts else "No filters applied"
-
     @app.get("/compliance", response_class=HTMLResponse)
     def compliance_page(request: Request, framework: str = "", status: str = "", host: str = "", q: str = ""):
         user = require_page_user(request)
@@ -1190,14 +1136,12 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
         user = require_page_user(request)
         selected, post, _hosts = _compliance_view(framework, status, host, q)
         rows = compliance_svc.evidence_rows_from_post(post, selected)
-        csv_text = compliance_svc.evidence_csv(rows)
+        lang = request_language(request)
+        payload = report_svc._csv_bytes(report_svc.display_rows(report_svc.fleet_text(rows, lang), lang),
+                                        report_svc.evidence_columns(lang))
         log_action(store, "compliance.export", actor=user["username"], ip=client_ip(request), object=selected,
                    detail={"rows": len(rows), "format": "csv", "filters": {"status": status, "host": host, "q": q}})
-        return Response(
-            content=csv_text,
-            media_type="text/csv",
-            headers={"Content-Disposition": f'attachment; filename="alderson-fleet-{selected}-evidence.csv"'},
-        )
+        return _export_response(payload, "csv", f"alderson-fleet-{selected}-evidence")
 
     @app.get("/compliance/export.json")
     def compliance_export_json(request: Request, framework: str = "", status: str = "", host: str = "", q: str = ""):
@@ -1207,80 +1151,24 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
                    detail={"filters": {"status": status, "host": host, "q": q}})
         return JSONResponse(post)
 
-    def _compliance_export_payload(format_name: str, framework: str, status: str, host: str, q: str,
-                                   template: str, title: str, subtitle: str, prepared_by: str, footer: str, accent: str):
+    @app.get("/compliance/export.{fmt}")
+    def compliance_export_report(request: Request, fmt: str, framework: str = "", status: str = "", host: str = "", q: str = "",
+                                 template: str = "audit", title: str = "", subtitle: str = "", prepared_by: str = "",
+                                 footer: str = "", accent: str = ""):
+        user = require_page_user(request)
+        if fmt not in ("pdf", "xlsx", "docx"):
+            raise HTTPException(404)
+        lang = request_language(request)
         selected, post, _hosts = _compliance_view(framework, status, host, q)
         rows = report_svc.compliance_report_rows(post)
-        tpl = report_svc.resolve_template(template, default_title="Compliance posture report",
-                                          default_subtitle=f"{post['title']} · filtered compliance view",
-                                          title=title, subtitle=subtitle, prepared_by=prepared_by, footer=footer, accent=accent)
-        s = post["summary"]
-        summary = [("Framework", post["title"]), ("Requirements in view", len(post["requirements"])),
-                   ("Passing", s.get("pass", 0)), ("Failing", s.get("fail", 0)),
-                   ("Waiting for data", s.get("not_verified", 0)), ("Not applicable", s.get("not_applicable", 0)),
-                   ("Template", tpl["label"]), ("Prepared by", tpl["prepared_by"])]
-        filter_note = _compliance_filter_note(status, host, q)
-        note = "Exported from the Alderson Fleet compliance view. Control-to-requirement mappings are an internal working map; have the control owner review them before handing the report to an auditor."
-        chart = report_svc.dashboard_chart_png("compliance", post["summary"], rows)
-        columns = report_svc.compliance_columns(tpl["key"])
-        if format_name == "pdf":
-            payload = report_svc.build_pdf(title=tpl["title"], subtitle=tpl["subtitle"], prepared_by=tpl["prepared_by"],
-                                           footer=tpl["footer"], accent=tpl["accent"], generated_at=_fmt_ts(utcnow()),
-                                           filter_note=filter_note, summary=summary, chart_bytes=chart,
-                                           columns=columns, rows=rows, note=note)
-            media = "application/pdf"; ext = "pdf"
-        elif format_name == "xlsx":
-            payload = report_svc.build_xlsx(kind="compliance", title=tpl["title"], subtitle=tpl["subtitle"],
-                                            prepared_by=tpl["prepared_by"], footer=tpl["footer"], accent=tpl["accent"],
-                                            generated_at=_fmt_ts(utcnow()), filter_note=filter_note, summary=summary,
-                                            columns=report_svc.compliance_columns("audit"), rows=rows, note=note)
-            media = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"; ext = "xlsx"
-        else:
-            payload = report_svc.build_docx(kind="compliance", title=tpl["title"], subtitle=tpl["subtitle"],
-                                            prepared_by=tpl["prepared_by"], footer=tpl["footer"], accent=tpl["accent"],
-                                            generated_at=_fmt_ts(utcnow()), filter_note=filter_note, summary=summary,
-                                            chart_bytes=chart, columns=columns, rows=rows, note=note)
-            media = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"; ext = "docx"
-        return payload, media, ext, tpl, selected, len(rows)
-
-    @app.get("/compliance/export.pdf")
-    def compliance_export_pdf(request: Request, framework: str = "", status: str = "", host: str = "", q: str = "",
-                              template: str = "audit", title: str = "", subtitle: str = "", prepared_by: str = "",
-                              footer: str = "", accent: str = ""):
-        user = require_page_user(request)
-        payload, media, ext, tpl, selected, nrows = _compliance_export_payload(
-            "pdf", framework, status, host, q, template, title, subtitle, prepared_by, footer, accent)
-        log_action(store, "compliance.export.pdf", actor=user["username"], ip=client_ip(request), object=selected,
-                   detail={"rows": nrows, "template": tpl["key"], "filters": {"status": status, "host": host, "q": q}})
-        return Response(content=payload, media_type=media, headers={
-            "Content-Disposition": f'attachment; filename="{report_svc.safe_filename("alderson-fleet-" + selected + "-compliance-" + tpl["key"])}.{ext}"'
-        })
-
-    @app.get("/compliance/export.xlsx")
-    def compliance_export_xlsx(request: Request, framework: str = "", status: str = "", host: str = "", q: str = "",
-                               template: str = "audit", title: str = "", subtitle: str = "", prepared_by: str = "",
-                               footer: str = "", accent: str = ""):
-        user = require_page_user(request)
-        payload, media, ext, tpl, selected, nrows = _compliance_export_payload(
-            "xlsx", framework, status, host, q, template, title, subtitle, prepared_by, footer, accent)
-        log_action(store, "compliance.export.xlsx", actor=user["username"], ip=client_ip(request), object=selected,
-                   detail={"rows": nrows, "template": tpl["key"], "filters": {"status": status, "host": host, "q": q}})
-        return Response(content=payload, media_type=media, headers={
-            "Content-Disposition": f'attachment; filename="{report_svc.safe_filename("alderson-fleet-" + selected + "-compliance-" + tpl["key"])}.{ext}"'
-        })
-
-    @app.get("/compliance/export.docx")
-    def compliance_export_docx(request: Request, framework: str = "", status: str = "", host: str = "", q: str = "",
-                               template: str = "audit", title: str = "", subtitle: str = "", prepared_by: str = "",
-                               footer: str = "", accent: str = ""):
-        user = require_page_user(request)
-        payload, media, ext, tpl, selected, nrows = _compliance_export_payload(
-            "docx", framework, status, host, q, template, title, subtitle, prepared_by, footer, accent)
-        log_action(store, "compliance.export.docx", actor=user["username"], ip=client_ip(request), object=selected,
-                   detail={"rows": nrows, "template": tpl["key"], "filters": {"status": status, "host": host, "q": q}})
-        return Response(content=payload, media_type=media, headers={
-            "Content-Disposition": f'attachment; filename="{report_svc.safe_filename("alderson-fleet-" + selected + "-compliance-" + tpl["key"])}.{ext}"'
-        })
+        tpl = report_svc.resolve_template(template, default_title=report_svc.tr("Compliance report", lang),
+                                          default_subtitle=post["title"], title=title, subtitle=subtitle,
+                                          prepared_by=prepared_by, footer=footer, accent=accent, lang=lang)
+        payload = report_svc.build_report(fmt, "compliance", rows=rows, tpl=tpl, counts=post["summary"], lang=lang, filters={
+            "status": status and report_svc.show(status, lang), "server": host, "search": q})
+        log_action(store, f"compliance.export.{fmt}", actor=user["username"], ip=client_ip(request), object=selected,
+                   detail={"rows": len(rows), "template": tpl["key"], "filters": {"status": status, "host": host, "q": q}})
+        return _export_response(payload, fmt, "alderson-fleet-" + selected + "-compliance-" + tpl["key"])
 
     # ------------------------------------------------------------------ audit
     @app.get("/audit", response_class=HTMLResponse)

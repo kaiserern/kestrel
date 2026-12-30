@@ -175,6 +175,34 @@ def restore_drill(settings: Settings, dump_path: str | None = None) -> dict:
     return {"dump": dump_path, "match": same, "reference": "backup" if recorded else "live", "tables": compared}
 
 
+DIGEST = {
+    "en": {
+        "title": "Alderson Fleet · daily digest",
+        "servers": "Servers reporting in: {online} of {total}",
+        "alerts": "Alerts in the last 24 hours: {alerts} ({critical} critical, {high} high)",
+        "cases": "Open cases waiting for a decision: {n}",
+        "events": "Events collected: {n}",
+        "top": "What raised alerts: ",
+        "audit": "Audit readiness",
+        "framework": "{title}: {ok} pass, {fail} fail, {waiting} waiting for data",
+        "backup": "Last backup: {hours:.1f} hours ago",
+        "retention": "Keeping events for {days} days.",
+    },
+    "id": {
+        "title": "Alderson Fleet · ringkasan harian",
+        "servers": "Server aktif: {online} dari {total}",
+        "alerts": "Alert 24 jam terakhir: {alerts} ({critical} kritis, {high} tinggi)",
+        "cases": "Kasus terbuka yang nunggu keputusan: {n}",
+        "events": "Event yang masuk: {n}",
+        "top": "Pemicu alert terbanyak: ",
+        "audit": "Kesiapan audit",
+        "framework": "{title}: {ok} lulus, {fail} gagal, {waiting} menunggu data",
+        "backup": "Backup terakhir: {hours:.1f} jam lalu",
+        "retention": "Event disimpan selama {days} hari.",
+    },
+}
+
+
 def daily_digest(store: Store, settings: Settings) -> str:
     """Plain-language summary of the last 24 hours (printed by CLI and sent to chat)."""
     since = "now() - interval '24 hours'"
@@ -192,33 +220,30 @@ def daily_digest(store: Store, settings: Settings) -> str:
         f"SELECT category, count(*) AS n FROM alerts WHERE ts > {since} GROUP BY category ORDER BY n DESC LIMIT 5"
     )
     from .compliance import posture
-    from .notify import category_label
+    from .notify import alert_language, category_label
 
+    lang = alert_language(settings)
+    t = DIGEST[lang]
     lines = [
-        f"Alderson Fleet · daily digest · {fmt_time(utcnow())}",
+        f"{t['title']} · {fmt_time(utcnow(), lang)}",
         f"{settings.site} / {settings.tenant}",
         "",
-        f"Servers reporting in: {agents['online']} of {agents['total']}",
-        f"Alerts in the last 24 hours: {alerts} ({critical} critical, {high} high)",
-        f"Open cases waiting for a decision: {cases_open}",
-        f"Events collected: {events}",
+        t["servers"].format(online=agents["online"], total=agents["total"]),
+        t["alerts"].format(alerts=alerts, critical=critical, high=high),
+        t["cases"].format(n=cases_open),
+        t["events"].format(n=events),
     ]
     if top:
-        lines.append("What raised alerts: " + ", ".join(f"{category_label(r['category'])} {r['n']}" for r in top))
-    lines.append("")
-    lines.append("Audit readiness")
-    all_fw = posture(store, settings)
-    for fw in all_fw["frameworks"]:
+        lines.append(t["top"] + ", ".join(f"{category_label(r['category'], lang)} {r['n']}" for r in top))
+    lines += ["", t["audit"]]
+    for fw in posture(store, settings)["frameworks"]:
         s = fw["summary"]
-        lines.append(
-            f"  {fw['title']}: {s.get('pass', 0)} pass, {s.get('fail', 0)} fail, "
-            f"{s.get('not_verified', 0)} waiting for data"
-        )
+        lines.append("  " + t["framework"].format(title=fw["title"], ok=s.get("pass", 0), fail=s.get("fail", 0),
+                                                  waiting=s.get("not_verified", 0)))
     last_backup = store.get_meta("last_backup_ts")
     if last_backup:
-        age_h = (time.time() - float(last_backup)) / 3600
-        lines.append(f"Last backup: {age_h:.1f} hours ago")
-    lines.append(f"Keeping events for {settings.event_retention_days} days.")
+        lines.append(t["backup"].format(hours=(time.time() - float(last_backup)) / 3600))
+    lines.append(t["retention"].format(days=settings.event_retention_days))
     return "\n".join(lines)
 
 
@@ -226,6 +251,7 @@ def send_digest(store: Store, settings: Settings) -> dict:
     """Send the digest to every configured chat channel."""
     from .notify import notify_digest, with_channels
 
+    settings = with_channels(store, settings)  # the alert language is one of the saved preferences
     text = daily_digest(store, settings)
-    sent = notify_digest(with_channels(store, settings), text)
+    sent = notify_digest(settings, text)
     return {"text": text, "sent": sent}

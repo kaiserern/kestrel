@@ -11,7 +11,7 @@ from alderson_fleet.agent import fim
 from alderson_fleet.agent.config import AgentConfig
 from alderson_fleet.agent.spool import Spool
 from alderson_fleet.manager import agents as agent_svc
-from alderson_fleet.manager import compliance, maintenance, reports, security
+from alderson_fleet.manager import maintenance, reporting, reports, security
 
 PASSWORD = "CorrectHorse12+"
 
@@ -108,7 +108,7 @@ def test_baseline_slices_and_uninstalled_packages(store, settings):
 
 
 def test_csv_formula_is_neutralised():
-    assert "'=cmd()" in compliance.evidence_csv([{"host": "=cmd()", "n": -1}])
+    assert b"'=cmd()" in reporting._csv_bytes([{"host": "=cmd()"}], [("host", "Server")])
 
 
 def test_db_password_stays_off_the_command_line():
