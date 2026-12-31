@@ -78,6 +78,15 @@ def test_audit_batch_insert_and_retention_cleanup(store, settings):
          "comm": "new", "exe": "/usr/bin/new", "key": "alderson_exec", "path": "/usr/bin/new"},
     ]})
     assert store.scalar("SELECT count(*) FROM audit_events") == 2
+    # a report can contain the same serial twice (a retry inside one batch);
+    # ON CONFLICT DO UPDATE must not be offered duplicate keys in one INSERT.
+    reports.report_audit(store, aid, {"events": [
+        {"serial": 102, "ts": datetime.now(timezone.utc).isoformat(), "pid": 2, "ppid": 0, "uid": 0,
+         "comm": "newer", "exe": "/usr/bin/new", "key": "alderson_exec", "path": "/usr/bin/new"},
+        {"serial": 102, "ts": datetime.now(timezone.utc).isoformat(), "pid": 2, "ppid": 0, "uid": 0,
+         "comm": "newest", "exe": "/usr/bin/new", "key": "alderson_exec", "path": "/usr/bin/new"},
+    ]})
+    assert store.query_one("SELECT comm FROM audit_events WHERE serial = 102")["comm"] == "newest"
     store.execute("INSERT INTO source_health(agent_id, source, last_seen) VALUES (%s, 'file:/old', now() - interval '90 days')", (aid,))
     store.execute("INSERT INTO host_posture(agent_id, kind, key, active, last_seen) VALUES (%s, 'port', 'tcp:1', false, now() - interval '90 days')", (aid,))
     counts = maintenance.run_retention(store, dataclasses.replace(settings, audit_event_retention_days=30))

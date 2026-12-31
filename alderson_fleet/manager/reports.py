@@ -437,7 +437,7 @@ def report_audit(store: Store, agent_id: str, body: dict) -> dict:
     events = body.get("events") or []
     if not isinstance(events, list):
         raise ValueError("events must be a list")
-    rows: list[tuple] = []
+    by_serial: dict[int, tuple] = {}
     for ev in events[:2000]:
         if not isinstance(ev, dict):
             continue
@@ -445,7 +445,7 @@ def report_audit(store: Store, agent_id: str, body: dict) -> dict:
         if serial is None or serial <= 0:
             continue
         ts = ts_to_dt(ev.get("ts")) or utcnow()
-        rows.append((
+        by_serial[serial] = (
             agent_id, serial, ts, _int_or_none(ev.get("pid")), _int_or_none(ev.get("ppid")),
             _int_or_none(ev.get("auid")), _int_or_none(ev.get("uid")), _int_or_none(ev.get("euid")),
             _int_or_none(ev.get("ses")), _clean_text(ev.get("user_name"), 100),
@@ -455,7 +455,10 @@ def report_audit(store: Store, agent_id: str, body: dict) -> dict:
             _clean_text(ev.get("parent_exe"), 300), _clean_text(ev.get("syscall"), 16),
             _clean_text(ev.get("success"), 16), _clean_text(ev.get("path"), 500),
             json.dumps(_clean_json(ev.get("raw") if isinstance(ev.get("raw"), dict) else {})),
-        ))
+        )
+    # one row per audit serial; duplicate serials in one report used to make
+    # ON CONFLICT DO UPDATE abort the whole batch.
+    rows: list[tuple] = list(by_serial.values())
     if rows:
         arrays = [list(col) for col in zip(*rows)]
         # one set-based INSERT instead of thousands of executemany round trips;

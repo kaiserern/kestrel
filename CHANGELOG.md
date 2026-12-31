@@ -2,6 +2,10 @@
 
 All notable changes to Alderson Fleet, newest first. The dashboard Changelog page reads this file.
 
+## [0.28.1] - 2026-12-31
+**Summary:** Duplicate audit serials inside one batch are collapsed before the set-based audit_events upsert.
+- `report_audit` keeps the last record per audit serial; previously a duplicate serial in one payload made PostgreSQL raise `ON CONFLICT DO UPDATE command cannot affect row a second time` and the whole audit report returned 500.
+
 ## [0.28.0] - 2026-12-31
 **Summary:** Performance release: one audit reader, no routine raw audit storage, indexed built-in rules, category-scoped correlation, retention for audit/availability tables and database tuning guidance.
 - The agent's audit collector is now the only reader of `/var/log/audit/audit.log`; it feeds both detection raw lines and joined audit_events. The generic `/var/log` collector skips audit.log, removing duplicate reads/uploads.
