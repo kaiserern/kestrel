@@ -7,9 +7,10 @@
 #        [--host "$(hostname -s)"] [--site office] \
 #        [--vuln-scanner /path/to/alderson-vuln]
 #
-# The installer only adds its own service and files. It never restarts or edits
-# any other unit, opens no listening port, and installs nothing outside its own
-# virtualenv. Run it again to upgrade; the existing identity is kept.
+# The installer adds its own service and files, plus auditd when it is missing
+# (needed for process attribution). It never edits other audit rules, opens no
+# listening port and installs nothing else outside its own virtualenv. Run it
+# again to upgrade; the existing identity is kept.
 # Remove everything again with:  sudo bash deploy/install-agent.sh --uninstall
 set -euo pipefail
 
@@ -174,6 +175,17 @@ else
   "$PREFIX/.venv/bin/pip" install --quiet -r "$PREFIX/requirements-agent.txt"
 fi
 
+# ------------------------------------------------------------------ 3b. auditd
+say "[3b/6] auditd (process attribution; existing rules are left alone)"
+if [[ "$SKIP_PACKAGES" -ne 1 ]] && ! command -v augenrules >/dev/null; then
+  if command -v dnf >/dev/null; then dnf install -y -q audit >/dev/null 2>&1 || say "  auditd install failed; install 'audit' manually"
+  elif command -v apt-get >/dev/null; then apt-get update -qq >/dev/null 2>&1 && apt-get install -y -qq auditd >/dev/null 2>&1 || say "  auditd install failed; install 'auditd' manually"
+  fi
+fi
+if command -v systemctl >/dev/null; then systemctl enable --now auditd >/dev/null 2>&1 || true; fi
+if command -v augenrules >/dev/null; then say "  auditd : installed (the agent writes its marked rule block at start)"
+else say "  auditd : not available; FIM/process attribution will be best effort"; fi
+
 # ------------------------------------------------------------------ 4. identity
 say "[4/6] state folders + enrollment"
 install -d /root/.cache/trivy   # writable path in the unit; systemd only maps it when it exists
@@ -226,5 +238,6 @@ say "  - $PREFIX (code + virtualenv)"
 say "  - $CONFIG (agent identity, mode 0600)"
 say "  - $STATE_DIR and $LOG_DIR"
 say "  - /etc/systemd/system/$UNIT"
-say "No other service was restarted, no port was opened, no system package was changed."
+say "  - auditd package/service if it was missing (existing audit rules untouched)"
+say "No other service was restarted, no port was opened."
 say "Remove it again with: sudo bash deploy/install-agent.sh --uninstall"

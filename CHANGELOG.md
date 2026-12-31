@@ -2,6 +2,19 @@
 
 All notable changes to Alderson Fleet, newest first. The dashboard Changelog page reads this file.
 
+## [0.27.0] - 2026-12-31
+**Summary:** SOC blind spots closed: process attribution, availability alerts, cross-server correlation, host posture, daily threat feeds, syslog intake and MITRE coverage.
+- Auditd installer writes a marked rule block (`alderson_exec`, `alderson_fim`) without touching existing rules; the agent joins SYSCALL, EXECVE and PATH records by serial to record user, parent process, executable and arguments.
+- File integrity alerts name the actor and login address when an auditd watch record matches the change; otherwise the alert stays an honest unattributed file change.
+- Agent-offline and silent-log-source alerts are raised by the scheduler once per outage, with recovery clearing the state.
+- Cross-server correlation catches one IP failing authentication on many servers and a brute-force → successful login → sudo useradd → new account chain.
+- Host posture collector records listening ports, running services and kernel modules; the first report is a baseline, new entries raise alerts.
+- Daily IoC feed updater validates IPv4/domain/SHA-256 from configured public feeds into `ALDFLEET_IOC_FILE`, keeping the old file if every download fails.
+- FIM default scope adds `/home/*/.ssh/authorized_keys` and web roots (`/var/www`, `/usr/share/nginx/html`, nginx/apache configs) with targeted excludes.
+- Optional `/v1/syslog` receiver accepts RFC 3164 / RFC 5424 from firewalls and switches behind a token and optional source-IP allowlist.
+- New MITRE coverage page shows observed techniques from alerts, techniques with rules, and uncovered common techniques; sidebar link added.
+- Added focused tests for audit parsing/rules, attribution, availability, posture, cross-server chains, IOC parsing/refresh, syslog normalization/API and the MITRE page.
+
 ## [0.26.0] - 2026-12-31
 **Summary:** The AI analyst can hunt by itself and propose rules, you can write your own rules, and there is a report for a period.
 - New page Hunts and rules under AI Analyst. The daily hunt is off until you turn it on in the AI settings; findings go to your alert channels.

@@ -16,7 +16,7 @@ from datetime import datetime
 
 from ..config import Settings
 from ..store import Store, fmt_clock
-from . import ai_analyst, cluster, incidents, insights, ipforensics, response
+from . import ai_analyst, availability, cluster, global_correlation, incidents, insights, ipforensics, response, threatintel
 from .audit import log_action
 from .maintenance import check_disk, ensure_partitions
 
@@ -141,6 +141,10 @@ def tick(store: Store, settings: Settings, node_id: str, now: datetime | None = 
     attempt("ip backfill", ipforensics.backfill, store)
     attempt("disk check", check_disk, store, settings)
     attempt("response actions", response.sweep, store)
+    attempt("agent health", availability.check_agents, store, settings)
+    attempt("source silence", availability.check_sources, store, settings)
+    attempt("cross-server correlation", global_correlation.flush, store, settings)
+    attempt("ioc feeds", threatintel.ensure_daily, store, settings)
     attempt("auto triage", ai_analyst.auto_triage, store, settings)
     attempt("daily hunt", insights.daily_hunt, store, settings)
     return [job for job in due_jobs(store, settings, now) if attempt(job, run_job, store, settings, job)]

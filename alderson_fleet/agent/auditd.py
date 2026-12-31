@@ -1,0 +1,318 @@
+"""Auditd process collector and a small, additive rule installer.
+
+The agent runs as root on the monitored host.  It writes one marked file in
+``/etc/audit/rules.d`` (never edits other rules), asks auditd to load it, then
+tails the audit log.  Records of one audit serial are joined so an alert can
+name the user, the executable, its parent and the arguments instead of only a
+raw log line.  Every failure is reported to the agent log and never stops the
+log collector or the sender.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import pwd
+import re
+import shutil
+import subprocess
+import time
+from pathlib import Path
+
+from .fim import expand_paths
+
+RULES_PATH = "/etc/audit/rules.d/60-alderson.rules"
+AUDIT_LOG = "/var/log/audit/audit.log"
+MARKER = "# Managed by Alderson Fleet - do not edit this block by hand"
+EXECVE_SYSCALLS = {"59", "221", "322", "11", "281"}  # x86_64, aarch64, i386, arm
+
+_LINE_RE = re.compile(r"^type=([A-Z0-9_]+)\s+msg=audit\((?P<ts>\d+(?:\.\d+)?):(?P<serial>\d+)\):\s*(?P<body>.*)$")
+_FIELD_RE = re.compile(r'([A-Za-z0-9_]+)=("(?:[^"\\]|\\.)*"|\S+)')
+
+
+def _unquote(value: str) -> str:
+    value = value or ""
+    if len(value) >= 2 and value[0] == '"' and value[-1] == '"':
+        value = value[1:-1].replace('\\"', '"').replace("\\\\", "\\")
+    if value == "(null)":
+        return ""
+    if len(value) >= 4 and len(value) % 2 == 0 and re.fullmatch(r"[0-9A-Fa-f]+", value):
+        try:
+            return bytes.fromhex(value).decode("utf-8", "replace")
+        except ValueError:
+            pass
+    return value
+
+
+def _fields(body: str) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for m in _FIELD_RE.finditer(body or ""):
+        out[m.group(1)] = _unquote(m.group(2))
+    return out
+
+
+def _int(value, default: int | None = None):
+    try:
+        return int(str(value))
+    except (TypeError, ValueError):
+        return default
+
+
+def _username(auid: int | None, uid: int | None) -> str:
+    # 4294967295 means "not set" in auditd (a daemon or kernel action).
+    for value in (auid, uid):
+        if value is not None and 0 <= value < 2**31 - 1:
+            try:
+                return pwd.getpwuid(value).pw_name
+            except KeyError:
+                continue
+    return ""
+
+
+def _proc_parent(ppid: int | None, cache: dict[int, dict]) -> tuple[str, str]:
+    if not ppid or ppid <= 0:
+        return "", ""
+    cached = cache.get(ppid)
+    if cached:
+        return cached.get("comm", ""), cached.get("exe", "")
+    try:
+        comm = Path(f"/proc/{ppid}/comm").read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        comm = ""
+    try:
+        exe = os.readlink(f"/proc/{ppid}/exe")
+    except OSError:
+        exe = ""
+    if comm or exe:
+        cache[ppid] = {"comm": comm[:120], "exe": exe[:300]}
+    return comm[:120], exe[:300]
+
+
+def build_event(buf: dict, cache: dict[int, dict] | None = None) -> dict | None:
+    """Turn the collected audit records of one serial into a report row."""
+    cache = cache if cache is not None else {}
+    sys = buf.get("SYSCALL") or {}
+    key = sys.get("key", "")
+    syscall = sys.get("syscall", "")
+    if not (key.startswith("alderson") or syscall in EXECVE_SYSCALLS or buf.get("EXECVE") or buf.get("PATHS")):
+        return None
+    execve = buf.get("EXECVE") or {}
+    argc = _int(execve.get("argc"), 0) or 0
+    args = [execve.get(f"a{i}", "") for i in range(min(argc, 64)) if f"a{i}" in execve]
+    if not args:
+        args = [v for k, v in sorted(execve.items(), key=lambda kv: kv[0]) if re.fullmatch(r"a\d+", k)]
+    argv = " ".join(a for a in args if a)[:3000]
+    paths = buf.get("PATHS") or []
+    path = next((p for p in paths if p), "")
+    pid = _int(sys.get("pid"))
+    ppid = _int(sys.get("ppid"))
+    comm = (sys.get("comm") or "")[:120]
+    exe = (sys.get("exe") or (args[0] if args else ""))[:300]
+    if pid:
+        cache[pid] = {"comm": comm, "exe": exe}
+    parent_comm, parent_exe = _proc_parent(ppid, cache)
+    auid, uid, euid = _int(sys.get("auid")), _int(sys.get("uid")), _int(sys.get("euid"))
+    return {
+        "serial": buf["serial"],
+        "ts": buf["ts"],
+        "pid": pid,
+        "ppid": ppid,
+        "auid": auid,
+        "uid": uid,
+        "euid": euid,
+        "ses": _int(sys.get("ses")),
+        "user_name": _username(auid, uid)[:100],
+        "comm": comm,
+        "exe": exe,
+        "args": argv,
+        "cwd": (sys.get("cwd") or "")[:300],
+        "key": key[:64],
+        "parent_comm": parent_comm,
+        "parent_exe": parent_exe,
+        "syscall": syscall[:16],
+        "success": (sys.get("success") or "")[:16],
+        "path": path[:500],
+        "raw": {
+            "type": "EXECVE" if buf.get("EXECVE") else "SYSCALL",
+            "paths": paths[:8],
+            "proctitle": (buf.get("PROCTITLE") or "")[:500],
+            "key": key,
+        },
+    }
+
+
+def parse_records(lines: list[str], cache: dict[int, dict] | None = None, *,
+                  pending: dict[int, dict] | None = None, flush: bool = False,
+                  now: float | None = None) -> list[dict]:
+    """Join audit records by serial.  Returns completed process events.
+
+    ``pending``/``flush`` make this usable both for a batch test and for the
+    streaming collector (keeping the last serial until the next one arrives).
+    """
+    cache = cache if cache is not None else {}
+    pending = pending if pending is not None else {}
+    out: list[dict] = []
+    now = time.time() if now is None else now
+    current: int | None = None
+    for line in lines:
+        m = _LINE_RE.match((line or "").strip())
+        if not m:
+            continue
+        serial = int(m.group("serial"))
+        if current is None:
+            current = serial
+        elif serial != current:
+            old = pending.pop(current, None)
+            if old:
+                ev = build_event(old, cache)
+                if ev:
+                    out.append(ev)
+            current = serial
+        buf = pending.setdefault(serial, {"serial": serial, "ts": float(m.group("ts")),
+                                          "first": now, "last": now})
+        buf["last"] = now
+        typ = m.group(1)
+        body = m.group("body")
+        if typ == "SYSCALL":
+            buf["SYSCALL"] = _fields(body)
+        elif typ == "EXECVE":
+            buf["EXECVE"] = _fields(body)
+        elif typ == "PATH":
+            f = _fields(body)
+            buf.setdefault("PATHS", []).append(f.get("name", ""))
+        elif typ == "PROCTITLE":
+            f = _fields(body)
+            buf["PROCTITLE"] = f.get("proctitle", "")
+    if flush:
+        for serial in list(pending):
+            ev = build_event(pending.pop(serial), cache)
+            if ev:
+                out.append(ev)
+    else:
+        # Flush stale partial events, but leave the newest serial open for its
+        # remaining records (auditd writes PATH/EXECVE after SYSCALL).
+        for serial, buf in list(pending.items()):
+            if serial != current and now - float(buf.get("last", now)) > 5:
+                ev = build_event(buf, cache)
+                if ev:
+                    out.append(ev)
+                    pending.pop(serial, None)
+    return out
+
+
+class AuditCollector:
+    """Incrementally read /var/log/audit/audit.log and join records."""
+
+    def __init__(self, spool=None, path: str = AUDIT_LOG):
+        self.spool = spool
+        self.path = path
+        self.pending: dict[int, dict] = {}
+        self.cache: dict[int, dict] = {}
+        self.offset = int(self._get_state("audit_offset", "0") or 0)
+        self.inode = int(self._get_state("audit_inode", "0") or 0)
+
+    def _get_state(self, key: str, default: str = "") -> str:
+        if self.spool is None:
+            return default
+        return self.spool.get_state(key, default) or default
+
+    def _set_state(self, key: str, value) -> None:
+        if self.spool is not None:
+            self.spool.set_state(key, value)
+
+    def poll(self, max_bytes: int = 512 * 1024) -> list[dict]:
+        p = Path(self.path)
+        try:
+            st = p.stat()
+        except OSError:
+            return []
+        if st.st_ino != self.inode or st.st_size < self.offset:
+            self.offset = 0
+            self.inode = st.st_ino
+            self.pending.clear()
+        if st.st_size <= self.offset:
+            return []
+        try:
+            with p.open("rb") as fh:
+                fh.seek(self.offset)
+                raw = fh.read(max_bytes)
+        except OSError:
+            return []
+        if not raw:
+            return []
+        self.offset += len(raw)
+        self._set_state("audit_offset", str(self.offset))
+        self._set_state("audit_inode", str(self.inode))
+        lines = raw.decode("utf-8", "replace").splitlines()
+        return parse_records(lines, self.cache, pending=self.pending, flush=False)
+
+    def flush(self) -> list[dict]:
+        return parse_records([], self.cache, pending=self.pending, flush=True)
+
+
+def rules_text(fim_paths: list[str], *, execve: bool = True, fim_watch: bool = True) -> str:
+    lines = [MARKER, "# Rule keys: alderson_exec (process start), alderson_fim (watched file writes)"]
+    if execve:
+        lines += [
+            "-a always,exit -F arch=b64 -S execve -F key=alderson_exec",
+            "-a always,exit -F arch=b32 -S execve -F key=alderson_exec",
+        ]
+    if fim_watch:
+        seen: set[str] = set()
+        for path in expand_paths(list(fim_paths or []))[:400]:
+            if not path.startswith("/") or any(ch.isspace() for ch in path) or path in seen:
+                continue
+            if not os.path.exists(path):
+                continue
+            # Watching a directory in auditd covers the directory entry itself;
+            # recursive FIM still covers files that never had an audit watch.
+            seen.add(path)
+            lines.append(f"-w {path} -p wa -k alderson_fim")
+    return "\n".join(lines) + "\n"
+
+
+def sync_rules(fim_paths: list[str], *, execve: bool = True, fim_watch: bool = True,
+               rules_path: str = RULES_PATH, runner=None, which=None) -> dict:
+    """Install/update the marked rule file and ask auditd to load it.
+
+    Runs only when the content changes.  Existing non-Alderson rules are never
+    removed; a failed load restores the previous file."""
+    runner = runner or subprocess.run
+    which = which or shutil.which
+    if not which("augenrules") or not which("auditctl"):
+        return {"ok": False, "changed": False, "error": "auditd/augenrules is not installed"}
+    text = rules_text(fim_paths, execve=execve, fim_watch=fim_watch)
+    path = Path(rules_path)
+    try:
+        old = path.read_text(encoding="utf-8") if path.exists() else ""
+    except OSError:
+        old = ""
+    sig = hashlib.sha256(text.encode()).hexdigest()[:16]
+    changed = text != old
+    if changed:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(text, encoding="utf-8")
+        os.chmod(tmp, 0o640)
+        os.replace(tmp, path)
+    try:
+        if changed:
+            res = runner(["augenrules", "--load"], capture_output=True, text=True, timeout=30)
+            if res.returncode != 0:
+                # restore the previous rules and reload so a broken block never stays active
+                if old:
+                    path.write_text(old, encoding="utf-8")
+                    runner(["augenrules", "--load"], capture_output=True, text=True, timeout=30)
+                else:
+                    path.unlink(missing_ok=True)
+                return {"ok": False, "changed": False, "error": (res.stderr or res.stdout or "augenrules failed")[-300:]}
+        # best effort: make sure the daemon is running and enabled
+        if which("systemctl"):
+            runner(["systemctl", "enable", "--now", "auditd"], capture_output=True, text=True, timeout=20)
+        listed = runner(["auditctl", "-l"], capture_output=True, text=True, timeout=10)
+        active = "alderson_exec" in (listed.stdout or "") or "alderson_fim" in (listed.stdout or "")
+        return {"ok": bool(active), "changed": changed, "sig": sig,
+                "rules": len([x for x in text.splitlines() if x.startswith("-")]),
+                "error": "" if active else "rule key not visible in auditctl -l"}
+    except Exception as exc:  # noqa: BLE001 - audit setup must never crash the agent
+        return {"ok": False, "changed": changed, "error": f"{type(exc).__name__}: {exc}"[:300]}

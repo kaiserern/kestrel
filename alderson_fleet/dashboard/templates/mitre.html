@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}MITRE coverage · Alderson Fleet{% endblock %}
+{% block module %}MITRE coverage{% endblock %}
+{% block heading %}MITRE coverage{% endblock %}
+{% block note %}<p class="note">Techniques with rules and the techniques that actually appeared in alerts. Empty rule rows are coverage gaps.</p>{% endblock %}
+
+{% block content %}
+<div class="kpi-row">
+  <div class="kpi"><span class="kpi-label">Observed in alerts</span><strong>{{ m.observed_count }}</strong></div>
+  <div class="kpi"><span class="kpi-label">Techniques with rules</span><strong>{{ m.covered_count }}</strong></div>
+  <div class="kpi"><span class="kpi-label">Rules loaded</span><strong>{{ m.rule_count }}</strong></div>
+  <div class="kpi"><span class="kpi-label">Alerts with tags</span><strong>{{ m.alert_count }}</strong></div>
+</div>
+
+<section class="section-block" aria-label="MITRE matrix">
+  <div class="card">
+    <div class="section-head"><h2>Technique coverage</h2><span class="section-meta">observed first, then rule-only, then gaps</span></div>
+    <table class="table">
+      <thead><tr><th>Tactic</th><th>Technique</th><th>Name</th><th>Rules</th><th>Alerts</th><th>Last seen</th><th>State</th></tr></thead>
+      <tbody>
+      {% for x in m['items'] %}
+      <tr>
+        <td>{{ x.tactic }}</td>
+        <td class="mono">{% if x.alerts %}<a href="/alerts?q={{ x.id }}">{{ x.id }}</a>{% else %}{{ x.id }}{% endif %}</td>
+        <td>{{ x.name }}</td>
+        <td>{{ x.rules }}</td>
+        <td>{{ x.alerts }}</td>
+        <td>{{ x.last | ts if x.last else "—" }}</td>
+        <td><span class="badge">{{ x.state }}</span></td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="section-block" aria-label="Coverage gaps">
+  <div class="card">
+    <div class="section-head"><h2>Gaps in common techniques</h2><span class="section-meta">{{ m['gaps'] | length }} with no rule and no alert</span></div>
+    {% if m.gaps %}
+    <ul class="row-list small">
+      {% for x in m['gaps'] %}<li class="row-item"><span class="mono">{{ x.id }}</span> <span>{{ x.name }}</span> <span class="muted">{{ x.tactic }}</span></li>{% endfor %}
+    </ul>
+    {% else %}<div class="empty">No uncovered common technique in the catalog.</div>{% endif %}
+  </div>
+</section>
+{% endblock %}

@@ -14,6 +14,7 @@ TABLES = [
     "audit_log", "sessions", "enroll_tokens", "alert_state", "groups", "settings", "meta", "users",
     "manager_nodes", "cluster_lease", "ai_runs", "ai_steps",
     "incidents", "ip_activity", "event_hours", "custom_rules",
+    "audit_events", "source_health", "agent_health", "host_posture", "ioc_feed_state",
 ]
 
 

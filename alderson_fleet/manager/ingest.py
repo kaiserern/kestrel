@@ -14,6 +14,7 @@ from ..common import classify, clean_text
 from ..config import Settings
 from ..store import Store, ts_to_dt, utcnow
 from . import custom_rules, ipforensics
+from . import availability
 from .alerts import alert_from_event, create_alert
 from .correlation import correlate
 from .detection import detect_event
@@ -243,6 +244,12 @@ def ingest_events(store: Store, settings: Settings, sidecar: Sidecar, agent_id: 
     inserted_seq = {int(r["seq"]) for r in inserted_rows if r["seq"]}
     accepted = len(inserted_rows)
     dup += len(fresh) - accepted
+    try:
+        availability.observe_sources(store, agent_id, [
+            i["source"] for i in scored_events if not i["seq"] or int(i["seq"]) in inserted_seq
+        ])
+    except Exception:  # noqa: BLE001 - a source summary failure must not lose the batch
+        log.exception("source health not updated (agent %s)", agent_id)
     try:
         ipforensics.add(store, (
             (agent_id, item["ts"], item["category"], item["raw"])

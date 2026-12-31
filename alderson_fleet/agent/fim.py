@@ -4,6 +4,7 @@ from __future__ import annotations
 import ctypes
 import errno
 import fnmatch
+import glob
 import hashlib
 import json
 import os
@@ -43,6 +44,21 @@ def is_excluded(path: str, exclude: list[str]) -> bool:
     return False
 
 
+def expand_paths(paths: list[str]) -> list[str]:
+    """Expand simple glob patterns (for example /home/*/.ssh/authorized_keys)."""
+    out: list[str] = []
+    seen: set[str] = set()
+    for base in paths:
+        if not base:
+            continue
+        matches = glob.glob(base, recursive=True) if glob.has_magic(base) else [base]
+        for match in matches:
+            if match not in seen:
+                seen.add(match)
+                out.append(match)
+    return out
+
+
 def in_scope(path: str, paths: list[str], exclude: list[str]) -> bool:
     """True when iter_files(paths, exclude) would visit path."""
     if is_excluded(path, exclude):
@@ -50,6 +66,13 @@ def in_scope(path: str, paths: list[str], exclude: list[str]) -> bool:
     for base in paths:
         if path == base:
             return True
+        if glob.has_magic(base):
+            if fnmatch.fnmatch(path, base):
+                return True
+            # a directory match under a directory glob still makes its children in scope
+            if any(path.startswith(m.rstrip("/") + "/") for m in glob.glob(base, recursive=True) if os.path.isdir(m)):
+                return True
+            continue
         root = base.rstrip("/") + "/"
         if path.startswith(root):
             parts = path[len(root):].split("/")[:-1]
@@ -95,7 +118,7 @@ def file_entry(path: str, max_bytes: int = 5 * 1024 * 1024) -> dict | None:
 
 
 def iter_files(paths: list[str], exclude: list[str], max_bytes: int):
-    for base in paths:
+    for base in expand_paths(paths):
         if os.path.isfile(base):
             if not is_excluded(base, exclude):
                 entry = file_entry(base, max_bytes)
@@ -221,7 +244,7 @@ class InotifyWatcher:
 
     def add_all(self) -> None:
         self.missed = 0
-        for base in self.paths:
+        for base in expand_paths(self.paths):
             if os.path.isdir(base):
                 self._add_tree(base)
             elif os.path.isfile(base):

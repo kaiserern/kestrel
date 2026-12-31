@@ -517,3 +517,8 @@ each CTI snapshot refresh.
 - Added an EN/ID switch in the top bar/login; server-side HTML localization covers the app shell, pages, settings, alerts, compliance and the guide, while logs and evidence remain verbatim.
 - Alert content (dashboard and Telegram/Teams previews/notifications) is translated into clear Indonesian via a bounded phrase/pattern layer; Settings adds an Alert language selector (follow web default / EN / ID). This deployment defaults to Indonesian (`ALDFLEET_DEFAULT_LANGUAGE=id`).
 - Added regression tests for Teams env fields, conversationId payloads, Guide and language switching, and Indonesian alert text.
+
+
+## 9. v0.27.0 — SOC blind spots
+
+Closed the operational gaps after 0.26.0: auditd process recording (marked execve/FIM rules and serial-joined SYSCALL/EXECVE/PATH records), FIM actor attribution with last login address, scheduler alerts for offline agents and silent log sources, cross-server correlation (IP spraying and brute-force → login → sudo → useradd), host posture baseline for ports/services/kernel modules, validated daily IoC feeds, broader FIM web/authorized_keys scope, token-protected RFC 3164/5424 syslog intake, and a MITRE technique coverage page. Tests cover every new module plus the API page and wrappers.

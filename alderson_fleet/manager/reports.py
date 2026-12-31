@@ -2,14 +2,16 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import timedelta
 
+from ..common import IPV4_RE
 from ..config import Settings
 from ..store import Store, ts_to_dt, utcnow
 from .alerts import create_alert, file_kind, severity_for
 from .audit import log_action
 
-CRITICAL_FIM_PREFIXES = ("/etc/", "/usr/bin/", "/usr/sbin/", "/bin/", "/sbin/", "/root/.ssh/", "/var/spool/cron")
+CRITICAL_FIM_PREFIXES = ("/etc/", "/usr/bin/", "/usr/sbin/", "/bin/", "/sbin/", "/root/.ssh/", "/home/", "/var/spool/cron", "/var/www/", "/usr/share/nginx/html/")
 
 
 def report_sca(store: Store, settings: Settings, agent_id: str, body: dict) -> dict:
@@ -134,6 +136,48 @@ def _int_or_none(value):
         return None
 
 
+def _fim_actor(store: Store, agent_id: str, path: str, ts) -> dict | None:
+    """Who changed the file, from an auditd watch/execve record close in time."""
+    row = store.query_one(
+        "SELECT ts, user_name, exe, comm, parent_comm, parent_exe, ppid, args FROM audit_events "
+        "WHERE agent_id = %s AND path = %s AND ts BETWEEN %s - interval '10 seconds' AND %s + interval '10 seconds' "
+        "ORDER BY abs(extract(epoch FROM ts - %s)) LIMIT 1",
+        (agent_id, path, ts, ts, ts),
+    )
+    if not row:
+        return None
+    actor = {k: row.get(k) for k in ("ts", "user_name", "exe", "comm", "parent_comm", "parent_exe", "ppid")}
+    actor["ts"] = ts_to_dt(actor.get("ts")) or row.get("ts")
+    user = str(row.get("user_name") or "").strip()
+    if user:
+        try:
+            login = store.query_one(
+                "SELECT raw, ts FROM events WHERE agent_id = %s AND ts > %s - interval '12 hours' AND ts <= %s + interval '5 seconds' "
+                "AND category = 'auth' AND raw ~* ('accepted (password|publickey) for ' || %s || ' from') "
+                "ORDER BY ts DESC LIMIT 1",
+                (agent_id, ts, ts, user),
+            )
+            if login and login.get("raw"):
+                ip = IPV4_RE.search(str(login["raw"]))
+                if ip:
+                    actor["login_ip"] = ip.group(0)
+        except Exception:  # noqa: BLE001 - attribution is best effort, never a reason to lose the FIM alert
+            pass
+    return actor
+
+
+def _actor_text(actor: dict) -> str:
+    user = actor.get("user_name") or "unknown user"
+    exe = actor.get("exe") or actor.get("comm") or "unknown process"
+    parent = actor.get("parent_comm") or actor.get("parent_exe") or ""
+    text = f"changed by {user} via {exe}"
+    if parent:
+        text += f" (parent {parent})"
+    if actor.get("login_ip"):
+        text += f", last login from {actor['login_ip']}"
+    return text
+
+
 def report_fim_changes(store: Store, settings: Settings, agent_id: str, body: dict) -> dict:
     changes = body.get("changes") or []
     if not isinstance(changes, list):
@@ -187,8 +231,17 @@ def report_fim_changes(store: Store, settings: Settings, agent_id: str, body: di
         change = str(ch.get("change") or "modified")
         if not path.startswith(CRITICAL_FIM_PREFIXES):
             continue
+        change_ts = ts_to_dt(ch.get("ts")) or utcnow()
+        actor = _fim_actor(store, agent_id, path, change_ts)
+        description = file_kind(path)[1]
+        title = f"File integrity: {change} {path}"
+        if actor:
+            text = _actor_text(actor)
+            description = f"{description} The file was {text}."
+            exe_short = str(actor.get("exe") or "").rsplit("/", 1)[-1]
+            title = f"File integrity: {change} {path}" + (f" by {actor.get('user_name') or 'unknown'}" + (f" ({exe_short})" if exe_short else ""))
         payload = {
-            "ts": ts_to_dt(ch.get("ts")) or utcnow(),
+            "ts": change_ts,
             "agent_id": agent_id,
             "tier": "incident_page",
             "severity": "HIGH",
@@ -198,10 +251,11 @@ def report_fim_changes(store: Store, settings: Settings, agent_id: str, body: di
             "entity_id": f"file:{path}",
             "template_key": f"fim:{change}",
             "dedupe_key": f"{agent_id}|fim|{change}|{path}",
-            "title": f"File integrity: {change} {path}",
-            "description": file_kind(path)[1],
+            "title": title[:200],
+            "description": description[:1000],
             "syntax_evidence": change,
-            "raw": json.dumps({"path": path, "change": change, "sha256": ch.get("sha256"), "old": ch.get("old_sha256")}),
+            "raw": json.dumps({"path": path, "change": change, "sha256": ch.get("sha256"),
+                               "old": ch.get("old_sha256"), "actor": {k: str(v) for k, v in (actor or {}).items()}}),
             "file": {"path": path, "change": change, **{k: ch.get(k) for k in ("mode", "uid", "gid", "size", "sha256", "old_sha256")}},
         }
         if create_alert(store, settings, payload) is not None:
@@ -358,6 +412,127 @@ def report_vulns(store: Store, settings: Settings, agent_id: str, body: dict) ->
         }
         create_alert(store, settings, payload)
     return {"scan_id": scan_id, "findings": total, "severity": sev_count}
+
+
+def report_audit(store: Store, agent_id: str, body: dict) -> dict:
+    """Store joined auditd process/file-watch records reported by an agent."""
+    events = body.get("events") or []
+    if not isinstance(events, list):
+        raise ValueError("events must be a list")
+    rows: list[tuple] = []
+    for ev in events[:2000]:
+        if not isinstance(ev, dict):
+            continue
+        serial = _int_or_none(ev.get("serial"))
+        if serial is None or serial <= 0:
+            continue
+        ts = ts_to_dt(ev.get("ts")) or utcnow()
+        rows.append((
+            agent_id, serial, ts, _int_or_none(ev.get("pid")), _int_or_none(ev.get("ppid")),
+            _int_or_none(ev.get("auid")), _int_or_none(ev.get("uid")), _int_or_none(ev.get("euid")),
+            _int_or_none(ev.get("ses")), str(ev.get("user_name") or "")[:100],
+            str(ev.get("comm") or "")[:120], str(ev.get("exe") or "")[:300],
+            str(ev.get("args") or "")[:3000], str(ev.get("cwd") or "")[:300],
+            str(ev.get("key") or "")[:64], str(ev.get("parent_comm") or "")[:120],
+            str(ev.get("parent_exe") or "")[:300], str(ev.get("syscall") or "")[:16],
+            str(ev.get("success") or "")[:16], str(ev.get("path") or "")[:500],
+            json.dumps(ev.get("raw") if isinstance(ev.get("raw"), dict) else {}),
+        ))
+    if rows:
+        with store.conn() as c:
+            with c.cursor() as cur:
+                cur.executemany(
+                    "INSERT INTO audit_events(agent_id, serial, ts, pid, ppid, auid, uid, euid, ses, user_name, "
+                    "comm, exe, args, cwd, key, parent_comm, parent_exe, syscall, success, path, raw) "
+                    "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb) "
+                    "ON CONFLICT (agent_id, serial) DO UPDATE SET ts=EXCLUDED.ts, pid=EXCLUDED.pid, ppid=EXCLUDED.ppid, "
+                    "auid=EXCLUDED.auid, uid=EXCLUDED.uid, euid=EXCLUDED.euid, ses=EXCLUDED.ses, "
+                    "user_name=EXCLUDED.user_name, comm=EXCLUDED.comm, exe=EXCLUDED.exe, args=EXCLUDED.args, "
+                    "cwd=EXCLUDED.cwd, key=EXCLUDED.key, parent_comm=EXCLUDED.parent_comm, "
+                    "parent_exe=EXCLUDED.parent_exe, syscall=EXCLUDED.syscall, success=EXCLUDED.success, "
+                    "path=EXCLUDED.path, raw=EXCLUDED.raw",
+                    rows,
+                )
+            c.commit()
+    store.execute("UPDATE agents SET last_seen_at = now() WHERE agent_id = %s", (agent_id,))
+    return {"recorded": len(rows)}
+
+
+def report_posture(store: Store, settings: Settings, agent_id: str, body: dict) -> dict:
+    """Store a host snapshot; alert on new listening ports, services and kernel modules."""
+    entries = body.get("entries") or []
+    if not isinstance(entries, list):
+        raise ValueError("entries must be a list")
+    wanted: dict[tuple[str, str], dict] = {}
+    for item in entries[:5000]:
+        if not isinstance(item, dict):
+            continue
+        kind = str(item.get("kind") or "")
+        key = str(item.get("key") or "")[:300]
+        if kind not in ("port", "service", "module") or not key:
+            continue
+        detail = item.get("detail") if isinstance(item.get("detail"), dict) else {}
+        wanted[(kind, key)] = detail
+    baseline_key = f"posture_baseline:{agent_id}"
+    first = store.get_meta(baseline_key) != "1"
+    rows = store.query("SELECT kind, key, detail, active FROM host_posture WHERE agent_id = %s", (agent_id,))
+    old = {(r["kind"], r["key"]): r for r in rows}
+    alerts = 0
+    now = utcnow()
+    with store.conn() as c:
+        for (kind, key), detail in wanted.items():
+            c.execute(
+                "INSERT INTO host_posture(agent_id, kind, key, detail, first_seen, last_seen, active) "
+                "VALUES (%s,%s,%s,%s::jsonb,now(),now(),true) "
+                "ON CONFLICT (agent_id, kind, key) DO UPDATE SET detail=EXCLUDED.detail, last_seen=now(), active=true",
+                (agent_id, kind, key, json.dumps(detail)),
+            )
+        present = set(wanted)
+        for (kind, key), row in old.items():
+            if row["active"] and (kind, key) not in present:
+                c.execute("UPDATE host_posture SET active = false, last_seen = now() "
+                          "WHERE agent_id = %s AND kind = %s AND key = %s", (agent_id, kind, key))
+        c.commit()
+    if first:
+        store.set_meta(baseline_key, "1")
+    else:
+        for (kind, key), detail in wanted.items():
+            prev = old.get((kind, key))
+            if prev and prev["active"]:
+                continue
+            exe = str(detail.get("exe") or "")
+            comm = str(detail.get("comm") or "")
+            suspicious = exe.startswith(("/tmp/", "/dev/shm/", "/var/tmp/", "/run/user/")) or (
+                kind == "port" and not exe and not comm
+            )
+            if kind == "port":
+                title = f"New listening port {detail.get('proto', '')} {detail.get('port', '')} opened"
+                if exe or comm:
+                    title += f" by {exe or comm}"
+                description = (f"A new listening socket appeared: {detail.get('proto')} {detail.get('addr')}:{detail.get('port')}"
+                               + (f", process {exe} (pid {detail.get('pid')})" if exe else "") + ".")
+                severity = "HIGH" if suspicious else "MEDIUM"
+            elif kind == "service":
+                title = f"New running service: {key}"
+                description = f"A running systemd service appeared that was not in the baseline: {key}."
+                severity = "MEDIUM"
+            else:
+                title = f"New kernel module loaded: {key}"
+                description = f"Kernel module {key} appeared in /proc/modules (size {detail.get('size', '')})."
+                severity = "HIGH"
+            payload = {
+                "ts": now, "agent_id": agent_id, "tier": "incident_page", "severity": severity,
+                "category": "posture", "source": "posture", "surface": "host_posture",
+                "entity_id": f"{kind}:{key}", "template_key": f"posture:{kind}",
+                "dedupe_key": f"{agent_id}|posture|{kind}|{key}",
+                "title": title[:200], "description": description[:1000],
+                "syntax_evidence": json.dumps(detail)[:200],
+                "raw": json.dumps({"kind": kind, "key": key, "detail": detail})[:2000],
+            }
+            if create_alert(store, settings, payload) is not None:
+                alerts += 1
+    store.execute("UPDATE agents SET last_seen_at = now() WHERE agent_id = %s", (agent_id,))
+    return {"entries": len(wanted), "alerts": alerts, "baseline": first}
 
 
 def _float_or_none(value):

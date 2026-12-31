@@ -13,6 +13,7 @@ from pathlib import Path
 SECURITY_CATEGORIES = {
     "http", "auth", "firewall", "kernel", "audit", "fail2ban",
     "runtime", "ids", "vulnerability", "integrity", "shirudo", "correlation", "ioc",
+    "availability", "posture",
 }
 GROUPABLE_CATEGORIES = {"service", "app", "hermes", "docker", "audit"}
 

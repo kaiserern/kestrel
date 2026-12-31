@@ -94,6 +94,11 @@ curl -s http://127.0.0.1:8100/readyz | jq '{status, db, sidecar}'
 | `ALDFLEET_SIDECAR_URL` | `http://127.0.0.1:8097` | ONNX scoring sidecar (single worker) |
 | `ALDFLEET_SIDECAR_URLS` | = `ALDFLEET_SIDECAR_URL` | comma list of sidecar workers; batches are split across them (§2.2) |
 | `ALDFLEET_IOC_FILE` | – | extra IoC YAML (same shape as `alderson_fleet/detection/iocs.yaml`) |
+| `ALDFLEET_IOC_FEED_URLS` | – | comma list of public IoC feed URLs; merged and validated daily into `ALDFLEET_IOC_FILE` |
+| `ALDFLEET_IOC_FEED_ENABLED` | on when URLs are set | turn the daily feed refresh on/off |
+| `ALDFLEET_SOURCE_SILENCE_MIN` | 30 | alert when a previously active log source has sent nothing for this many minutes |
+| `ALDFLEET_SYSLOG_TOKEN` | – | enables `/v1/syslog`; clients send it in `X-Alderson-Syslog-Token` |
+| `ALDFLEET_SYSLOG_ALLOW` | – | optional comma list of source IPs allowed to send syslog |
 | `ALDFLEET_SITE` / `ALDFLEET_TENANT` | `office` / `fleet` | labels shown in the dashboard |
 | `ALDFLEET_AGENT_STALE_SEC` | 180 | heartbeat older than this marks the server silent |
 | `ALDFLEET_EVENT_RETENTION_DAYS` | 365 | raw events kept |
@@ -256,7 +261,9 @@ The installer runs six steps and prints each one:
 5. Write and start **only** `alderson-fleet-agent.service`.
 6. Confirm the agent is sending data.
 
-What it does **not** do: restart or edit another unit, open a port, change journald/auditd configuration, install system packages unless Python itself is missing, or touch global pip. Re-running the script upgrades in place and keeps the existing identity.
+It installs `audit`/`auditd` when it is missing and starts it; the agent writes its marked rule block (`/etc/audit/rules.d/60-alderson.rules`, keys `alderson_exec` and `alderson_fim`) and reloads it. Existing audit rules are never removed. It does **not** open an inbound port, restart unrelated units, or touch global pip. Re-running the script upgrades in place and keeps the existing identity.
+
+The agent also collects a host posture snapshot every 300 s (listening ports, running services, kernel modules). The manager stores the first snapshot as a baseline and alerts when a new port, service or module appears; a new listening socket from `/tmp`, `/dev/shm` or `/var/tmp` is HIGH.
 
 ```bash
 sudo bash deploy/install-agent.sh --uninstall          # removes the service, files and config

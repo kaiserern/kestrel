@@ -61,6 +61,11 @@ class Settings:
     enrollment_ttl_hours: int = 24
     frameworks: list[str] = field(default_factory=lambda: ["pci_dss", "iso_27001"])
     ioc_file: str = ""
+    ioc_feed_urls: list[str] = field(default_factory=lambda: [])
+    ioc_feed_enabled: bool = False
+    source_silence_min: int = 30
+    syslog_token: str = ""
+    syslog_allow: list[str] = field(default_factory=list)
     sidecar_urls: list[str] = field(default_factory=list)
     smtp_host: str = ""
     smtp_port: int = 587
@@ -100,6 +105,11 @@ class Settings:
         urls = _env("ALDFLEET_SIDECAR_URLS", "")
         cfg.sidecar_urls = [u.strip().rstrip("/") for u in urls.split(",") if u.strip()] or [cfg.sidecar_url]
         cfg.ioc_file = _env("ALDFLEET_IOC_FILE", "")
+        cfg.ioc_feed_urls = [x.strip() for x in (_env("ALDFLEET_IOC_FEED_URLS", "") or "").split(",") if x.strip()]
+        cfg.ioc_feed_enabled = _env("ALDFLEET_IOC_FEED_ENABLED", "1" if cfg.ioc_feed_urls else "0") in ("1", "true", "yes", "on")
+        cfg.source_silence_min = max(1, int(_env("ALDFLEET_SOURCE_SILENCE_MIN", cfg.source_silence_min)))
+        cfg.syslog_token = _env("ALDFLEET_SYSLOG_TOKEN", "") or ""
+        cfg.syslog_allow = [x.strip() for x in (_env("ALDFLEET_SYSLOG_ALLOW", "") or "").split(",") if x.strip()]
         cfg.smtp_host = _env("ALDFLEET_SMTP_HOST", "")
         cfg.smtp_port = int(_env("ALDFLEET_SMTP_PORT", cfg.smtp_port))
         cfg.smtp_user = _env("ALDFLEET_SMTP_USER", "")

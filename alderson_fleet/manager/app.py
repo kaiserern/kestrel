@@ -24,6 +24,8 @@ from ..common import redact
 from .. import i18n
 from ..store import WIB, Store, fmt_clock, fmt_time, get_store, ts_to_dt, utcnow
 from ..version import __version__
+from . import mitre as mitre_svc
+from . import syslog_ingest
 from . import agents as agent_svc
 from . import archive as archive_svc
 from . import ai_analyst
@@ -340,6 +342,29 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
             raise HTTPException(status_code=400, detail="body must be a JSON object")
         return payload
 
+    @app.post("/v1/syslog")
+    async def syslog_route(request: Request):
+        import hmac as _hmac
+        token = str(getattr(settings, "syslog_token", "") or "")
+        if not token:
+            raise HTTPException(status_code=503, detail="syslog receiver is disabled; set ALDFLEET_SYSLOG_TOKEN")
+        supplied = request.headers.get("x-alderson-syslog-token", "")
+        if not supplied or not _hmac.compare_digest(supplied, token):
+            raise HTTPException(status_code=401, detail="syslog token not accepted")
+        allow = list(getattr(settings, "syslog_allow", []) or [])
+        ip = client_ip(request)
+        if allow and ip not in allow:
+            raise HTTPException(status_code=403, detail="source address is not allowed for syslog")
+        source = request.headers.get("x-alderson-source", "external").strip()
+        if not source or len(source) > 64 or not all(ch.isalnum() or ch in "._-" for ch in source):
+            raise HTTPException(status_code=400, detail="invalid syslog source name")
+        raw = await request.body()
+        if len(raw) > 2 * 1024 * 1024:
+            raise HTTPException(status_code=413, detail="syslog body too large")
+        lines = syslog_ingest.body_lines(raw, request.headers.get("content-type", ""))
+        result = await run_in_threadpool(syslog_ingest.ingest_lines, store, settings, sidecar, source, "\n".join(lines))
+        return result
+
     @app.post("/v1/ingest")
     async def ingest_route(request: Request, agent: dict = Depends(agent_auth)):
         payload = await _read_json(request)
@@ -365,6 +390,10 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
                 return reports.report_fim_changes(store, settings, aid, payload)
             if kind == "inventory":
                 return reports.report_inventory(store, aid, payload)
+            if kind == "audit":
+                return reports.report_audit(store, aid, payload)
+            if kind == "posture":
+                return reports.report_posture(store, settings, aid, payload)
             if kind == "vulns":
                 return reports.report_vulns(store, settings, aid, payload)
             raise HTTPException(status_code=404, detail="unknown report type")
@@ -1318,6 +1347,12 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
             "paged": bool(before), "f": found, "older": older, "error": error,
             "categories": store.query("SELECT DISTINCT category FROM ip_activity UNION SELECT DISTINCT category "
                                       "FROM alerts ORDER BY 1")})
+
+    @app.get("/mitre", response_class=HTMLResponse)
+    def mitre_page(request: Request):
+        require_page_user(request)
+        m = mitre_svc.matrix(store, settings)
+        return page(request, "mitre.html", {"m": m})
 
     @app.get("/audit", response_class=HTMLResponse)
     def audit_page(request: Request, q: str = "", page_no: int = 1):

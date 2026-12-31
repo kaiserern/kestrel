@@ -19,7 +19,7 @@ import urllib.request
 from pathlib import Path
 
 from ..version import __version__
-from . import active, fim, inventory, readers, sca
+from . import active, auditd, fim, inventory, posture, readers, sca
 from .config import AgentConfig
 from .spool import Spool
 
@@ -221,6 +221,10 @@ class Agent:
         self._last_vuln = float(self.spool.get_state("last_vuln_ts", "0") or 0)
         self._last_full_fim = float(self.spool.get_state("last_fim_ts", "0") or 0)
         self._last_baseline_push = 0.0
+        self._last_posture = float(self.spool.get_state("last_posture_ts", "0") or 0)
+        self._last_audit_rules = 0.0
+        self._audit_collector = auditd.AuditCollector(self.spool)
+        self._audit_rules_sig = self.spool.get_state("audit_rules_sig", "") or ""
 
     # ---------------------------------------------------------------- logging
     def log(self, message: str) -> None:
@@ -363,6 +367,10 @@ class Agent:
                     self.client.report("inventory", payload)
                 elif kind == "vulns":
                     self.client.report("vulns", payload)
+                elif kind == "audit":
+                    self.client.report("audit", payload)
+                elif kind == "posture":
+                    self.client.report("posture", payload)
                 elif kind == "task_result":
                     self.client.task_result(**payload)
                 else:
@@ -928,6 +936,57 @@ class Agent:
             out["response_action_id"] = payload["response_action_id"]
         return out
 
+    # ---------------------------------------------------------------- auditd / posture
+    def sync_audit_rules(self) -> dict:
+        cfg = self.group_cfg("audit")
+        if not cfg.get("enabled", True) or not cfg.get("apply_rules", True):
+            return {"enabled": False, "changed": False}
+        paths = self.fim_config()[0]
+        out = auditd.sync_rules(paths, execve=bool(cfg.get("execve", True)),
+                                fim_watch=bool(cfg.get("fim_watch", True)))
+        if out.get("changed") or out.get("error"):
+            self.log(f"auditd rules: {out}")
+        if out.get("ok") and out.get("sig"):
+            self._audit_rules_sig = out["sig"]
+            self.spool.set_state("audit_rules_sig", out["sig"])
+        return out
+
+    def collect_audit(self) -> int:
+        cfg = self.group_cfg("audit")
+        if not cfg.get("enabled", True):
+            return 0
+        events = self._audit_collector.poll()
+        if not events:
+            return 0
+        for i in range(0, len(events), 500):
+            self.spool.enqueue("audit", {"events": events[i:i + 500]})
+        return len(events)
+
+    def audit_loop(self) -> None:
+        while not self.stop.is_set():
+            try:
+                cfg = self.group_cfg("audit")
+                if cfg.get("enabled", True):
+                    now = time.time()
+                    if now - self._last_audit_rules >= 300:
+                        self._last_audit_rules = now
+                        self.sync_audit_rules()
+                    self.collect_audit()
+            except Exception as exc:  # noqa: BLE001
+                self.log(f"audit loop error: {type(exc).__name__}: {exc}")
+            self.stop.wait(max(2, int(self.group_cfg("audit").get("interval_sec") or 5)))
+
+    def run_posture(self) -> dict:
+        cfg = self.group_cfg("posture")
+        if not cfg.get("enabled", True):
+            return {"enabled": False, "entries": 0}
+        entries = posture.collect()
+        self.spool.enqueue("posture", {"entries": entries[:5000], "ts": time.time()})
+        self._last_posture = time.time()
+        self.spool.set_state("last_posture_ts", self._last_posture)
+        self.log(f"posture: {len(entries)} entries (ports/services/modules)")
+        return {"enabled": True, "entries": len(entries)}
+
     # ---------------------------------------------------------------- loops
     def _beat(self) -> None:
         beat = self.client.heartbeat()
@@ -996,14 +1055,19 @@ class Agent:
 
     def compliance_loop(self) -> None:
         jobs = (("sca", "_last_sca", self.run_sca), ("inventory", "_last_inventory", self.run_inventory),
-                ("vuln", "_last_vuln", self.run_vuln))
+                ("vuln", "_last_vuln", self.run_vuln), ("posture", "_last_posture", self.run_posture))
         while not self.stop.is_set():
             for section, last_attr, job in jobs:
                 # one try per job: a broken SCA policy must not stop inventory and vulnerability scans
                 try:
                     cfg = self.group_cfg(section)
                     last = getattr(self, last_attr)
-                    interval = 86400 if section == "inventory" else int(cfg.get("interval_sec") or 86400)
+                    if section == "inventory":
+                        interval = 86400
+                    elif section == "posture":
+                        interval = int(cfg.get("interval_sec") or 300)
+                    else:
+                        interval = int(cfg.get("interval_sec") or 86400)
                     if cfg.get("enabled", True) and (last == 0 or time.time() - last >= interval):
                         job()
                         self.send_pending()
@@ -1024,6 +1088,7 @@ class Agent:
             threading.Thread(target=self.send_loop, name="send", daemon=True),
             threading.Thread(target=self.compliance_loop, name="compliance", daemon=True),
             threading.Thread(target=self.fim_realtime_loop, name="fim", daemon=True),
+            threading.Thread(target=self.audit_loop, name="audit", daemon=True),
         ]
         for t in threads:
             t.start()

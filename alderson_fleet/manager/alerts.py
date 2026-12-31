@@ -38,6 +38,8 @@ ORIGIN_WHY = {
     "Built-in rule": "The log line matched a rule that ships with Alderson Fleet. The same line always gives the same result.",
     "Threat intel IoC match": "The log line contains an address, domain or hash from the known-bad list.",
     "Correlation rule": "Several events that look harmless alone happened close together and form a known attack sequence.",
+    "Availability monitor": "This alert is raised by the scheduled availability check, not by a log line.",
+    "Host posture baseline": "The server's listening ports, services or kernel modules differ from its saved baseline.",
     "File integrity check": "The agent compared a watched file with its last known state and found a difference.",
     "Vulnerability scan": "The vulnerability scan found installed packages with known HIGH or CRITICAL flaws.",
 }
@@ -57,6 +59,11 @@ NEXT_STEPS = {
             "Outgoing traffic is the serious case: isolate the server and find the process."],
     "correlation": ["Read the related events in order.",
                     "If the final step succeeded and nobody recognises it, treat the server as compromised."],
+    "availability": ["Check whether the server is up and the agent service is running.",
+                     "If the host is healthy, check the agent log and network path to the manager.",
+                     "A stopped agent can be the first step of an intrusion; look for changes around the same time."],
+    "posture": ["Identify the process that owns the new port, service or module.",
+                "If it is unexpected, capture the binary and check who started it."],
 }
 NEXT_STEPS["integrity"] = NEXT_STEPS["fim"]
 DEFAULT_STEPS = ["Read the evidence line: is it part of normal work on this server?",
@@ -117,7 +124,9 @@ def origin(alert: dict) -> str:
         return "Correlation rule"
     if alert.get("tier") == "rule" or alert.get("rule_source"):
         return "Built-in rule"
-    return {"fim": "File integrity check", "trivy": "Vulnerability scan"}.get(alert.get("source") or "", "Alderson model")
+    return {"fim": "File integrity check", "trivy": "Vulnerability scan",
+            "availability": "Availability monitor", "posture": "Host posture baseline"}.get(
+        alert.get("source") or "", "Alderson model")
 
 
 def severity_for(tier: str, syntax_hit: bool = False) -> str:
