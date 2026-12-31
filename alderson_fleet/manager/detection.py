@@ -467,6 +467,65 @@ def load_content(settings: Settings | None = None) -> dict:
         return content
 
 
+def export_rules(settings: Settings | None = None) -> dict:
+    """Serializable rule/decoder/IoC bundle for the Rust detection worker."""
+    content = load_content(settings)
+
+    def rx(value):
+        return getattr(value, "pattern", str(value))
+
+    decoders = [
+        {"name": d["name"], "programs": list(d.get("programs") or []), "regex": rx(d["regex"])}
+        for d in content.get("decoders", [])
+    ]
+
+    def wazuh_rule(rule: dict) -> dict:
+        w = rule.get("wazuh") or {}
+        selections = {}
+        for name, constraints in (w.get("selections") or {}).items():
+            selections[name] = [
+                {"field": c["field"], "mods": sorted(c.get("mods") or []), "values": list(c.get("values") or [])}
+                for c in constraints
+            ]
+        return {
+            "id": rule["id"], "title": rule["title"], "description": rule.get("description") or "",
+            "severity": rule["severity"], "category": rule.get("category") or "audit",
+            "decoder": rule.get("decoder") or "*", "entity_field": rule.get("entity_field") or "",
+            "tags": list(rule.get("tags") or []), "level": rule.get("level") or "",
+            "source": rule.get("source") or "wazuh", "product": rule.get("product") or "",
+            "enabled": bool(rule.get("enabled", True)),
+            "wazuh_id": rule.get("wazuh_id") or "",
+            "ast": w.get("ast"), "selections": selections, "required": list(w.get("required") or []),
+        }
+
+    builtin = []
+    for rule in content.get("_builtin_rules", []):
+        m = rule.get("match") or {}
+        builtin.append({
+            "id": rule["id"], "title": rule["title"], "description": rule.get("description") or "",
+            "severity": rule["severity"], "category": rule.get("category") or "audit",
+            "decoder": rule.get("decoder") or "*", "entity_field": rule.get("entity_field") or "",
+            "tags": list(rule.get("tags") or []), "level": rule.get("level") or "",
+            "source": rule.get("source") or "builtin", "product": rule.get("product") or "",
+            "order": int(rule.get("_order", 0)),
+            "match": {
+                "equals": dict(m.get("equals") or {}),
+                "in": {k: list(v or []) for k, v in (m.get("in") or {}).items()},
+                "not_in": {k: list(v or []) for k, v in (m.get("not_in") or {}).items()},
+                "regex": {k: rx(v) for k, v in (m.get("regex") or {}).items()},
+            },
+        })
+    wazuh_all = [rule for rule in content.get("rules", []) if rule.get("source") == "wazuh" and rule.get("enabled", True)]
+    return {
+        "decoders": decoders,
+        "builtin": builtin,
+        "builtin_wildcard": [r["id"] for r in content.get("_builtin_wildcard", [])],
+        "wazuh": [wazuh_rule(r) for r in wazuh_all],
+        "product_programs": {k: sorted(v) for k, v in _PRODUCT_PROGRAMS.items()},
+        "iocs": {k: sorted(v) for k, v in content.get("iocs", {}).items()},
+    }
+
+
 def content_stats(settings: Settings | None = None) -> dict:
     content = load_content(settings)
     wazuh_all = [r for r in content["rules"] if r.get("source") == "wazuh"]

@@ -20,4 +20,5 @@ docs/assets/hero-preview.png
 
 vuln-scanner/target/
 alderson-logs/target/
+alderson-detect/target/
 tools/feed-builder/feed-builder

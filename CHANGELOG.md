@@ -2,6 +2,14 @@
 
 All notable changes to Alderson Fleet, newest first. The dashboard Changelog page reads this file.
 
+## [0.29.0] - 2026-12-31
+**Summary:** Rust detection hot path: optional persistent `alderson-detect` worker per Python detection process, with Python fallback and parity tests.
+- New Rust crate `alderson-detect` evaluates decoders, 91 built-in rules, 210 enabled Wazuh rules (AND/OR/NOT, `1 of`, `all of`, modifiers, required fields), IoC IP/domain/SHA-256 matching, template formatting and alert payloads.
+- Python exports the compiled bundle once per worker and talks one JSON line per batch over a persistent stdin/stdout process; no per-batch spawn or rule compile.
+- `ALDFLEET_RUST_DETECT=1` enables it; missing/crashed/Rust-rejected batches fall back to the Python detector for that batch. Default remains Python.
+- Uses the linear-time `regex` crate for normal patterns and `fancy-regex` only for the single lookahead built-in pattern. Parity test compares outputs to `detect_event` on representative ssh/audit/HTTP/sudo/account/cron events.
+- Measured microbench on the lab host: ~0.99 ms/event Python → ~0.48 ms/event Rust (about 2.1× faster single process) on 120 mixed live events, 0 mismatches.
+
 ## [0.28.4] - 2026-12-31
 **Summary:** Host posture stops raising alerts for ownerless high ephemeral IPv6/loopback helper sockets.
 - Ephemeral ports (32768–65535) now alert only when the process path is suspicious (`/tmp`, `/dev/shm`, `/var/tmp`, `/run/user`); an unknown socket owner no longer makes them HIGH. Low ports and non-ephemeral services still alert.

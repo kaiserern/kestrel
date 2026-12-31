@@ -27,11 +27,17 @@ _DETECT_POOL_SIZE = 0
 
 
 def _detect_worker(payload: tuple):
-    """Run detect_event in a worker process; returns one list per event."""
+    """Run detection in a worker process; returns one list per event."""
     from ..config import Settings
     from .detection import detect_event
     ioc_file, agent_id, items = payload
     settings = Settings(ioc_file=ioc_file)
+    if os.environ.get("ALDFLEET_RUST_DETECT", "0") in ("1", "true", "yes", "on"):
+        try:
+            from .rust_detect import detect_batch
+            return detect_batch(settings, agent_id, items)
+        except Exception:  # noqa: BLE001 - Rust is an accelerator; Python stays authoritative on failure
+            log.exception("rust detection failed; falling back to Python for this batch")
     return [detect_event(settings, agent_id, item) for item in items]
 
 

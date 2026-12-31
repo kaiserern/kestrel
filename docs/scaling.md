@@ -185,3 +185,21 @@ a subset. Docker collection covers `/var/lib/docker/containers/*/*-json.log`.
   manager/PostgreSQL host or two managers behind nginx and, for the hot loop, move
   built-in/Wazuh rule evaluation to a compiled service after these optimizations are
   measured on the target host.
+
+
+## 7. Rust detection hot path (0.29)
+
+Set `ALDFLEET_RUST_DETECT=1` (default off) to let each detection worker keep one
+persistent `alderson-detect` process. Python exports the compiled decoders,
+built-in rules, Wazuh rules and IoCs once per worker; each batch is one JSON
+line round trip. If the binary is missing, crashes or rejects a batch, the worker
+logs the failure and falls back to the Python detector for that batch, so the
+Rust path is an accelerator, not a single point of success.
+
+Build/install: `cd alderson-detect && cargo build --release --locked` and copy
+`target/release/alderson-detect` to `/usr/local/bin/alderson-detect`. The
+service unit currently gives the manager `ProtectSystem=strict`; `/usr/local/bin`
+is read-only but executable, which is all the worker needs. The binary uses the
+linear `regex` crate for most patterns and falls back to `fancy-regex` only for
+lookaround/backreference patterns (one built-in rule). Parity is verified in
+`tests/test_rust_detect.py`.

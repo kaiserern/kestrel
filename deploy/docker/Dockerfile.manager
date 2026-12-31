@@ -1,5 +1,5 @@
 # Alderson Fleet manager + dashboard container image.
-# Build from the repo root:  docker build -f deploy/docker/Dockerfile.manager -t alderson-fleet-manager:0.28.4 .
+# Build from the repo root:  docker build -f deploy/docker/Dockerfile.manager -t alderson-fleet-manager:0.29.0 .
 FROM rust:1-slim-bookworm AS logs
 WORKDIR /src
 COPY alderson-logs/Cargo.toml alderson-logs/Cargo.lock ./
