@@ -99,6 +99,8 @@ curl -s http://127.0.0.1:8100/readyz | jq '{status, db, sidecar}'
 | `ALDFLEET_SOURCE_SILENCE_MIN` | 30 | alert when a previously active log source has sent nothing for this many minutes |
 | `ALDFLEET_SYSLOG_TOKEN` | – | enables `/v1/syslog`; clients send it in `X-Alderson-Syslog-Token` |
 | `ALDFLEET_SYSLOG_ALLOW` | – | optional comma list of source IPs allowed to send syslog |
+| `ALDFLEET_AUDIT_EVENT_RETENTION_DAYS` | 30 | retention for parsed `audit_events` (process attribution); raw audit lines still follow the normal event retention/archive |
+| `ALDFLEET_STORE_AUDIT_RAW` | 0 | set 1 only when raw audit execve lines must be stored in `events` even without an alert; default keeps only alert evidence and `audit_events` |
 | `ALDFLEET_SITE` / `ALDFLEET_TENANT` | `office` / `fleet` | labels shown in the dashboard |
 | `ALDFLEET_AGENT_STALE_SEC` | 180 | heartbeat older than this marks the server silent |
 | `ALDFLEET_EVENT_RETENTION_DAYS` | 365 | raw events kept |

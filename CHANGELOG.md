@@ -2,6 +2,16 @@
 
 All notable changes to Alderson Fleet, newest first. The dashboard Changelog page reads this file.
 
+## [0.28.0] - 2026-12-31
+**Summary:** Performance release: one audit reader, no routine raw audit storage, indexed built-in rules, category-scoped correlation, retention for audit/availability tables and database tuning guidance.
+- The agent's audit collector is now the only reader of `/var/log/audit/audit.log`; it feeds both detection raw lines and joined audit_events. The generic `/var/log` collector skips audit.log, removing duplicate reads/uploads.
+- Routine audit raw lines are evaluated for rules but not stored in `events` unless an alert fired or `ALDFLEET_STORE_AUDIT_RAW=1`; parsed process records remain in `audit_events`. This removes the bulk of the audit flood from the event table while keeping alert evidence.
+- `audit_events` uses one set-based `unnest` INSERT per report instead of row-by-row executemany.
+- Built-in rules are indexed by decoder (plus wildcard rules) so each event no longer scans all 91 built-ins.
+- Cross-server correlation queries are scoped to auth/service/systemd/audit categories and use the new `events(category, ts)` index instead of regex-scanning every recent event.
+- Retention now purges `audit_events` after `ALDFLEET_AUDIT_EVENT_RETENTION_DAYS` (default 30), stale `source_health` rows after 30 days and inactive `host_posture` rows after 30 days.
+- Docs include live PostgreSQL tuning applied in the lab (shared_buffers, work_mem, maintenance_work_mem, effective_cache_size) and the archive-first retention rule.
+
 ## [0.27.7] - 2026-12-31
 **Summary:** Severity chips match the readable label size used by the other alert/case status chips.
 - `.sev-tag` raised to 9.5px; no below-9px text remains in the case cards.

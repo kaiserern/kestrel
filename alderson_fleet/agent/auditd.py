@@ -226,34 +226,54 @@ class AuditCollector:
         if self.spool is not None:
             self.spool.set_state(key, value)
 
-    def poll(self, max_bytes: int = 512 * 1024) -> list[dict]:
+    def poll_with_raw(self, max_bytes: int = 512 * 1024) -> tuple[list[str], list[dict]]:
+        """Read new audit lines once: return raw lines and joined process events.
+
+        The raw lines feed the normal detection pipeline; the joined events feed
+        audit_events.  The generic /var/log collector skips audit.log, so the
+        file is never read or uploaded twice.
+        """
         p = Path(self.path)
         try:
             st = p.stat()
         except OSError:
-            return []
+            return [], []
         if st.st_ino != self.inode or st.st_size < self.offset:
             self.offset = 0
             self.inode = st.st_ino
             self.pending.clear()
         if st.st_size <= self.offset:
-            return []
+            return [], []
         try:
             with p.open("rb") as fh:
                 fh.seek(self.offset)
                 raw = fh.read(max_bytes)
         except OSError:
-            return []
+            return [], []
         if not raw:
-            return []
+            return [], []
         self.offset += len(raw)
         self._set_state("audit_offset", str(self.offset))
         self._set_state("audit_inode", str(self.inode))
         lines = raw.decode("utf-8", "replace").splitlines()
-        return parse_records(lines, self.cache, pending=self.pending, flush=False)
+        return lines, parse_records(lines, self.cache, pending=self.pending, flush=False)
+
+    def poll(self, max_bytes: int = 512 * 1024) -> list[dict]:
+        return self.poll_with_raw(max_bytes)[1]
 
     def flush(self) -> list[dict]:
         return parse_records([], self.cache, pending=self.pending, flush=True)
+
+
+def raw_event_ts(line: str) -> float | None:
+    """Timestamp of an audit record line, if present."""
+    m = _LINE_RE.match((line or "").strip())
+    if not m:
+        return None
+    try:
+        return float(m.group("ts"))
+    except (TypeError, ValueError):
+        return None
 
 
 def rules_text(fim_paths: list[str], *, execve: bool = True, fim_watch: bool = True) -> str:

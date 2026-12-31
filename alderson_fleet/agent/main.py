@@ -955,9 +955,15 @@ class Agent:
         cfg = self.group_cfg("audit")
         if not cfg.get("enabled", True):
             return 0
-        events = self._audit_collector.poll()
-        if not events:
-            return 0
+        lines, events = self._audit_collector.poll_with_raw()
+        if lines:
+            raw_events = [{
+                "source": "file:/var/log/audit/audit.log",
+                "raw": line,
+                "ts": auditd.raw_event_ts(line) or time.time(),
+                "kind": "file",
+            } for line in lines]
+            self.enqueue_events(raw_events)
         for i in range(0, len(events), 500):
             self.spool.enqueue("audit", {"events": events[i:i + 500]})
         return len(events)

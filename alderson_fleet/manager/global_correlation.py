@@ -37,11 +37,22 @@ def _event_failures(row: dict) -> tuple[str, str] | None:
 
 
 def evaluate(store: Store, settings: Settings) -> list[dict]:
+    # Category-scoped queries use events_category_ts_idx and never scan the
+    # huge raw audit.execve stream that is not relevant to these rules.
     rows = store.query(
-        "SELECT agent_id, ts, category, raw FROM events WHERE ts > now() - (%s * interval '1 minute') "
-        "AND (raw ~* 'failed password|invalid user|authentication failure|failed login|accepted (password|publickey)|"
-        "sudo.*COMMAND=|useradd|adduser|new user:') ORDER BY ts LIMIT 8000",
-        (WINDOW_MIN,),
+        "SELECT agent_id, ts, category, raw FROM ("
+        "  (SELECT agent_id, ts, category, raw FROM events "
+        "   WHERE ts > now() - (%s * interval '1 minute') AND category IN ('auth','service','systemd') "
+        "   AND raw ~* 'failed password|invalid user|authentication failure|failed login|"
+        "accepted (password|publickey)|sudo.*COMMAND=|useradd|adduser|new user:' "
+        "   ORDER BY ts DESC LIMIT 4000)"
+        "  UNION ALL "
+        "  (SELECT agent_id, ts, category, raw FROM events "
+        "   WHERE ts > now() - (%s * interval '1 minute') AND category = 'audit' "
+        "   AND raw ~* 'sudo.*COMMAND=|useradd|adduser|new user:' "
+        "   ORDER BY ts DESC LIMIT 2000)"
+        ") q ORDER BY ts LIMIT 6000",
+        (WINDOW_MIN, WINDOW_MIN),
     )
     now = utcnow()
     failures: dict[str, list[dict]] = defaultdict(list)

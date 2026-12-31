@@ -46,8 +46,11 @@ def test_tail_files_recursive_skips_binary_symlink_and_compressed(tmp_path: Path
 def test_rotated_and_binary_logs_are_not_collected_again():
     for name in ("secure-20261228", "messages.1", "app.log.2", "app.log-2026122801", "sa/sa28", "tallylog"):
         assert not _is_collectable_log(f"/var/log/{name}"), name
-    for name in ("secure", "app-20261228.log", "postgresql-Mon.log", "audit/audit.log"):
+    for name in ("secure", "app-20261228.log", "postgresql-Mon.log"):
         assert _is_collectable_log(f"/var/log/{name}"), name
+    # audit.log is read once by the auditd collector (raw lines + audit_events);
+    # collecting it again here was the pre-0.28 duplicate pipeline.
+    assert not _is_collectable_log("/var/log/audit/audit.log")
 
 
 def test_wildcard_skips_syslog_copies_only_with_full_journal(tmp_path: Path, monkeypatch):

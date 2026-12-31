@@ -457,20 +457,29 @@ def report_audit(store: Store, agent_id: str, body: dict) -> dict:
             json.dumps(_clean_json(ev.get("raw") if isinstance(ev.get("raw"), dict) else {})),
         ))
     if rows:
+        arrays = [list(col) for col in zip(*rows)]
+        # one set-based INSERT instead of thousands of executemany round trips;
+        # auditd floods can add hundreds of rows per second on a busy host.
         with store.conn() as c:
-            with c.cursor() as cur:
-                cur.executemany(
-                    "INSERT INTO audit_events(agent_id, serial, ts, pid, ppid, auid, uid, euid, ses, user_name, "
-                    "comm, exe, args, cwd, key, parent_comm, parent_exe, syscall, success, path, raw) "
-                    "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb) "
-                    "ON CONFLICT (agent_id, serial) DO UPDATE SET ts=EXCLUDED.ts, pid=EXCLUDED.pid, ppid=EXCLUDED.ppid, "
-                    "auid=EXCLUDED.auid, uid=EXCLUDED.uid, euid=EXCLUDED.euid, ses=EXCLUDED.ses, "
-                    "user_name=EXCLUDED.user_name, comm=EXCLUDED.comm, exe=EXCLUDED.exe, args=EXCLUDED.args, "
-                    "cwd=EXCLUDED.cwd, key=EXCLUDED.key, parent_comm=EXCLUDED.parent_comm, "
-                    "parent_exe=EXCLUDED.parent_exe, syscall=EXCLUDED.syscall, success=EXCLUDED.success, "
-                    "path=EXCLUDED.path, raw=EXCLUDED.raw",
-                    rows,
-                )
+            c.execute(
+                "INSERT INTO audit_events(agent_id, serial, ts, pid, ppid, auid, uid, euid, ses, user_name, "
+                "comm, exe, args, cwd, key, parent_comm, parent_exe, syscall, success, path, raw) "
+                "SELECT %s, u.serial, u.ts, u.pid, u.ppid, u.auid, u.uid, u.euid, u.ses, u.user_name, "
+                "u.comm, u.exe, u.args, u.cwd, u.key, u.parent_comm, u.parent_exe, u.syscall, u.success, "
+                "u.path, u.raw::jsonb FROM unnest("
+                "%s::bigint[], %s::timestamptz[], %s::integer[], %s::integer[], %s::integer[], %s::integer[], "
+                "%s::integer[], %s::integer[], %s::text[], %s::text[], %s::text[], %s::text[], %s::text[], "
+                "%s::text[], %s::text[], %s::text[], %s::text[], %s::text[], %s::text[], %s::text[]"
+                ") AS u(serial, ts, pid, ppid, auid, uid, euid, ses, user_name, comm, exe, args, cwd, key, "
+                "parent_comm, parent_exe, syscall, success, path, raw) "
+                "ON CONFLICT (agent_id, serial) DO UPDATE SET ts=EXCLUDED.ts, pid=EXCLUDED.pid, ppid=EXCLUDED.ppid, "
+                "auid=EXCLUDED.auid, uid=EXCLUDED.uid, euid=EXCLUDED.euid, ses=EXCLUDED.ses, "
+                "user_name=EXCLUDED.user_name, comm=EXCLUDED.comm, exe=EXCLUDED.exe, args=EXCLUDED.args, "
+                "cwd=EXCLUDED.cwd, key=EXCLUDED.key, parent_comm=EXCLUDED.parent_comm, "
+                "parent_exe=EXCLUDED.parent_exe, syscall=EXCLUDED.syscall, success=EXCLUDED.success, "
+                "path=EXCLUDED.path, raw=EXCLUDED.raw",
+                (agent_id, *arrays[1:]),
+            )
             c.commit()
     store.execute("UPDATE agents SET last_seen_at = now() WHERE agent_id = %s", (agent_id,))
     return {"recorded": len(rows)}

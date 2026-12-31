@@ -381,13 +381,21 @@ def _ioc_paths(settings: Settings | None) -> list[Path]:
 def _index_content(content: dict) -> dict:
     """Pre-split enabled rules so hot-path detection does not scan all 300+ rules."""
     builtin: list[dict] = []
+    builtin_by_decoder: dict[str, list[dict]] = {}
+    builtin_wildcard: list[dict] = []
     wazuh_any: list[dict] = []
     wazuh_by_program: dict[str, list[dict]] = {}
-    for rule in content["rules"]:
+    for order, rule in enumerate(content["rules"]):
+        rule["_order"] = order
         if not rule.get("enabled", True):
             continue
         if rule.get("source") != "wazuh":
             builtin.append(rule)
+            decoder = rule.get("decoder") or "*"
+            if decoder == "*":
+                builtin_wildcard.append(rule)
+            else:
+                builtin_by_decoder.setdefault(decoder, []).append(rule)
             continue
         product = rule.get("product") or ""
         if not product or product.startswith(("normalized-", "wazuh-")):
@@ -396,6 +404,8 @@ def _index_content(content: dict) -> dict:
             for prog in _PRODUCT_PROGRAMS[product]:
                 wazuh_by_program.setdefault(prog, []).append(rule)
     content["_builtin_rules"] = builtin
+    content["_builtin_by_decoder"] = builtin_by_decoder
+    content["_builtin_wildcard"] = builtin_wildcard
     content["_wazuh_any"] = wazuh_any
     content["_wazuh_by_program"] = wazuh_by_program
     dec_by_prog: dict[str, list[dict]] = {}
@@ -580,7 +590,9 @@ def detect_event(settings: Settings, agent_id: str, event: dict) -> list[dict]:
         ctx = _Safe({**base_ctx, **wazuh_ctx})
         low_ctx = {k: str(v).lower() for k, v in ctx.items()}
         out: list[dict] = []
-        rules = content["_builtin_rules"] + content["_wazuh_any"] + content["_wazuh_by_program"].get(program, [])
+        builtin_rules = content["_builtin_by_decoder"].get(decoder_name, []) + content["_builtin_wildcard"]
+        builtin_rules.sort(key=lambda r: r.get("_order", 0))
+        rules = builtin_rules + content["_wazuh_any"] + content["_wazuh_by_program"].get(program, [])
         for rule in rules:
             if rule.get("source") == "wazuh":
                 wazuh = rule.get("wazuh")

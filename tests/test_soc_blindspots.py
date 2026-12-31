@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import dataclasses
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
-from alderson_fleet.agent import auditd, fim
+from alderson_fleet.agent import auditd, fim, readers
+from alderson_fleet.manager import maintenance
+from alderson_fleet.manager.ingest import ingest_events
 from alderson_fleet.manager import agents as agent_svc
 from alderson_fleet.manager import availability, global_correlation, mitre, reports, security, syslog_ingest, threatintel
 from alderson_fleet.manager.app import create_app
@@ -29,6 +31,59 @@ def _event(store, agent_id, raw, category="auth", ts="now()"):
         f"VALUES (%s, {ts}, 0, %s, 'host', %s, 'allow', %s, false)",
         (agent_id, "journald:sshd", category, raw),
     )
+
+
+def test_audit_single_reader_raw_and_skip_generic_collector(tmp_path):
+    assert readers._is_collectable_log("/var/log/audit/audit.log") is False
+    assert readers._is_collectable_log("/var/log/auth.log") is True
+    audit = tmp_path / "audit.log"
+    audit.write_text(
+        'type=SYSCALL msg=audit(1800000000.100:1): arch=c000003e syscall=59 pid=1 ppid=0 auid=0 uid=0 euid=0 comm="ls" exe="/usr/bin/ls" key="alderson_exec"\n'
+        'type=EXECVE msg=audit(1800000000.100:1): argc=1 a0="ls"\n'
+        'type=SYSCALL msg=audit(1800000001.200:2): arch=c000003e syscall=59 pid=1 ppid=0 auid=0 uid=0 euid=0 comm="id" exe="/usr/bin/id" key="alderson_exec"\n'
+    )
+    col = auditd.AuditCollector(None, str(audit))
+    lines, events = col.poll_with_raw()
+    assert len(lines) == 3
+    assert auditd.raw_event_ts(lines[0]) == 1800000000.1
+    assert len(events) == 1 and events[0]["comm"] == "ls"
+
+
+def test_ingest_drops_routine_audit_raw_but_keeps_when_asked_or_alerted(store, settings, fake_sidecar):
+    aid = _agent(store, settings)
+    line = ('type=SYSCALL msg=audit(1800000000.100:11): arch=c000003e syscall=59 pid=1 ppid=0 '
+            'auid=0 uid=0 euid=0 comm="ls" exe="/usr/bin/ls" key="alderson_exec"')
+    out = ingest_events(store, settings, fake_sidecar(), aid, [{
+        "seq": 1, "ts": 1800000000, "source": "file:/var/log/audit/audit.log",
+        "raw": line, "kind": "file",
+    }])
+    assert out["accepted"] == 0
+    assert store.scalar("SELECT count(*) FROM events") == 0
+    sized = dataclasses.replace(settings, store_audit_raw=True)
+    out = ingest_events(store, sized, fake_sidecar(), aid, [{
+        "seq": 2, "ts": 1800000001, "source": "file:/var/log/audit/audit.log",
+        "raw": line.replace(":11)", ":12)"), "kind": "file",
+    }])
+    assert out["accepted"] == 1
+    assert store.scalar("SELECT count(*) FROM events") == 1
+
+
+def test_audit_batch_insert_and_retention_cleanup(store, settings):
+    aid = _agent(store, settings)
+    old = (datetime.now(timezone.utc) - timedelta(days=90)).isoformat()
+    reports.report_audit(store, aid, {"events": [
+        {"serial": 101, "ts": old, "pid": 1, "ppid": 0, "uid": 0, "comm": "old", "exe": "/usr/bin/old",
+         "key": "alderson_exec", "path": "/usr/bin/old"},
+        {"serial": 102, "ts": datetime.now(timezone.utc).isoformat(), "pid": 2, "ppid": 0, "uid": 0,
+         "comm": "new", "exe": "/usr/bin/new", "key": "alderson_exec", "path": "/usr/bin/new"},
+    ]})
+    assert store.scalar("SELECT count(*) FROM audit_events") == 2
+    store.execute("INSERT INTO source_health(agent_id, source, last_seen) VALUES (%s, 'file:/old', now() - interval '90 days')", (aid,))
+    store.execute("INSERT INTO host_posture(agent_id, kind, key, active, last_seen) VALUES (%s, 'port', 'tcp:1', false, now() - interval '90 days')", (aid,))
+    counts = maintenance.run_retention(store, dataclasses.replace(settings, audit_event_retention_days=30))
+    assert counts["audit_events"] == 1
+    assert store.scalar("SELECT count(*) FROM audit_events") == 1
+    assert counts["source_health"] >= 1 and counts["host_posture"] >= 1
 
 
 def test_audit_parser_joins_user_parent_path_and_args():

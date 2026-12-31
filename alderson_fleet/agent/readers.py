@@ -115,6 +115,11 @@ def _is_collectable_log(path: str) -> bool:
         return False
     if low == "/var/log/alderson-fleet/agent.log":
         return False
+    # The auditd collector reads this file once and feeds both detection (raw
+    # lines) and audit_events (joined records); reading it here too duplicated
+    # every audit line and saturated the manager on busy hosts.
+    if low == "/var/log/audit/audit.log":
+        return False
     return True
 
 

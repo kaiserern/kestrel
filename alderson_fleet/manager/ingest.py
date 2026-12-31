@@ -211,13 +211,29 @@ def ingest_events(store: Store, settings: Settings, sidecar: Sidecar, agent_id: 
     alerts_created = 0
     detected_batches = _detect_batch(settings, agent_id, [{**item, "agent_id": agent_id} for item in scored_events])
     own_rules = custom_rules.enabled(store)
-    for item, detected in zip(scored_events, detected_batches):
+    keep_indexes: list[int] = []
+    for idx, (item, detected) in enumerate(zip(scored_events, detected_batches)):
         payload = alert_from_event(store, settings, agent_id, item)
+        kept_alert = False
         for alert in ([payload] if payload else []) + detected + custom_rules.match(own_rules, agent_id, item):
             try:
-                alerts_created += create_alert(store, settings, alert) is not None
+                if create_alert(store, settings, alert) is not None:
+                    alerts_created += 1
+                    kept_alert = True
             except psycopg.DataError:  # this one alert can never be stored: do not block the batch
                 log.exception("alert not stored (agent %s, seq %s)", agent_id, item["seq"])
+        # Routine audit raw lines (all execve records) are evaluated here and
+        # then represented by audit_events; storing every raw line too doubles
+        # event volume without adding detection power. Any line that produced
+        # an alert is always kept as evidence.
+        drop_audit_raw = (
+            str(item.get("category") or "") == "audit"
+            and not getattr(settings, "store_audit_raw", False)
+            and not item.get("alert_eligible")
+            and not kept_alert
+        )
+        if not drop_audit_raw:
+            keep_indexes.append(idx)
 
     inserted_rows = store.query(
         "WITH added AS (INSERT INTO events(agent_id, ts, seq, source, surface, category, entity_id, tier, event_score, entity_score, "
@@ -236,9 +252,20 @@ def ingest_events(store: Store, settings: Settings, sidecar: Sidecar, agent_id: 
         "SELECT id, seq FROM added",
         (
             agent_id,
-            cols["ts"], cols["seq"], cols["source"], cols["surface"], cols["category"], cols["entity_id"],
-            cols["tier"], cols["event_score"], cols["entity_score"], cols["syntax_hit"], cols["syntax_evidence"],
-            cols["template_key"], cols["raw"], cols["alert_eligible"],
+            [cols["ts"][i] for i in keep_indexes],
+            [cols["seq"][i] for i in keep_indexes],
+            [cols["source"][i] for i in keep_indexes],
+            [cols["surface"][i] for i in keep_indexes],
+            [cols["category"][i] for i in keep_indexes],
+            [cols["entity_id"][i] for i in keep_indexes],
+            [cols["tier"][i] for i in keep_indexes],
+            [cols["event_score"][i] for i in keep_indexes],
+            [cols["entity_score"][i] for i in keep_indexes],
+            [cols["syntax_hit"][i] for i in keep_indexes],
+            [cols["syntax_evidence"][i] for i in keep_indexes],
+            [cols["template_key"][i] for i in keep_indexes],
+            [cols["raw"][i] for i in keep_indexes],
+            [cols["alert_eligible"][i] for i in keep_indexes],
         ),
     )
     inserted_seq = {int(r["seq"]) for r in inserted_rows if r["seq"]}
@@ -259,8 +286,9 @@ def ingest_events(store: Store, settings: Settings, sidecar: Sidecar, agent_id: 
 
     # correlation counts stored events, this batch included, so it has to run after the INSERT
     try:
-        # events another request stored at the same moment are that request's job
-        found = correlate(store, agent_id, [i for i in scored_events if not i["seq"] or int(i["seq"]) in inserted_seq])
+        # pass every scored event: a routine audit raw line may be intentionally
+        # not persisted, but it can still be the final step of a correlation chain.
+        found = correlate(store, agent_id, scored_events)
     except Exception:  # noqa: BLE001 - the events are stored; only the correlation misses this batch
         log.exception("correlation failed (agent %s)", agent_id)
         found = []

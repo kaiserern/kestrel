@@ -64,6 +64,8 @@ class Settings:
     ioc_feed_urls: list[str] = field(default_factory=lambda: [])
     ioc_feed_enabled: bool = False
     source_silence_min: int = 30
+    audit_event_retention_days: int = 30
+    store_audit_raw: bool = False
     syslog_token: str = ""
     syslog_allow: list[str] = field(default_factory=list)
     sidecar_urls: list[str] = field(default_factory=list)
@@ -108,6 +110,8 @@ class Settings:
         cfg.ioc_feed_urls = [x.strip() for x in (_env("ALDFLEET_IOC_FEED_URLS", "") or "").split(",") if x.strip()]
         cfg.ioc_feed_enabled = _env("ALDFLEET_IOC_FEED_ENABLED", "1" if cfg.ioc_feed_urls else "0") in ("1", "true", "yes", "on")
         cfg.source_silence_min = max(1, int(_env("ALDFLEET_SOURCE_SILENCE_MIN", cfg.source_silence_min)))
+        cfg.audit_event_retention_days = max(1, int(_env("ALDFLEET_AUDIT_EVENT_RETENTION_DAYS", cfg.audit_event_retention_days)))
+        cfg.store_audit_raw = _env("ALDFLEET_STORE_AUDIT_RAW", "0") in ("1", "true", "yes", "on")
         cfg.syslog_token = _env("ALDFLEET_SYSLOG_TOKEN", "") or ""
         cfg.syslog_allow = [x.strip() for x in (_env("ALDFLEET_SYSLOG_ALLOW", "") or "").split(",") if x.strip()]
         cfg.smtp_host = _env("ALDFLEET_SMTP_HOST", "")

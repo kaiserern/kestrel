@@ -155,3 +155,33 @@ a subset. Docker collection covers `/var/lib/docker/containers/*/*-json.log`.
   containers); the CTI pack is GPLv2 content and carries a redistribution warning, and there
   is no live community content feed beyond re-running the importer on a new snapshot.
 - Linux agents only.
+
+
+## 6. Audit flood and 0.28 performance rules
+
+- **One audit reader.** `auditd.Collector` tails `/var/log/audit/audit.log` once and feeds
+  both detection raw lines and joined `audit_events`. `readers` skips audit.log, so do not
+  re-add `/var/log/audit/audit.log` to `collect.files`; doing so duplicates every line exactly
+  as the pre-0.28 pipeline did.
+- **Raw audit storage is alert-only by default.** Routine execve raw lines are evaluated
+  through rules but only persisted in `events` when an alert fires. Set
+  `ALDFLEET_STORE_AUDIT_RAW=1` only for a forensic deployment that needs every raw line in
+  PostgreSQL; the parsed user/parent/args rows are still in `audit_events` for
+  `ALDFLEET_AUDIT_EVENT_RETENTION_DAYS` (default 30 days).
+- **Detection indexing.** Built-in rules are indexed by decoder (wildcard rules kept
+  separately); Wazuh rules remain indexed by product. Do not add a new rule with a decoder
+  without a matching decoder name in `decoders.yaml`, or it becomes a wildcard scan.
+- **Cross-server correlation** reads only auth/service/systemd/audit categories through
+  `events(category, ts)`; keep raw auth failures categorised as `auth` for it to see them.
+- **Database tuning measured on the lab cluster (PostgreSQL 16, 11 GB VM):**
+  `shared_buffers=1GB`, `work_mem=16MB`, `maintenance_work_mem=256MB`,
+  `effective_cache_size=4GB`, `random_page_cost=1.1`. Apply dynamic values with
+  `ALTER SYSTEM` + `pg_reload_conf()`; shared_buffers needs a PostgreSQL restart. Keep
+  `ALDFLEET_DB_POOL_MAX` × managers under `max_connections`.
+- **Replica:** a streaming replica adds WAL replay CPU/RAM but is not an automatic
+  failover; keep it only when a tested promotion procedure exists. Disabling it released
+  ~450 MB on the shared lab VM.
+- **Upper 4,000 EPS** still needs more than one 6 vCPU shared host: use a dedicated
+  manager/PostgreSQL host or two managers behind nginx and, for the hot loop, move
+  built-in/Wazuh rule evaluation to a compiled service after these optimizations are
+  measured on the target host.
