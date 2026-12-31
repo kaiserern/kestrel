@@ -2,6 +2,10 @@
 
 All notable changes to Alderson Fleet, newest first. The dashboard Changelog page reads this file.
 
+## [0.28.3] - 2026-12-31
+**Summary:** Cross-server correlation now reads only auth events plus parsed `audit_events`, so it completes in milliseconds instead of scanning thousands of service/audit rows every 30 s.
+- Auth failures/success/sudo are queried through `category = 'auth'`; user creation is queried from parsed `audit_events` instead of raw audit/service lines. The 20-minute query no longer spends ~2–4 s of CPU every tick.
+
 ## [0.28.2] - 2026-12-31
 **Summary:** The pre-2027 events partition now carries the category/time index the scoped correlation query needs.
 - Added `events_until_20270101_category_ts_idx`; without it the 20-minute cross-server correlation query fell back to the timestamp index and regex-filtered ~28k rows, taking ~4 s every 30 s on the lab DB.

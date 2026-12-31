@@ -37,22 +37,23 @@ def _event_failures(row: dict) -> tuple[str, str] | None:
 
 
 def evaluate(store: Store, settings: Settings) -> list[dict]:
-    # Category-scoped queries use events_category_ts_idx and never scan the
-    # huge raw audit.execve stream that is not relevant to these rules.
+    # Auth-only scan uses events(category, ts) and touches a handful of rows
+    # (tens, not tens of thousands); account-creation commands come from the
+    # parsed audit_events table instead of regex-scanning raw audit lines.
     rows = store.query(
-        "SELECT agent_id, ts, category, raw FROM ("
-        "  (SELECT agent_id, ts, category, raw FROM events "
-        "   WHERE ts > now() - (%s * interval '1 minute') AND category IN ('auth','service','systemd') "
-        "   AND raw ~* 'failed password|invalid user|authentication failure|failed login|"
+        "SELECT agent_id, ts, category, raw FROM events "
+        "WHERE ts > now() - (%s * interval '1 minute') AND category = 'auth' "
+        "AND raw ~* 'failed password|invalid user|authentication failure|failed login|"
         "accepted (password|publickey)|sudo.*COMMAND=|useradd|adduser|new user:' "
-        "   ORDER BY ts DESC LIMIT 4000)"
-        "  UNION ALL "
-        "  (SELECT agent_id, ts, category, raw FROM events "
-        "   WHERE ts > now() - (%s * interval '1 minute') AND category = 'audit' "
-        "   AND raw ~* 'sudo.*COMMAND=|useradd|adduser|new user:' "
-        "   ORDER BY ts DESC LIMIT 2000)"
-        ") q ORDER BY ts LIMIT 6000",
-        (WINDOW_MIN, WINDOW_MIN),
+        "ORDER BY ts DESC LIMIT 3000",
+        (WINDOW_MIN,),
+    )
+    rows += store.query(
+        "SELECT agent_id, ts, 'audit' AS category, (exe || ' ' || args) AS raw FROM audit_events "
+        "WHERE ts > now() - (%s * interval '1 minute') "
+        "AND (exe ~* '/(useradd|adduser)$' OR args ~* '(^|[[:space:]])(useradd|adduser)([[:space:]]|$)') "
+        "ORDER BY ts DESC LIMIT 1000",
+        (WINDOW_MIN,),
     )
     now = utcnow()
     failures: dict[str, list[dict]] = defaultdict(list)
