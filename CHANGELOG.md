@@ -2,6 +2,19 @@
 
 All notable changes to Alderson Fleet, newest first. The dashboard Changelog page reads this file.
 
+## [0.27.4] - 2026-12-31
+**Summary:** Auditd records with binary separators are cleaned before storage so every process report is accepted.
+- Strip NUL/control bytes from decoded audit args, paths and PROCTITLE on the agent and again on the manager before JSONB insert; audit arguments often use NUL as a separator, which PostgreSQL JSONB rejects.
+- Sanitized audit report retries no longer fail with `Unsupported Unicode escape sequence`.
+
+## [0.27.3] - 2026-12-31
+**Summary:** `augenrules --load` can write `/etc/audit/audit.rules` inside the agent sandbox, so the new audit rules actually load.
+- `ReadWritePaths` includes the whole `/etc/audit` directory (rules.d plus the compiled audit.rules) for both the service template and the installed unit.
+
+## [0.27.2] - 2026-12-31
+**Summary:** The agent service can write its marked auditd rule block under the hardened systemd sandbox.
+- `ReadWritePaths` for `alderson-fleet-agent.service` now includes `/etc/audit/rules.d`; the installer template and the installed unit both carry it.
+
 ## [0.27.1] - 2026-12-31
 **Summary:** Large IoC feeds stay fast: domain matching no longer scans the whole feed list for every event.
 - Domain matching extracts domain-shaped tokens from the log line and checks their suffixes against a set, so a daily feed with thousands of domains does not turn ingest into a linear scan.

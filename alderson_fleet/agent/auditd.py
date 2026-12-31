@@ -28,6 +28,11 @@ EXECVE_SYSCALLS = {"59", "221", "322", "11", "281"}  # x86_64, aarch64, i386, ar
 
 _LINE_RE = re.compile(r"^type=([A-Z0-9_]+)\s+msg=audit\((?P<ts>\d+(?:\.\d+)?):(?P<serial>\d+)\):\s*(?P<body>.*)$")
 _FIELD_RE = re.compile(r'([A-Za-z0-9_]+)=("(?:[^"\\]|\\.)*"|\S+)')
+_CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+
+def _clean(value) -> str:
+    return _CTRL_RE.sub("", str(value or ""))
 
 
 def _unquote(value: str) -> str:
@@ -38,10 +43,10 @@ def _unquote(value: str) -> str:
         return ""
     if len(value) >= 4 and len(value) % 2 == 0 and re.fullmatch(r"[0-9A-Fa-f]+", value):
         try:
-            return bytes.fromhex(value).decode("utf-8", "replace")
+            return _clean(bytes.fromhex(value).decode("utf-8", "replace"))
         except ValueError:
             pass
-    return value
+    return _clean(value)
 
 
 def _fields(body: str) -> dict[str, str]:
@@ -101,16 +106,17 @@ def build_event(buf: dict, cache: dict[int, dict] | None = None) -> dict | None:
     args = [execve.get(f"a{i}", "") for i in range(min(argc, 64)) if f"a{i}" in execve]
     if not args:
         args = [v for k, v in sorted(execve.items(), key=lambda kv: kv[0]) if re.fullmatch(r"a\d+", k)]
-    argv = " ".join(a for a in args if a)[:3000]
+    argv = _clean(" ".join(a for a in args if a))[:3000]
     paths = buf.get("PATHS") or []
-    path = next((p for p in paths if p), "")
+    path = _clean(next((p for p in paths if p), ""))
     pid = _int(sys.get("pid"))
     ppid = _int(sys.get("ppid"))
-    comm = (sys.get("comm") or "")[:120]
-    exe = (sys.get("exe") or (args[0] if args else ""))[:300]
+    comm = _clean(sys.get("comm") or "")[:120]
+    exe = _clean(sys.get("exe") or (args[0] if args else ""))[:300]
     if pid:
         cache[pid] = {"comm": comm, "exe": exe}
     parent_comm, parent_exe = _proc_parent(ppid, cache)
+    parent_comm, parent_exe = _clean(parent_comm), _clean(parent_exe)
     auid, uid, euid = _int(sys.get("auid")), _int(sys.get("uid")), _int(sys.get("euid"))
     return {
         "serial": buf["serial"],
@@ -125,7 +131,7 @@ def build_event(buf: dict, cache: dict[int, dict] | None = None) -> dict | None:
         "comm": comm,
         "exe": exe,
         "args": argv,
-        "cwd": (sys.get("cwd") or "")[:300],
+        "cwd": _clean(sys.get("cwd") or "")[:300],
         "key": key[:64],
         "parent_comm": parent_comm,
         "parent_exe": parent_exe,
@@ -135,7 +141,7 @@ def build_event(buf: dict, cache: dict[int, dict] | None = None) -> dict | None:
         "raw": {
             "type": "EXECVE" if buf.get("EXECVE") else "SYSCALL",
             "paths": paths[:8],
-            "proctitle": (buf.get("PROCTITLE") or "")[:500],
+            "proctitle": _clean(buf.get("PROCTITLE") or "")[:500],
             "key": key,
         },
     }

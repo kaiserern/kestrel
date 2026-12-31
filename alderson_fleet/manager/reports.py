@@ -414,6 +414,24 @@ def report_vulns(store: Store, settings: Settings, agent_id: str, body: dict) ->
     return {"scan_id": scan_id, "findings": total, "severity": sev_count}
 
 
+_CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+
+def _clean_text(value, limit: int = 0) -> str:
+    text = _CTRL_RE.sub("", str(value or ""))
+    return text[:limit] if limit else text
+
+
+def _clean_json(value):
+    if isinstance(value, dict):
+        return {_clean_text(k): _clean_json(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_clean_json(v) for v in value]
+    if isinstance(value, str):
+        return _clean_text(value)
+    return value
+
+
 def report_audit(store: Store, agent_id: str, body: dict) -> dict:
     """Store joined auditd process/file-watch records reported by an agent."""
     events = body.get("events") or []
@@ -430,13 +448,13 @@ def report_audit(store: Store, agent_id: str, body: dict) -> dict:
         rows.append((
             agent_id, serial, ts, _int_or_none(ev.get("pid")), _int_or_none(ev.get("ppid")),
             _int_or_none(ev.get("auid")), _int_or_none(ev.get("uid")), _int_or_none(ev.get("euid")),
-            _int_or_none(ev.get("ses")), str(ev.get("user_name") or "")[:100],
-            str(ev.get("comm") or "")[:120], str(ev.get("exe") or "")[:300],
-            str(ev.get("args") or "")[:3000], str(ev.get("cwd") or "")[:300],
-            str(ev.get("key") or "")[:64], str(ev.get("parent_comm") or "")[:120],
-            str(ev.get("parent_exe") or "")[:300], str(ev.get("syscall") or "")[:16],
-            str(ev.get("success") or "")[:16], str(ev.get("path") or "")[:500],
-            json.dumps(ev.get("raw") if isinstance(ev.get("raw"), dict) else {}),
+            _int_or_none(ev.get("ses")), _clean_text(ev.get("user_name"), 100),
+            _clean_text(ev.get("comm"), 120), _clean_text(ev.get("exe"), 300),
+            _clean_text(ev.get("args"), 3000), _clean_text(ev.get("cwd"), 300),
+            _clean_text(ev.get("key"), 64), _clean_text(ev.get("parent_comm"), 120),
+            _clean_text(ev.get("parent_exe"), 300), _clean_text(ev.get("syscall"), 16),
+            _clean_text(ev.get("success"), 16), _clean_text(ev.get("path"), 500),
+            json.dumps(_clean_json(ev.get("raw") if isinstance(ev.get("raw"), dict) else {})),
         ))
     if rows:
         with store.conn() as c:
