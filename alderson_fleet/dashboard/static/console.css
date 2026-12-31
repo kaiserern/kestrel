@@ -1434,7 +1434,7 @@ body.app{color-scheme:dark}
 .crumb{font-size:9.5px;color:#948679}
 .page-sub,.note{font-size:12.5px}
 .btn{font-size:11.5px}
-.level-pill,.ap-chip,.alert-status,.res-chip{font-size:9.5px}
+.level-pill,.ap-chip,.alert-status,.res-chip,.sev-tag{font-size:9.5px}
 .al-field label,.al-label-sp,.al-ev-label{font-size:9.5px;letter-spacing:.07em}
 .al-when,.rule-meta{font-size:10px}
 .al-meta,.al-meta a{font-size:10.5px}

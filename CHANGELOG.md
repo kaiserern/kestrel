@@ -2,6 +2,10 @@
 
 All notable changes to Alderson Fleet, newest first. The dashboard Changelog page reads this file.
 
+## [0.27.7] - 2026-12-31
+**Summary:** Severity chips match the readable label size used by the other alert/case status chips.
+- `.sev-tag` raised to 9.5px; no below-9px text remains in the case cards.
+
 ## [0.27.6] - 2026-12-31
 **Summary:** Dashboard CSS cleanup: the MITRE page now uses the real card/table system, long alert text wraps, mobile case columns stay bounded, and micro-labels are readable.
 - MITRE page uses the shared KPI cards and a scrollable money-table layout with sticky headers; state badges are styled; it no longer expands the 390px mobile viewport.
