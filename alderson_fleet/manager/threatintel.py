@@ -97,8 +97,13 @@ def parse_feed(text: str, source: str = "") -> dict:
         token = line.strip()
         if not token:
             continue
-        # strip common comment prefixes / CSV first column
+        # strip common comment prefixes / CSV first column / adblock-style markers
         token = token.split(",")[0].strip().strip("\"'")
+        token = token.lstrip("|").rstrip("^").strip()
+        if len(token.split()) > 1:
+            # hosts-file syntax: "0.0.0.0 bad.example" or "127.0.0.1 bad.example"
+            parts = token.split()
+            token = parts[-1]
         if token.startswith(("http://", "https://")):
             token = _host_of(token)
         if IP_RE.match(token):

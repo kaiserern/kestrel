@@ -31,6 +31,7 @@ _PREFIX_RE = re.compile(
 )
 _HTTP_LINE_RE = re.compile(r'"[A-Z]+ \S+ HTTP/\d(?:\.\d)?"')
 _SHA256_RE = re.compile(r"\b[a-fA-F0-9]{64}\b")
+_DOMAIN_RE = re.compile(r"(?i)\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}\b")
 
 _lock = threading.Lock()
 _cache: dict = {"key": None, "content": None, "checked": 0.0, "paths": None}
@@ -506,9 +507,16 @@ def _ioc_hits(content: dict, raw: str, fields: dict) -> list[dict]:
         for ip in sorted(candidates & iocs["ips"]):
             hits.append({"kind": "ip", "value": ip})
     if iocs["domains"]:
-        low = (raw or "").lower()
-        for dom in sorted(d for d in iocs["domains"] if d and d in low):
-            hits.append({"kind": "domain", "value": dom})
+        # Feed lists can hold tens of thousands of domains; never scan the whole list
+        # per event. Extract domain-shaped tokens from the line and test suffixes.
+        seen: set[str] = set()
+        for match in _DOMAIN_RE.finditer(raw or ""):
+            labels = match.group(0).lower().rstrip(".").split(".")
+            for i in range(len(labels) - 1):
+                candidate = ".".join(labels[i:])
+                if candidate in iocs["domains"] and candidate not in seen:
+                    seen.add(candidate)
+                    hits.append({"kind": "domain", "value": candidate})
     if iocs["hashes"]:
         found = {m.group(0).lower() for m in _SHA256_RE.finditer(raw or "")}
         for h in sorted(found & iocs["hashes"]):

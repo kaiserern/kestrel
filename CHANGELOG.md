@@ -2,6 +2,11 @@
 
 All notable changes to Alderson Fleet, newest first. The dashboard Changelog page reads this file.
 
+## [0.27.1] - 2026-12-31
+**Summary:** Large IoC feeds stay fast: domain matching no longer scans the whole feed list for every event.
+- Domain matching extracts domain-shaped tokens from the log line and checks their suffixes against a set, so a daily feed with thousands of domains does not turn ingest into a linear scan.
+- The IOC feed parser accepts adblock-style markers (`||domain^`) and hosts-file lines (`0.0.0.0 domain`) used by community phishing/malware lists.
+
 ## [0.27.0] - 2026-12-31
 **Summary:** SOC blind spots closed: process attribution, availability alerts, cross-server correlation, host posture, daily threat feeds, syslog intake and MITRE coverage.
 - Auditd installer writes a marked rule block (`alderson_exec`, `alderson_fim`) without touching existing rules; the agent joins SYSCALL, EXECVE and PATH records by serial to record user, parent process, executable and arguments.
