@@ -2,6 +2,10 @@
 
 All notable changes to Alderson Fleet, newest first. The dashboard Changelog page reads this file.
 
+## [0.28.4] - 2026-12-31
+**Summary:** Host posture stops raising alerts for ownerless high ephemeral IPv6/loopback helper sockets.
+- Ephemeral ports (32768–65535) now alert only when the process path is suspicious (`/tmp`, `/dev/shm`, `/var/tmp`, `/run/user`); an unknown socket owner no longer makes them HIGH. Low ports and non-ephemeral services still alert.
+
 ## [0.28.3] - 2026-12-31
 **Summary:** Cross-server correlation now reads only auth events plus parsed `audit_events`, so it completes in milliseconds instead of scanning thousands of service/audit rows every 30 s.
 - Auth failures/success/sudo are queried through `category = 'auth'`; user creation is queried from parsed `audit_events` instead of raw audit/service lines. The 20-minute query no longer spends ~2–4 s of CPU every tick.

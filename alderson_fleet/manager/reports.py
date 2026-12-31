@@ -532,9 +532,10 @@ def report_posture(store: Store, settings: Settings, agent_id: str, body: dict) 
                 continue
             exe = str(detail.get("exe") or "")
             comm = str(detail.get("comm") or "")
-            suspicious = exe.startswith(("/tmp/", "/dev/shm/", "/var/tmp/", "/run/user/")) or (
-                kind == "port" and not exe and not comm
-            )
+            # An unknown owner alone is common for short-lived IPv6/loopback
+            # helper sockets; only a suspicious executable path should wake
+            # someone for an ephemeral port.
+            suspicious = exe.startswith(("/tmp/", "/dev/shm/", "/var/tmp/", "/run/user/"))
             port_no = 0
             try:
                 port_no = int(detail.get("port") or 0)

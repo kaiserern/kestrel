@@ -232,6 +232,7 @@ def test_posture_baseline_then_port_and_module_alerts(store, settings):
         {"kind": "service", "key": "evil.service", "detail": {"unit": "evil.service"}},
         {"kind": "module", "key": "rootkit", "detail": {"module": "rootkit"}},
         {"kind": "port", "key": "tcp:127.0.0.1:50000", "detail": {"port": 50000, "proto": "tcp", "exe": "/opt/node", "comm": "node"}},
+        {"kind": "port", "key": "tcp6:50620", "detail": {"port": 50620, "proto": "tcp6", "exe": "", "comm": ""}},
     ]})
     assert out2["alerts"] == 3
     rows = store.query("SELECT title, severity FROM alerts WHERE category = 'posture' ORDER BY id")
