@@ -2,6 +2,14 @@
 
 All notable changes to Alderson Fleet, newest first. The dashboard Changelog page reads this file.
 
+## [0.27.6] - 2026-12-31
+**Summary:** Dashboard CSS cleanup: the MITRE page now uses the real card/table system, long alert text wraps, mobile case columns stay bounded, and micro-labels are readable.
+- MITRE page uses the shared KPI cards and a scrollable money-table layout with sticky headers; state badges are styled; it no longer expands the 390px mobile viewport.
+- Alerts rows, descriptions, evidence and metadata wrap long tokens instead of clipping or creating horizontal overflow.
+- Settings two-column panels collapse cleanly on phones; long hints and backup rows wrap instead of being cut inside cards.
+- The case board keeps its bounded column scroll on mobile instead of producing a 70k-pixel page; card metadata is readable.
+- Raised below-10px labels (nav groups, statuses, timestamps, badges) to a readable floor and regularized KPI/table/changelog spacing.
+
 ## [0.27.5] - 2026-12-31
 **Summary:** Host posture no longer floods on short-lived local ephemeral ports.
 - New listening sockets in the ephemeral range 32768–65535 are stored in the baseline but do not alert unless the process path is suspicious (`/tmp`, `/dev/shm`, `/var/tmp`, `/run/user`) or the owner is unknown. Low ports and non-ephemeral services still alert normally.

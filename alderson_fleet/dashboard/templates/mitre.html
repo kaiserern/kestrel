@@ -5,40 +5,42 @@
 {% block note %}<p class="note">Techniques with rules and the techniques that actually appeared in alerts. Empty rule rows are coverage gaps.</p>{% endblock %}
 
 {% block content %}
-<div class="kpi-row">
-  <div class="kpi"><span class="kpi-label">Observed in alerts</span><strong>{{ m.observed_count }}</strong></div>
-  <div class="kpi"><span class="kpi-label">Techniques with rules</span><strong>{{ m.covered_count }}</strong></div>
-  <div class="kpi"><span class="kpi-label">Rules loaded</span><strong>{{ m.rule_count }}</strong></div>
-  <div class="kpi"><span class="kpi-label">Alerts with tags</span><strong>{{ m.alert_count }}</strong></div>
+<div class="kpi-grid mitre-kpis">
+  <div class="kpi"><span class="kpi-label">Observed in alerts</span><strong class="kpi-value">{{ m.observed_count }}</strong></div>
+  <div class="kpi"><span class="kpi-label">Techniques with rules</span><strong class="kpi-value">{{ m.covered_count }}</strong></div>
+  <div class="kpi"><span class="kpi-label">Rules loaded</span><strong class="kpi-value">{{ m.rule_count }}</strong></div>
+  <div class="kpi"><span class="kpi-label">Alerts with tags</span><strong class="kpi-value">{{ m.alert_count }}</strong></div>
 </div>
 
 <section class="section-block" aria-label="MITRE matrix">
   <div class="card">
-    <div class="section-head"><h2>Technique coverage</h2><span class="section-meta">observed first, then rule-only, then gaps</span></div>
-    <table class="table">
-      <thead><tr><th>Tactic</th><th>Technique</th><th>Name</th><th>Rules</th><th>Alerts</th><th>Last seen</th><th>State</th></tr></thead>
-      <tbody>
-      {% for x in m['items'] %}
-      <tr>
-        <td>{{ x.tactic }}</td>
-        <td class="mono">{% if x.alerts %}<a href="/alerts?q={{ x.id }}">{{ x.id }}</a>{% else %}{{ x.id }}{% endif %}</td>
-        <td>{{ x.name }}</td>
-        <td>{{ x.rules }}</td>
-        <td>{{ x.alerts }}</td>
-        <td>{{ x.last | ts if x.last else "—" }}</td>
-        <td><span class="badge">{{ x.state }}</span></td>
-      </tr>
-      {% endfor %}
-      </tbody>
-    </table>
+    <div class="section-head"><h2>Technique coverage</h2><span class="section-meta">{{ m['items'] | length }} techniques · observed, rule-only and gaps</span></div>
+    <div class="table-wrap mitre-table-wrap">
+      <table class="ledger-table mitre-table">
+        <thead><tr><th>Tactic</th><th>Technique</th><th>Name</th><th class="num">Rules</th><th class="num">Alerts</th><th>Last seen</th><th>State</th></tr></thead>
+        <tbody>
+        {% for x in m['items'] %}
+        <tr>
+          <td>{{ x.tactic }}</td>
+          <td class="mono nowrap">{% if x.alerts %}<a class="link" href="/alerts?q={{ x.id }}">{{ x.id }}</a>{% else %}{{ x.id }}{% endif %}</td>
+          <td>{{ x.name }}</td>
+          <td class="num mono">{{ x.rules }}</td>
+          <td class="num mono">{{ x.alerts }}</td>
+          <td class="mono nowrap muted">{{ x.last | ts if x.last else "—" }}</td>
+          <td><span class="badge state-{{ x.state }}">{{ x.state }}</span></td>
+        </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
   </div>
 </section>
 
 <section class="section-block" aria-label="Coverage gaps">
   <div class="card">
     <div class="section-head"><h2>Gaps in common techniques</h2><span class="section-meta">{{ m['gaps'] | length }} with no rule and no alert</span></div>
-    {% if m.gaps %}
-    <ul class="row-list small">
+    {% if m['gaps'] %}
+    <ul class="row-list small mitre-gaps">
       {% for x in m['gaps'] %}<li class="row-item"><span class="mono">{{ x.id }}</span> <span>{{ x.name }}</span> <span class="muted">{{ x.tactic }}</span></li>{% endfor %}
     </ul>
     {% else %}<div class="empty">No uncovered common technique in the catalog.</div>{% endif %}
