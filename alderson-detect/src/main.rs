@@ -506,7 +506,7 @@ fn derive(wazuh: &Wazuh, ctx: &HashMap<String, String>, engine: &Engine, event: 
     let title = truncate(&fmt_template(&rule.title, ctx, &engine.template_re).trim(), 200);
     let mut description = truncate(&fmt_template(&rule.description, ctx, &engine.template_re).trim(), 1000);
     if !rule.tags.is_empty() {
-        description = truncate(&format!("{} [{}]", description, rule.tags.join(", ")).trim(), 1000);
+        description = format!("{} [{}]", description, rule.tags.join(", ")).trim().to_string();
     }
     let mut m = Map::new();
     m.insert("tier".into(), json!("rule"));

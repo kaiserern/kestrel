@@ -2,6 +2,10 @@
 
 All notable changes to Alderson Fleet, newest first. The dashboard Changelog page reads this file.
 
+## [0.29.1] - 2026-12-31
+**Summary:** Rust alert description keeps the full Wazuh tags suffix, matching Python exactly.
+- Removed the duplicate 1000-character cut after appending rule tags; parity now passes on 250 random live events with zero mismatches.
+
 ## [0.29.0] - 2026-12-31
 **Summary:** Rust detection hot path: optional persistent `alderson-detect` worker per Python detection process, with Python fallback and parity tests.
 - New Rust crate `alderson-detect` evaluates decoders, 91 built-in rules, 210 enabled Wazuh rules (AND/OR/NOT, `1 of`, `all of`, modifiers, required fields), IoC IP/domain/SHA-256 matching, template formatting and alert payloads.
