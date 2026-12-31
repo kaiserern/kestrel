@@ -2,6 +2,10 @@
 
 All notable changes to Alderson Fleet, newest first. The dashboard Changelog page reads this file.
 
+## [0.27.5] - 2026-12-31
+**Summary:** Host posture no longer floods on short-lived local ephemeral ports.
+- New listening sockets in the ephemeral range 32768–65535 are stored in the baseline but do not alert unless the process path is suspicious (`/tmp`, `/dev/shm`, `/var/tmp`, `/run/user`) or the owner is unknown. Low ports and non-ephemeral services still alert normally.
+
 ## [0.27.4] - 2026-12-31
 **Summary:** Auditd records with binary separators are cleaned before storage so every process report is accepted.
 - Strip NUL/control bytes from decoded audit args, paths and PROCTITLE on the agent and again on the manager before JSONB insert; audit arguments often use NUL as a separator, which PostgreSQL JSONB rejects.

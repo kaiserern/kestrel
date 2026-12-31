@@ -523,6 +523,16 @@ def report_posture(store: Store, settings: Settings, agent_id: str, body: dict) 
             suspicious = exe.startswith(("/tmp/", "/dev/shm/", "/var/tmp/", "/run/user/")) or (
                 kind == "port" and not exe and not comm
             )
+            port_no = 0
+            try:
+                port_no = int(detail.get("port") or 0)
+            except (TypeError, ValueError):
+                pass
+            # Short-lived local helper sockets in the ephemeral range (node, editors,
+            # language runtimes) change constantly. They stay in the stored baseline
+            # but do not raise an alert unless their executable is suspicious.
+            if kind == "port" and 32768 <= port_no <= 65535 and not suspicious:
+                continue
             if kind == "port":
                 title = f"New listening port {detail.get('proto', '')} {detail.get('port', '')} opened"
                 if exe or comm:
