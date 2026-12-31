@@ -2,6 +2,10 @@
 
 All notable changes to Alderson Fleet, newest first. The dashboard Changelog page reads this file.
 
+## [0.28.2] - 2026-12-31
+**Summary:** The pre-2027 events partition now carries the category/time index the scoped correlation query needs.
+- Added `events_until_20270101_category_ts_idx`; without it the 20-minute cross-server correlation query fell back to the timestamp index and regex-filtered ~28k rows, taking ~4 s every 30 s on the lab DB.
+
 ## [0.28.1] - 2026-12-31
 **Summary:** Duplicate audit serials inside one batch are collapsed before the set-based audit_events upsert.
 - `report_audit` keeps the last record per audit serial; previously a duplicate serial in one payload made PostgreSQL raise `ON CONFLICT DO UPDATE command cannot affect row a second time` and the whole audit report returned 500.
