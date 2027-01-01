@@ -2,6 +2,10 @@
 
 All notable changes to Alderson Fleet, newest first. The dashboard Changelog page reads this file.
 
+## [0.30.4] - 2027-01-01
+**Summary:** FIM full scans reuse baseline hashes for unchanged files so broad home/opt/srv trees stay cheap.
+- `file_entry` reuses the stored sha256 when size/mtime/mode/uid/gid match; inotify continues to hash changed critical files, periodic broad scans avoid re-reading every unchanged file.
+
 ## [0.30.3] - 2027-01-01
 **Summary:** Agents reload FIM config after the realtime split and broad-tree full scans run every 900s.
 - Migration 017 sets `fim.interval_sec=900` where lower and bumps active agents' config_rev; inotify returns to ~400 critical directories.

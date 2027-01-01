@@ -95,33 +95,44 @@ def hash_file(path: str, max_bytes: int = 5 * 1024 * 1024) -> str | None:
         return None
 
 
-def file_entry(path: str, max_bytes: int = 5 * 1024 * 1024) -> dict | None:
-    """Metadata plus hash; files above max_bytes get sha256 "" and are compared by size+mtime."""
+def file_entry(path: str, max_bytes: int = 5 * 1024 * 1024, old: dict | None = None) -> dict | None:
+    """Metadata plus hash; files above max_bytes get sha256 "" and are compared by size+mtime.
+
+    When the stored baseline matches size/mtime/mode/uid/gid, reuse the old sha256 and
+    skip re-reading unchanged files on broad trees; inotify keeps hashing critical trees.
+    """
     try:
         st = os.stat(path)
     except OSError:
         return None
     if not stat.S_ISREG(st.st_mode):
         return None
-    sha = "" if st.st_size > max_bytes else hash_file(path, max_bytes)
+    mode = oct(stat.S_IMODE(st.st_mode))[2:].zfill(4)
+    if (old and old.get("sha256") is not None and old.get("size") == st.st_size
+            and float(old.get("mtime") or 0) == st.st_mtime and old.get("mode") == mode
+            and old.get("uid") == st.st_uid and old.get("gid") == st.st_gid):
+        sha = old.get("sha256") or ""
+    else:
+        sha = "" if st.st_size > max_bytes else hash_file(path, max_bytes)
     if sha is None:
         return None
     return {
         "path": path,
         "sha256": sha,
         "size": st.st_size,
-        "mode": oct(stat.S_IMODE(st.st_mode))[2:].zfill(4),
+        "mode": mode,
         "uid": st.st_uid,
         "gid": st.st_gid,
         "mtime": st.st_mtime,
     }
 
 
-def iter_files(paths: list[str], exclude: list[str], max_bytes: int):
+def iter_files(paths: list[str], exclude: list[str], max_bytes: int, baseline: dict | None = None):
+    baseline = baseline or {}
     for base in expand_paths(paths):
         if os.path.isfile(base):
             if not is_excluded(base, exclude):
-                entry = file_entry(base, max_bytes)
+                entry = file_entry(base, max_bytes, baseline.get(base))
                 if entry:
                     yield entry
             continue
@@ -133,7 +144,7 @@ def iter_files(paths: list[str], exclude: list[str], max_bytes: int):
                 path = os.path.join(root, name)
                 if is_excluded(path, exclude):
                     continue
-                entry = file_entry(path, max_bytes)
+                entry = file_entry(path, max_bytes, baseline.get(path))
                 if entry:
                     yield entry
 
@@ -154,7 +165,7 @@ def full_scan(spool: Spool, paths: list[str], exclude: list[str], max_bytes: int
     # a config change is not a file change: files entering or leaving the scope are not reported
     scope = json.dumps([paths, exclude])
     old_scope = json.loads(spool.get_state("fim_scope") or scope)
-    for entry in iter_files(paths, exclude, max_bytes):
+    for entry in iter_files(paths, exclude, max_bytes, baseline):
         if first_run:
             # baseline pertama kali: catat semua file, jangan dilaporkan sebagai "created"
             entries.append(entry)
