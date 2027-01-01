@@ -2,6 +2,10 @@
 
 All notable changes to Alderson Fleet, newest first. The dashboard Changelog page reads this file.
 
+## [0.30.8] - 2027-01-01
+**Summary:** Exclude Codex/Claude/Cursor/VS Code plugin and session caches under /home from FIM; they contain tens of thousands of ephemeral plugin files.
+- Migration 020 appends `/home/**/.codex/.tmp`, `.codex/sessions`, `.codex/log`, `.codex/cache`, `.claude/projects`, `.claude/debug`, `.cursor`, `.config/Code*` and related caches; agents reload config.
+
 ## [0.30.7] - 2027-01-01
 **Summary:** Critical FIM trees are hashed; broad `/opt` `/usr/local` `/srv` `/home` `/var/backups` trees use metadata (mtime/size/mode) on periodic scans.
 - `fim.hash_paths` (migration 019) limits SHA-256 to `/etc`, system binaries, cron/SSH keys, web roots and nginx/apache; inotify still hashes changed critical files.
