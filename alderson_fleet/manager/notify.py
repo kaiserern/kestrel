@@ -635,48 +635,47 @@ def _columns(*columns: tuple[str, list[dict]], **extra) -> dict:
             "columns": [{"type": "Column", "width": width, "items": items} for width, items in columns]}
 
 
+def _pair(label: str, value: str) -> dict:
+    """Label left, value right. One pair per line: a Teams card is too narrow for columns of text."""
+    return _columns(("95px", [_rich(label, size="Small", isSubtle=True)]), ("stretch", [_rich(value, weight="Bolder")]), spacing="Small")
+
+def _stage_lines(c: dict) -> tuple[list[tuple[str, str]], str]:
+    """(reached stages, one line for the ones not seen)"""
+    missing = [(label, value) for label, value, lit in c["stages"] if not lit]
+    return ([(label, value) for label, value, lit in c["stages"] if lit],
+            f"{', '.join(label for label, _ in missing)}: {missing[0][1]}" if missing else "")
+
 def build_teams_card(alert: dict, host: str, settings: Settings) -> dict:
     """Adaptive Card payload for a Microsoft Teams Incoming Webhook.
 
-    Slim severity strip, headline, story, number tiles, timeline, then the one question to
-    answer first. The log and the remaining facts stay folded behind a button.
+    Severity strip, headline, time, story, key facts or reached stages, then what to do first.
+    The timeline, the log and the remaining facts stay folded behind a button.
     """
     c = alert_content(alert, host, settings)
     t = TEXT[c["lang"]]
     tiles, hidden = _split_facts(c)
-    strip = [("auto", [_rich(_badge(c), weight="Bolder")])]
-    if any(f["key"] == "when" for f in c["facts"]):
-        strip.append(("stretch", [{**_rich(c["when"], size="Small"), "horizontalAlignment": "Right"}]))
     body: list[dict] = [
-        {"type": "Container", "style": _severity_style(c), "bleed": True, "items": [_columns(*strip)]},
+        {"type": "Container", "style": _severity_style(c), "bleed": True, "items": [_rich(_badge(c), weight="Bolder")]},
         {"type": "TextBlock", "text": _no_md_link(c["title"]), "size": "Large", "weight": "Bolder",
          "wrap": True, "spacing": "Medium"},
     ]
+    if any(f["key"] == "when" for f in c["facts"]):
+        body.append(_rich(c["when"], size="Small", isSubtle=True))
     if c["description"]:
-        body.append(_rich(_clip(c["description"], 900)))
-    if tiles:
-        row = _columns(*(("stretch", [_rich(label, size="Small", isSubtle=True),
-                                      _rich(value, weight="Bolder", size="Large" if c["tiles"] else "Default")])
-                         for label, value in tiles), spacing="Medium")
-        for column in row["columns"]:
-            column["style"] = "emphasis"
-        body.append(row)
+        body.append({**_rich(_clip(c["description"], 900)), "spacing": "Medium"})
+    body += [_pair(label, value) for label, value in tiles]
     if c["stages"]:
-        row = _columns(*(("stretch", [_rich(label, size="Small", isSubtle=not lit),
-                                      _rich(value, size="Small", weight="Bolder" if lit else "Default", isSubtle=not lit)])
-                         for label, value, lit in c["stages"]), spacing="Small")
-        for column, (_label, _value, lit) in zip(row["columns"], c["stages"]):
-            column["style"] = "attention" if lit else "emphasis"
-        body += [_rich(t["stages"], size="Small", weight="Bolder", isSubtle=True), row]
-    if c["timeline"]:
-        body.append(_rich(t["timeline"], size="Small", weight="Bolder", isSubtle=True))
-        body += [_columns(("90px", [_rich(when, size="Small", color="Accent")]),
-                          ("stretch", [_rich(what, server)]), spacing="Small")
-                 for when, server, what in c["timeline"]]
+        reached, missing = _stage_lines(c)
+        body.append({**_rich(t["stages"], size="Small", weight="Bolder", isSubtle=True), "spacing": "Medium"})
+        body += [_rich(value, f"🔴 {label}") for label, value in reached]
+        if missing:
+            body.append(_rich(f"⚪ {missing}", isSubtle=True))
     if c["steps"]:
         body.append({"type": "Container", "style": "accent", "spacing": "Medium", "items": [
             _rich(f"👉 {c['first']}: {c['steps'][0]}", weight="Bolder"), *(_rich(f"• {x}") for x in c["steps"][1:])]})
-    details = [_rich(f["value"], f["label"]) for f in hidden]
+    details = [_rich(t["timeline"], weight="Bolder")] if c["timeline"] else []
+    details += [_rich(what, " · ".join(filter(None, (when, server)))) for when, server, what in c["timeline"]]
+    details += [_rich(f["value"], f["label"]) for f in hidden]
     if c["file_rows"]:
         details += [_rich(t["file"], weight="Bolder")] + [_rich(v, label, mono=True) for label, v in c["file_rows"]]
     elif c["evidence"]:
@@ -690,6 +689,7 @@ def build_teams_card(alert: dict, host: str, settings: Settings) -> dict:
         "type": "AdaptiveCard",
         "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
         "version": "1.4",
+        "msteams": {"width": "Full"},
         "body": body,
     }
     actions = [{"type": "Action.OpenUrl", "title": label, "url": url} for label, url in c["links"]]
@@ -716,25 +716,25 @@ def render_teams_preview_html(alert: dict, host: str, settings: Settings) -> str
     esc = html.escape
     tiles, hidden = _split_facts(c)
     when = esc(c["when"]) if any(f["key"] == "when" for f in c["facts"]) else ""
-    parts = [f'<div class="team-strip {_severity_style(c)}"><b>{esc(_badge(c))}</b><span>{when}</span></div>',
+    parts = [f'<div class="team-strip {_severity_style(c)}"><b>{esc(_badge(c))}</b></div>',
              f'<div class="team-title">{esc(c["title"])}</div>']
+    if when:
+        parts.append(f'<div class="team-when">{when}</div>')
     if c["description"]:
         parts.append(f'<p class="team-desc">{esc(c["description"])}</p>')
     if tiles:
-        parts.append(f'<div class="team-tiles{" big" if c["tiles"] else ""}">' + "".join(
-            f"<div><small>{esc(label)}</small><b>{esc(value)}</b></div>" for label, value in tiles) + "</div>")
+        parts.append('<dl class="team-facts">' + "".join(
+            f"<dt>{esc(label)}</dt><dd><b>{esc(value)}</b></dd>" for label, value in tiles) + "</dl>")
     if c["stages"]:
+        reached, missing = _stage_lines(c)
         parts.append(f'<div class="team-label">{esc(t["stages"])}</div><div class="team-stages">' + "".join(
-            f'<div class="{"on" if lit else ""}"><small>{esc(label)}</small><b>{esc(value)}</b></div>'
-            for label, value, lit in c["stages"]) + "</div>")
-    if c["timeline"]:
-        parts.append(f'<div class="team-label">{esc(t["timeline"])}</div><dl class="team-facts">' + "".join(
-            f"<dt>{esc(clock)}</dt><dd>{f'<b>{esc(server)}:</b> ' if server else ''}{esc(what)}</dd>"
-            for clock, server, what in c["timeline"]) + "</dl>")
+            f"<div>🔴 <b>{esc(label)}:</b> {esc(value)}</div>" for label, value in reached)
+            + (f"<small>⚪ {esc(missing)}</small>" if missing else "") + "</div>")
     if c["steps"]:
         parts.append(f'<div class="team-first"><b>👉 {esc(c["first"])}: {esc(c["steps"][0])}</b>'
                      '<ul class="team-steps">' + "".join(f"<li>{esc(x)}</li>" for x in c["steps"][1:]) + "</ul></div>")
-    rows = [(f["label"], f["value"]) for f in hidden] + list(c["file_rows"])
+    rows = [(" · ".join(filter(None, (clock, server))), what) for clock, server, what in c["timeline"]]
+    rows += [(f["label"], f["value"]) for f in hidden] + list(c["file_rows"])
     evidence = "" if c["file_rows"] else c["evidence"]
     if rows or evidence:
         parts.append(f'<details class="team-details"><summary>{esc(t["details"])}</summary><dl class="team-facts">'

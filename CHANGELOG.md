@@ -2,6 +2,12 @@
 
 All notable changes to Kestrel (formerly Alderson Fleet), newest first. The dashboard Changelog page reads this file.
 
+## [0.33.1] - 2027-01-02
+**Summary:** The Teams card is readable again: shorter, and one fact per line.
+- The five attack stages and the facts are lines instead of narrow columns, and stages that were not seen share one line.
+- The time has its own line under the title, and the card uses the full width of the channel.
+- The timeline moved behind "Show log and details", next to the log. The preview in Settings shows the same layout.
+
 ## [0.33.0] - 2027-01-02
 **Summary:** The agent and the rules now cover service crashes, containers, databases, mail, DNS, VPN and root commands that were missed before.
 - Root commands: auditd writes arguments in quotes or hex, so most command rules never matched them. They are now decoded first, and the alert shows the readable command.

@@ -42,8 +42,10 @@ def test_teams_card_shape():
     card = att["content"]
     assert card["type"] == "AdaptiveCard"
     assert "HIGH" in str(card["body"][0])
-    tiles = next(b for b in card["body"] if b["type"] == "ColumnSet")["columns"]
-    shown = {t["items"][0]["inlines"][0]["text"]: t["items"][1]["inlines"][0]["text"] for t in tiles}
+    # one label and one value per line: more columns than that are unreadable in Teams
+    rows = [[col["items"][0]["inlines"][0]["text"] for col in b["columns"]] for b in card["body"] if b["type"] == "ColumnSet"]
+    assert all(len(row) == 2 for row in rows)
+    shown = dict(rows)
     assert shown["Server"] == "vm-office-01" and shown["Category"] == "File integrity"
     details = next(b for b in card["body"] if b.get("id") == "details")
     assert details["isVisible"] is False and "#7" in str(details)

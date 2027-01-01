@@ -121,6 +121,9 @@ def test_attack_story_cards_and_page(store, settings, monkeypatch):
     url = f"/incidents/{new['incident_id']}"
     card = json.dumps(notify.build_teams_card(new, "vm-1", replace(st, dashboard_url="http://kestrel.example")))
     assert "Open incident" in card and url in card and "Do this first" in card
+    body = notify.build_teams_card(new, "vm-1", st)["attachments"][0]["content"]["body"]
+    assert "ColumnSet" not in {b["type"] for b in body} and "Data going out: not seen" in str(body)
+    assert "12 failed logins" in str(next(b for b in body if b.get("id") == "details"))  # timeline is folded
 
     _record(store, st, agent="a2")  # reaches another server: a short update
     _due(store)
