@@ -51,7 +51,7 @@ DEFAULT_GROUP_CONFIG = {
             "/home/**/.local/share/code", "/home/**/.next", "/home/**/dist", "/home/**/build",
             "/home/**/coverage", "/home/**/out", "/home/**/.turbo", "/home/**/.parcel-cache",
             "/home/**/target", "/home/**/releases", "/home/**/.local/state/*/releases",
-            "/home/**/.local/state/9router-orchestrator", "/home/**/migrated-sg/home/.local/state",
+            "/home/**/.local/state/9router-orchestrator", "/home/**/migrated-sg",
         ],
         "interval_sec": 900,
         "realtime": True,

@@ -2,6 +2,10 @@
 
 All notable changes to Alderson Fleet, newest first. The dashboard Changelog page reads this file.
 
+## [0.30.11] - 2027-01-01
+**Summary:** Exclude the `/home/**/migrated-sg` duplicate home snapshot from FIM; it is a copy of another host's home and dominates full-scan time.
+- Migration 022 appends `/home/**/migrated-sg`, agents reload config.
+
 ## [0.30.10] - 2027-01-01
 **Summary:** Do not queue raw audit records for network syscalls into the generic event pipeline.
 - `AuditCollector.poll_with_raw` drops raw lines for serials reported as structured network events (`alderson_net` connect/bind/listen); they still populate `network_events`, but no longer swamp `events` and detection workers.
