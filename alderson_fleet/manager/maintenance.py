@@ -150,9 +150,9 @@ def run_retention(store: Store, settings: Settings) -> dict:
 
 
 DISK_TEXT = {
-    "en": "Alderson Fleet · disk {pct}% full\n{site}: {free:.1f} GB free of {total:.0f} GB on the manager disk.\n"
+    "en": "HostKestrel · disk {pct}% full\n{site}: {free:.1f} GB free of {total:.0f} GB on the manager disk.\n"
           "No logs are deleted automatically. Add storage or move old backups before it runs out.",
-    "id": "Alderson Fleet · disk terisi {pct}%\n{site}: sisa {free:.1f} GB dari {total:.0f} GB di disk manager.\n"
+    "id": "HostKestrel · disk terisi {pct}%\n{site}: sisa {free:.1f} GB dari {total:.0f} GB di disk manager.\n"
           "Log gak dihapus otomatis. Tambah storage atau pindahin backup lama sebelum penuh.",
 }
 
@@ -309,7 +309,7 @@ def restore_drill(settings: Settings, dump_path: str | None = None) -> dict:
 
 DIGEST = {
     "en": {
-        "title": "Alderson Fleet · daily digest",
+        "title": "HostKestrel · daily digest",
         "servers": "Servers reporting in: {online} of {total}",
         "alerts": "Alerts in the last 24 hours: {alerts} ({critical} critical, {high} high)",
         "cases": "Open cases waiting for a decision: {n}",
@@ -321,7 +321,7 @@ DIGEST = {
         "retention": "Keeping events for {days} days.",
     },
     "id": {
-        "title": "Alderson Fleet · ringkasan harian",
+        "title": "HostKestrel · ringkasan harian",
         "servers": "Server aktif: {online} dari {total}",
         "alerts": "Alert 24 jam terakhir: {alerts} ({critical} kritis, {high} tinggi)",
         "cases": "Kasus terbuka yang nunggu keputusan: {n}",

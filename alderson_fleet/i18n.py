@@ -25,7 +25,7 @@ def normalize_lang(value, fallback: str = DEFAULT_LANG) -> str:
 # Direct page/alert phrases. Prefer whole text nodes or complete sentences.
 UI_ID: dict[str, str] = {
     # shell, navigation, common labels
-    "Alderson Fleet": "Alderson Fleet",
+    "HostKestrel": "HostKestrel",
     "Security Ops · Read-only": "Security Ops · Read-only",
     "Overview": "Ringkasan",
     "Operations": "Operasi",
@@ -58,20 +58,20 @@ UI_ID: dict[str, str] = {
     "Search alerts: IP, host, title...": "Cari alert: IP, host, judul...",
     "Main": "Navigasi utama",
     "Current site": "Site sekarang",
-    "Alderson Fleet home": "Beranda Alderson Fleet",
+    "HostKestrel home": "Beranda HostKestrel",
 
     # login
     "Sign in": "Masuk",
     "Password": "Password",
     "Username": "Username",
-    "Sign in · Alderson Fleet": "Masuk · Alderson Fleet",
+    "Sign in · HostKestrel": "Masuk · HostKestrel",
     "Sign in to see what needs attention on your servers, and to show auditors the work is done.": "Masuk buat lihat apa yang perlu diurus di server kamu, sekalian jadi bukti buat auditor.",
     "Every sign-in is written to the audit log. Passwords need at least 12 characters with letters and numbers.": "Semua login dicatat di log audit. Password minimal 12 karakter, campur huruf dan angka.",
     "That username and password do not match. Try again.": "Username atau password-nya salah. Coba lagi.",
     "Your sign-in page expired. Reload and try again.": "Halaman login-nya sudah expired. Refresh lalu coba lagi.",
 
     # fleet / command center
-    "Command Center · Alderson Fleet": "Command Center · Alderson Fleet",
+    "Command Center · HostKestrel": "Command Center · HostKestrel",
     "Alerts, server activity and audit readiness across your fleet. One console for what happened, what needs a decision and what to check next.": "Alert, aktivitas server, dan kesiapan audit di satu tempat. Kelihatan apa yang terjadi, apa yang perlu diputuskan, dan apa yang dicek berikutnya.",
     "Deploy a server": "Tambah server",
     "Alerts waiting": "Alert belum dicek",
@@ -119,7 +119,7 @@ UI_ID: dict[str, str] = {
     "Fleet readiness": "Kesiapan fleet",
 
     # alerts list + alert detail
-    "Alerts · Alderson Fleet": "Alert · Alderson Fleet",
+    "Alerts · HostKestrel": "Alert · HostKestrel",
     "Alerts list": "Daftar alert",
     "Alert filters": "Filter alert",
     "Filter alerts": "Filter alert",
@@ -181,7 +181,7 @@ UI_ID: dict[str, str] = {
     "No other log lines stored for this target in that window.": "Nggak ada log lain buat target ini di rentang waktu itu.",
 
     # cases
-    "Cases · Alderson Fleet": "Kasus · Alderson Fleet",
+    "Cases · HostKestrel": "Kasus · HostKestrel",
     "Cases group alerts from the same server, category and target. Open a case to read the evidence and team notes.": "Alert dengan server, kategori, dan target yang sama dijadiin satu kasus. Buka kasusnya buat lihat bukti dan catatan tim.",
     "Open": "Terbuka",
     "Resolved": "Selesai",
@@ -191,7 +191,7 @@ UI_ID: dict[str, str] = {
     "Case filter": "Filter kasus",
 
     # compliance
-    "Compliance · Alderson Fleet": "Compliance · Alderson Fleet",
+    "Compliance · HostKestrel": "Compliance · HostKestrel",
     "Compliance summary": "Ringkasan compliance",
     "Compliance filters": "Filter compliance",
     "Compliance posture report": "Laporan kondisi compliance",
@@ -243,7 +243,7 @@ UI_ID: dict[str, str] = {
     "report:": "laporan:",
 
     # settings / automation / channels / AI
-    "Settings · Alderson Fleet": "Pengaturan · Alderson Fleet",
+    "Settings · HostKestrel": "Pengaturan · HostKestrel",
     "Add servers, invite people, tune what each group checks, and decide how long data stays.": "Tambah server, tambah user, atur apa yang dicek tiap grup, dan tentukan data disimpan berapa lama.",
     "Connect a server": "Hubungkan server",
     "Create a one-time token, then run the installer on the VM. The server shows up under “Agents” within a minute. The installer only adds its own service — it does not restart or touch anything else on the machine.": "Buat token sekali pakai, lalu jalankan installer di VM. Server-nya muncul di menu “Server” dalam satu menit. Installer cuma nambah service-nya sendiri, nggak restart atau ngubah yang lain.",
@@ -353,7 +353,7 @@ UI_ID: dict[str, str] = {
     "Group": "Grup",
 
     # agents / host
-    "Agents · Alderson Fleet": "Server · Alderson Fleet",
+    "Agents · HostKestrel": "Server · HostKestrel",
     "Agents": "Server",
     "Managed agents": "Server yang dipantau",
     "No servers yet.": "Belum ada server.",
@@ -414,7 +414,7 @@ UI_ID: dict[str, str] = {
     "Activity": "Aktivitas",
 
     # audit / changelog / misc status words
-    "Audit log · Alderson Fleet": "Log audit · Alderson Fleet",
+    "Audit log · HostKestrel": "Log audit · HostKestrel",
     "Who did what: sign-ins, configuration changes, alert and case decisions, temporary blocks and backups. Append-only, kept for": "Siapa ngapain aja: login, ubah konfigurasi, keputusan alert dan kasus, blokir sementara, dan backup. Catatannya nggak bisa diedit, disimpan selama",
     "Audit entries": "Catatan audit",
     "Who": "Siapa",
@@ -425,7 +425,7 @@ UI_ID: dict[str, str] = {
     "To": "Ke",
     "No audit entries match.": "Nggak ada catatan audit yang cocok.",
     "search action, actor or object": "cari aksi, user, atau objek",
-    "Changelog · Alderson Fleet": "Riwayat perubahan · Alderson Fleet",
+    "Changelog · HostKestrel": "Riwayat perubahan · HostKestrel",
     "Release history": "Riwayat rilis",
     "Every release from the first public version to now, newest first. Each entry lists what changed in plain language.": "Semua rilis dari versi pertama sampai sekarang, yang terbaru di atas. Isinya apa aja yang berubah, pakai bahasa biasa.",
     "Changelog file is empty.": "File riwayat perubahan kosong.",
@@ -620,8 +620,8 @@ REGEX_ID: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"^(\d+) alerts? · opened (.+)$"), lambda m: f"{m.group(1)} alert · dibuka {m.group(2)}"),
     (re.compile(r"^(\d+) alert[s]? · opened"), lambda m: f"{m.group(1)} alert · dibuka"),
     (re.compile(r"^(\d+) critical · (\d+) high · (\d+) medium · (\d+) low$"), lambda m: f"{m.group(1)} kritis · {m.group(2)} tinggi · {m.group(3)} sedang · {m.group(4)} rendah"),
-    (re.compile(r"^(\d+) reporting · (\d+) silent · (\d+) total\. Each row is one Linux server running the Alderson Fleet agent\.$"),
-     lambda m: f"{m.group(1)} aktif · {m.group(2)} nggak ada kabar · {m.group(3)} total. Satu baris = satu server Linux yang dipasang agen Alderson Fleet."),
+    (re.compile(r"^(\d+) reporting · (\d+) silent · (\d+) total\. Each row is one Linux server running the Kestrel agent\.$"),
+     lambda m: f"{m.group(1)} aktif · {m.group(2)} nggak ada kabar · {m.group(3)} total. Satu baris = satu server Linux yang dipasang agen Kestrel."),
     (re.compile(r"^latest alert (.+)$"), lambda m: f"alert terbaru {translate_text(m.group(1), 'id')}"),
     (re.compile(r"^Run #(\d+)$"), lambda m: f"Proses #{m.group(1)}"),
     (re.compile(r"^(\d+) alert[s]?$"), lambda m: f"{m.group(1)} alert"),
@@ -672,9 +672,9 @@ REGEX_ID: list[tuple[re.Pattern[str], str]] = [
      lambda m: "Mendeteksi login SSH root yang berhasil pakai password." + m.group(1)),
     (re.compile(r"^The log line matched a rule from the Wazuh ruleset\. The same line always gives the same result\.$"),
      lambda m: "Baris log ini cocok sama aturan dari Wazuh. Baris yang sama hasilnya pasti sama."),
-    (re.compile(r"^The log line matched a rule that ships with Alderson Fleet\. The same line always gives the same result\.$"),
-     lambda m: "Baris log ini cocok sama aturan bawaan Alderson Fleet. Baris yang sama hasilnya pasti sama."),
-    (re.compile(r"^(.+) · Alderson Fleet$"), lambda m: f"{translate_text(m.group(1), 'id')} · Alderson Fleet"),
+    (re.compile(r"^The log line matched a rule that ships with HostKestrel\. The same line always gives the same result\.$"),
+     lambda m: "Baris log ini cocok sama aturan bawaan HostKestrel. Baris yang sama hasilnya pasti sama."),
+    (re.compile(r"^(.+) · HostKestrel$"), lambda m: f"{translate_text(m.group(1), 'id')} · HostKestrel"),
 ]
 
 PHRASE_ID = {
@@ -704,7 +704,7 @@ PATTERNS_ID = [
     (re.compile(r"\bWhy this fired\b"), "Kenapa alert ini muncul"),
     (re.compile(r"\bEvidence line\b"), "Baris bukti"),
     (re.compile(r"\bRaised by\b"), "Sumber"),
-    (re.compile(r"\bOpen alert in Alderson Fleet\b"), "Buka alert di Alderson Fleet"),
+    (re.compile(r"\bOpen alert in HostKestrel\b"), "Buka alert di HostKestrel"),
     (re.compile(r"\bWHAT HAPPENED\b"), "APA YANG TERJADI"),
     (re.compile(r"\bWHAT TO CHECK\b"), "YANG PERLU DICEK"),
     (re.compile(r"\bEVIDENCE\b"), "BUKTI"),
@@ -808,9 +808,9 @@ UI_ID.update({
     "All categories": "Semua kategori", "All servers": "Semua server", "Any category": "Semua kategori",
     "Any server": "Semua server", "Any severity": "Semua tingkat", "Any status": "Semua status",
     "in this view": "di tampilan ini", "newest first": "terbaru di atas",
-    "Open alert in Alderson Fleet": "Buka alert di Alderson Fleet",
-    "Open Alderson Fleet": "Buka Alderson Fleet",
-    "Alderson Fleet digest": "Ringkasan Alderson Fleet",
+    "Open alert in HostKestrel": "Buka alert di HostKestrel",
+    "Open HostKestrel": "Buka HostKestrel",
+    "HostKestrel digest": "Ringkasan HostKestrel",
     "Alert categories": "Kategori alert",
     "Alert filters": "Filter alert",
     "Alerts list": "Daftar alert",
@@ -857,7 +857,7 @@ UI_ID.update({
     "If it is expected, mark it as “Not a threat”. If not, acknowledge it and write down what you find in the case.": "Kalau memang wajar, pilih “Bukan ancaman”. Kalau nggak, pilih “Tandai ditangani” dan tulis temuannya di kasus.",
     "The Alderson model, a small classifier, judged this log line suspicious. It reads text patterns and cannot confirm an attack. False alarms on server logs are common, so read the evidence first.": "Model Alderson menilai baris log ini mencurigakan. Dia cuma baca pola teks, jadi belum tentu serangan. Alarm palsu di log server lumayan sering, jadi baca buktinya dulu.",
     "The log line matched a rule from the Wazuh ruleset. The same line always gives the same result.": "Baris log ini cocok sama aturan dari Wazuh. Baris yang sama hasilnya pasti sama.",
-    "The log line matched a rule that ships with Alderson Fleet. The same line always gives the same result.": "Baris log ini cocok sama aturan bawaan Alderson Fleet. Baris yang sama hasilnya pasti sama.",
+    "The log line matched a rule that ships with HostKestrel. The same line always gives the same result.": "Baris log ini cocok sama aturan bawaan HostKestrel. Baris yang sama hasilnya pasti sama.",
     "The log line contains an address, domain or hash from the known-bad list.": "Di baris log ini ada alamat, domain, atau hash yang masuk daftar berbahaya.",
     "Several events that look harmless alone happened close together and form a known attack sequence.": "Ada beberapa event yang kalau sendirian kelihatan biasa, tapi terjadi berdekatan dan polanya mirip serangan.",
     "The agent compared a watched file with its last known state and found a difference.": "Agen bandingin file ini sama kondisi terakhirnya, dan ternyata beda.",
@@ -935,7 +935,7 @@ REGEX_ID.extend([
 
 UI_ID.update({
     "Known vulnerable package findings": "Temuan paket rentan",
-    "Alderson Fleet alerts": "Alert Alderson Fleet",
+    "HostKestrel alerts": "Alert HostKestrel",
     "Every manager that points at this database registers here. One manager holds the scheduler lease (leader) and runs the daily digest and retention jobs; the others serve agents and the dashboard, and take over when the leader stops reporting for": "Semua manager yang pakai database ini muncul di sini. Satu jadi leader dan menjalankan ringkasan harian serta bersih-bersih data; sisanya melayani agen dan dashboard, lalu gantiin kalau leader nggak ada kabar selama",
     "Use All categories to include every category, including future ones. Uncheck it to choose specific categories; at least one is required.": "Centang Semua kategori kalau mau semuanya, termasuk kategori baru nanti. Hapus centangnya kalau mau pilih sendiri, minimal satu.",
     "Hostname or agent id": "Nama host atau ID agen",
@@ -1090,7 +1090,7 @@ REGEX_ID.extend([
 
 # IP forensics and one message per incident
 UI_ID.update({
-    "IP Forensics": "Forensik IP", "IP Forensics · Alderson Fleet": "Forensik IP · Alderson Fleet",
+    "IP Forensics": "Forensik IP", "IP Forensics · HostKestrel": "Forensik IP · HostKestrel",
     "Type an IP address to see which servers it reached, when, and what it did there, from the logs of every agent.": "Ketik IP-nya buat lihat dia udah ke server mana aja, kapan, dan ngapain di sana, dari log semua agent.",
     "All stored logs": "Semua log yang tersimpan", "Last 24 hours": "24 jam terakhir", "Last 7 days": "7 hari terakhir",
     "Last 30 days": "30 hari terakhir", "Last 90 days": "90 hari terakhir",
@@ -1159,7 +1159,7 @@ UI_ID.update({
 })
 
 UI_ID.update({
-    "Log search": "Cari log", "Log search · Alderson Fleet": "Cari log · Alderson Fleet",
+    "Log search": "Cari log", "Log search · HostKestrel": "Cari log · HostKestrel",
     "Search the original log lines of every server, including archived ones.": "Cari baris log asli dari semua server, termasuk yang sudah di arsip.",
     "All log types": "Semua jenis log", "Older logs": "Log yang lebih lama", "newest first": "yang terbaru di atas",
     "Every word must be in the line. Use quotes for an exact phrase and * for the rest of a word, like pass*. Days are in WIB.": "Semua kata harus ada di barisnya. Pakai tanda kutip buat frasa persis, dan * buat sambungan kata, misalnya pass*. Tanggalnya pakai WIB.",
@@ -1232,7 +1232,7 @@ ATTR_ID.update({"Action and target": "Tindakan dan target"})
 
 # 0.26: hunts, own rules, period report
 UI_ID.update({
-    "Hunts and rules": "Hunting & rule", "Hunts and rules · Alderson Fleet": "Hunting & rule · Alderson Fleet",
+    "Hunts and rules": "Hunting & rule", "Hunts and rules · HostKestrel": "Hunting & rule · HostKestrel",
     "What the AI analyst looked for by itself, your own detection rules, what the AI costs, and a report for a period.": "Hasil AI nyari sendiri, rule deteksi buatan lu, biaya AI, dan laporan per periode.",
     "AI runs, 30 days": "AI jalan, 30 hari", "Tokens sent": "Token dikirim", "Tokens received": "Token diterima", "Estimated cost": "Perkiraan biaya",
     "Fill in the price per million tokens in the AI settings to see the cost.": "Isi harga per sejuta token di Pengaturan AI biar biayanya kelihatan.",

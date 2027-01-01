@@ -63,7 +63,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
     sidecar = sidecar or Sidecar(urls=settings.sidecar_urls or [settings.sidecar_url], tenant=settings.tenant)
     agent_svc.ensure_default_group(store)
 
-    app = FastAPI(title="Alderson Fleet", version=__version__, docs_url=None, redoc_url=None, openapi_url=None)
+    app = FastAPI(title="HostKestrel", version=__version__, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.settings = settings
     app.state.store = store
     app.state.sidecar = sidecar
@@ -915,7 +915,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
         lang = request_language(request)
         rows = report_svc.alert_export_rows(_alert_export_rows(status, severity, category, agent, q, lang))
         tpl = report_svc.resolve_template(template, default_title=report_svc.tr("Alert report", lang),
-                                          default_subtitle=report_svc.tr("Alerts from Alderson Fleet", lang),
+                                          default_subtitle=report_svc.tr("Alerts from HostKestrel", lang),
                                           title=title, subtitle=subtitle, prepared_by=prepared_by, footer=footer,
                                           accent=accent, lang=lang)
         server = agent and (store.scalar("SELECT host FROM agents WHERE agent_id = %s", (agent,)) or agent)

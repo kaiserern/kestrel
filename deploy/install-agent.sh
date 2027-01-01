@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Alderson Fleet agent installer (RHEL 9 / Ubuntu 24.04, systemd).
+# Kestrel agent installer (RHEL 9 / Ubuntu 24.04, systemd).
 #
 #   sudo bash deploy/install-agent.sh \
 #        --manager-url https://fleet.office.internal \
@@ -66,7 +66,7 @@ if ! command -v systemctl >/dev/null; then echo "systemd is required" >&2; exit 
 
 # ------------------------------------------------------------------ uninstall
 if [[ "$UNINSTALL" -eq 1 ]]; then
-  echo "Removing the Alderson Fleet agent from this host"
+  echo "Removing the Kestrel agent from this host"
   systemctl disable --now "$UNIT" >/dev/null 2>&1 || true
   rm -f "/etc/systemd/system/$UNIT"
   systemctl daemon-reload
@@ -93,7 +93,7 @@ fi
 
 say() { printf '%s\n' "$*"; }
 
-say "Alderson Fleet agent installer"
+say "Kestrel agent installer"
 say "  manager : $MANAGER_URL"
 say "  host    : $HOSTNAME_ARG"
 say ""

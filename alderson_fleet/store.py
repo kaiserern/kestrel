@@ -1,4 +1,4 @@
-"""PostgreSQL store for Alderson Fleet (manager side).
+"""PostgreSQL store for HostKestrel (manager side).
 
 One pool per process; helpers return dictionaries. The agent never imports this
 module (it keeps its own SQLite spool).

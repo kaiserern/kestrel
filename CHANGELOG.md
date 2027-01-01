@@ -1,6 +1,12 @@
 # Changelog
 
-All notable changes to Alderson Fleet, newest first. The dashboard Changelog page reads this file.
+All notable changes to Kestrel (formerly Alderson Fleet), newest first. The dashboard Changelog page reads this file.
+
+## [0.31.0] - 2027-01-02
+**Summary:** New name and logo: the tool and agent are now Kestrel, the manager and dashboard are HostKestrel.
+- Dashboard, sign-in page, Telegram, Teams, e-mail and reports show the new name. E-mail subjects now start with `[HostKestrel]`, so update any mailbox filter on the old name.
+- New kestrel logo in the sidebar and on the sign-in page, and a browser tab icon. Layout, colours and fonts are unchanged.
+- Package, service, folder and `ALDFLEET_` setting names are unchanged, so agents do not need to be reinstalled.
 
 ## [0.30.17] - 2027-01-02
 **Summary:** Audit records are complete and kept for a year, fewer false alerts, and the IoC feed, syslog and Rust detection work in Docker.

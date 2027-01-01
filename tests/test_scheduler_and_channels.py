@@ -42,7 +42,7 @@ def test_email_format_and_send(monkeypatch):
         "agent_id": "vm-office-01-abc", "case_id": 3,
     }
     subject, body = notify.format_alert_email(alert, "vm-office-01", st)
-    assert subject.startswith("[Alderson Fleet] High · Root signed in over SSH")
+    assert subject.startswith("[HostKestrel] High · Root signed in over SSH")
     assert "vm-office-01" in subject
     assert "HIGH ALERT · Root signed in over SSH from 198.51.100.7 on vm-office-01" in body
     assert "What happened:" in body or "What to check:" in body

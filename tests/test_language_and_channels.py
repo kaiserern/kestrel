@@ -70,7 +70,7 @@ def test_channels_form_saves_teams_env_fields_and_payload(store, settings):
     assert active.teams_default_conversation_id == "19:abc@thread.tacv2"
     payload = notify.build_teams_card(notify.sample_alert(), "web-gateway-01", active)
     assert payload["conversationId"] == "19:abc@thread.tacv2"
-    digest = notify.build_digest_teams_card("Alderson Fleet digest\nstatus", active)
+    digest = notify.build_digest_teams_card("HostKestrel digest\nstatus", active)
     assert digest["conversationId"] == "19:abc@thread.tacv2"
     # invalid conversation id (whitespace) is rejected and old value kept
     bad = dict(form, teams_default_conversation_id="bad value")

@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Audit log · Alderson Fleet{% endblock %}
+{% block title %}Audit log · HostKestrel{% endblock %}
 {% block module %}Audit log{% endblock %}
 {% block heading %}Audit log{% endblock %}
 {% block note %}<p class="note">Who did what: sign-ins, configuration changes, alert and case decisions, temporary blocks and backups. Append-only, kept for {{ settings.audit_retention_days | default('365') }} days.</p>{% endblock %}

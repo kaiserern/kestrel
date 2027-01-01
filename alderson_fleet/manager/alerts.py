@@ -35,7 +35,7 @@ ORIGIN_WHY = {
     "Alderson model": "The Alderson model, a small classifier, judged this log line suspicious. It reads text patterns "
                       "and cannot confirm an attack. False alarms on server logs are common, so read the evidence first.",
     "Wazuh CTI ruleset": "The log line matched a rule from the Wazuh ruleset. The same line always gives the same result.",
-    "Built-in rule": "The log line matched a rule that ships with Alderson Fleet. The same line always gives the same result.",
+    "Built-in rule": "The log line matched a rule that ships with HostKestrel. The same line always gives the same result.",
     "Threat intel IoC match": "The log line contains an address, domain or hash from the known-bad list.",
     "Correlation rule": "Several events that look harmless alone happened close together and form a known attack sequence.",
     "Availability monitor": "This alert is raised by the scheduled availability check, not by a log line.",

@@ -1,8 +1,10 @@
 <p align="center">
-  <img src="docs/assets/hero.svg" alt="Alderson Fleet: agents on each server report to one manager on your own network" width="100%">
+  <img src="docs/assets/hero.svg" alt="Kestrel: agents on each server report to one manager on your own network" width="100%">
 </p>
 
-# Alderson Fleet
+# Kestrel
+
+**Kestrel** is the tool and the agent on each server; **HostKestrel** is its manager and dashboard. Package, service and setting names still use `alderson-fleet` and `ALDFLEET_`.
 
 One small manager and a lightweight agent on every Linux server. It watches the files that matter, runs CIS-style configuration checks per OS, finds known-vulnerable packages, collects security logs, scores them with an ML sidecar plus a small YAML ruleset, sends alerts to **Telegram**, **Microsoft Teams** and **e-mail**, and keeps the audit evidence for **PCI DSS, ISO/IEC 27001, GDPR, HIPAA, NIST SP 800-53 and SOC 2** — on your own network.
 
@@ -12,7 +14,7 @@ No cloud account. No inbound port on the agent. No JVM, no Elasticsearch, no 8 G
 
 ## What you get
 
-| Job | How Alderson Fleet does it |
+| Job | How Kestrel does it |
 |---|---|
 | **File integrity (FIM)** | sha256 baseline of `/etc`, `/usr/bin`, `/usr/sbin`, `/root/.ssh`, `/var/spool/cron`; inotify watch for real-time changes plus a periodic full scan |
 | **Configuration checks (SCA)** | YAML policies per OS — `rhel9-cis-l1` (65 checks) and `ubuntu24-cis-l1` (59 checks), selected by host OS with `sca.policy: auto`; per-check evidence, severity, framework mapping, 4-state result `pass / fail / not_verified / not_applicable` |
@@ -182,7 +184,7 @@ Install the manager the same way on a second host against the **same** `ALDFLEET
 
 ## How it compares to Wazuh
 
-| | Alderson Fleet | Wazuh 5.0 |
+| | Kestrel | Wazuh 5.0 |
 |---|---|---|
 | Components | agent + manager (FastAPI, 1 or 2 processes) + PostgreSQL + optional scoring sidecar pool | agent + manager + indexer + dashboard + content feeds |
 | Manager footprint | 2 vCPU / 4 GB / 40 GB (+ ~450 MB per sidecar worker) | 4 core / 8 GB / ~8 GB disk baseline, plus indexer storage |
@@ -196,7 +198,7 @@ Install the manager the same way on a second host against the **same** `ALDFLEET
 | Install | one shell script per host | package + manager stack (wazuh-indexer, wazuh-manager, wazuh-dashboard) |
 | Licence | Apache-2.0 | GPLv2 / AGPLv3 components |
 
-Full comparison, including what Alderson Fleet does **not** do yet: [docs/wazuh-vs-alderson.md](docs/wazuh-vs-alderson.md).
+Full comparison, including what Kestrel does **not** do yet: [docs/wazuh-vs-alderson.md](docs/wazuh-vs-alderson.md).
 
 ---
 

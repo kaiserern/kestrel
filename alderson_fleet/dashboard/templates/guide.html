@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}{{ 'Panduan · Alderson Fleet' if lang == 'id' else 'Guide · Alderson Fleet' }}{% endblock %}
+{% block title %}{{ 'Panduan · HostKestrel' if lang == 'id' else 'Guide · HostKestrel' }}{% endblock %}
 {% block module %}{{ 'Panduan' if lang == 'id' else 'Guide' }}{% endblock %}
 {% block heading %}{{ 'Panduan' if lang == 'id' else 'Guide' }}{% endblock %}
 {% block note %}<p class="page-sub">{{ 'Cara singkat pasang channel alert, baca alert, export laporan, dan ganti bahasa.' if lang == 'id' else 'Short steps for setting up alert channels, reading alerts, exporting reports, and switching language.' }}</p>{% endblock %}
@@ -72,7 +72,7 @@
   <ol class="guide-steps">
     <li><b>Copy the webhook URL.</b> From the Teams Workflow/incoming webhook or the team environment file, copy the value of <code>TEAMS_WEBHOOK_URL</code> (the part after <code>=</code>, usually starting with <code>https://</code>).</li>
     <li><b>Fill the URL.</b> Open <a href="/settings#automation">Settings → Automation and alerts</a> → channel section and paste it into the <code>TEAMS_WEBHOOK_URL</code> field.</li>
-    <li><b>Fill the conversation ID.</b> Copy the value of <code>TEAMS_DEFAULT_CONVERSATION_ID</code> into the field with the same name. It is optional for a standard incoming webhook; when set, Alderson Fleet sends it as <code>conversationId</code> in the webhook JSON for gateways that route by conversation. Leave it empty if your Teams gateway does not need it.</li>
+    <li><b>Fill the conversation ID.</b> Copy the value of <code>TEAMS_DEFAULT_CONVERSATION_ID</code> into the field with the same name. It is optional for a standard incoming webhook; when set, HostKestrel sends it as <code>conversationId</code> in the webhook JSON for gateways that route by conversation. Leave it empty if your Teams gateway does not need it.</li>
     <li><b>Dashboard address.</b> Fill <b>Dashboard address</b> with this web URL so the “Open alert” link in each message points to the right page.</li>
     <li><b>Test.</b> Press <b>Save and send a test</b>. The test uses a fixed sample alert and never sends real data.</li>
   </ol>

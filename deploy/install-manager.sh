@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install or update the Alderson Fleet manager on this host (RHEL 9 / Ubuntu 24.04).
+# Install or update the HostKestrel manager on this host (RHEL 9 / Ubuntu 24.04).
 # Run as root:
 #   sudo deploy/install-manager.sh --pg-dsn "postgresql://user:***@127.0.0.1:5432/alderson_fleet" \
 #        --admin-password 'AdminPassword12+' [--sidecar-url http://127.0.0.1:8097] \

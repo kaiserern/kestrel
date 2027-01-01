@@ -1,5 +1,5 @@
 ---
-- name: Alderson Fleet manager (RHEL 9 / Ubuntu 24.04)
+- name: HostKestrel manager (RHEL 9 / Ubuntu 24.04)
   hosts: manager
   become: true
   vars:

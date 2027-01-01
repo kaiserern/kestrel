@@ -159,7 +159,7 @@ def test_report_template_resolution_bounds_custom_text():
     tpl = reporting.resolve_template("custom", default_title="Default", default_subtitle="Default sub",
                                      title="  My   report  ", subtitle="x" * 500, prepared_by="", footer="", accent="not-a-colour")
     assert tpl["title"] == "My report" and len(tpl["subtitle"]) == 320
-    assert tpl["accent"] == reporting.DEFAULT_ACCENT and tpl["prepared_by"] == "Alderson Fleet"
+    assert tpl["accent"] == reporting.DEFAULT_ACCENT and tpl["prepared_by"] == "HostKestrel"
     assert reporting.resolve_template("unknown", default_title="D", default_subtitle="S")["key"] == "audit"
 
 

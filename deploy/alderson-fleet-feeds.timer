@@ -1,5 +1,5 @@
 [Unit]
-Description=Daily Alderson Fleet vulnerability feed refresh (Trivy DB OCI -> feeds)
+Description=Daily Kestrel vulnerability feed refresh (Trivy DB OCI -> feeds)
 
 [Timer]
 OnCalendar=*-*-* 03:40:00 UTC

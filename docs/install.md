@@ -1,4 +1,4 @@
-# Install and operate Alderson Fleet
+# Install and operate Kestrel
 
 Two components: **manager** (FastAPI + PostgreSQL + optional ONNX sidecar) and **agent** (one per server). The manager can run as a single process or as a pair sharing one PostgreSQL database behind a load balancer (see §2.3). Keep the manager off the public internet except through a TLS reverse proxy.
 

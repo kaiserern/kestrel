@@ -1,6 +1,6 @@
 # Vulnerability scanner
 
-Alderson Fleet can use its own scanner for OS package vulnerabilities instead of
+Kestrel can use its own scanner for OS package vulnerabilities instead of
 running Trivy on every agent. The scanner is a small Rust binary
 (`alderson-vuln`) that matches the host's installed OS packages against a
 compact per-distro feed. It produces the same findings as `trivy rootfs`

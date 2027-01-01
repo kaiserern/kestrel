@@ -1,18 +1,18 @@
-# Alderson Fleet vs Wazuh — detailed comparison (0.8.1)
+# Kestrel vs Wazuh — detailed comparison (0.8.1)
 
 Reference line: **Wazuh 5.0.0** (documented product behaviour and the lab stack
-run on 29 December 2026); Wazuh 4.x is noted where it matters. Alderson Fleet
+run on 29 December 2026); Wazuh 4.x is noted where it matters. Kestrel
 state: **0.9.0** (`kaiserern/alderson-fleet`, alert-message customization and live preview; earlier behaviour documented through 0.8.1).
 
 This is written for the person who has to choose a platform for an office of
 20–150 Linux VMs split across sites/providers and explain the choice to an
 auditor. It separates **what was measured in this lab** from **what Wazuh
-documents**, and it lists what Alderson Fleet still does not do.
+documents**, and it lists what Kestrel still does not do.
 
 **Short version.** Wazuh is the larger platform: a big upstream ruleset, broad
 integrations, its own OpenSearch-based indexer and dashboard, Windows/macOS
 agents, cloud and container content, a large community and GPL/AGPL licensing.
-Alderson Fleet is a small, readable watch desk: one FastAPI manager, one
+Kestrel is a small, readable watch desk: one FastAPI manager, one
 PostgreSQL database, a Python agent that opens no inbound port, a small Rust
 scanner with compact per-distro vulnerability feeds, and a plain-language
 dashboard for IT staff. At 0.8.1 it also imports the **Wazuh 5 CTI ruleset in
@@ -27,7 +27,7 @@ far lighter to run and easier to explain.
 
 ## 1. Architecture and footprint
 
-| | **Alderson Fleet 0.8.1** | **Wazuh 5.0** |
+| | **Kestrel 0.8.1** | **Wazuh 5.0** |
 |---|---|---|
 | Components | agent · manager (FastAPI, 1 or 2 processes) · PostgreSQL · optional ONNX scoring sidecar pool · optional feed builder + daily feed-refresh timer | agent · manager · indexer (OpenSearch-based) · dashboard (OpenSearch Dashboards) · CTI content feeds |
 | Agent → manager | HTTPS 443: `POST /v1/ingest`, `/v1/report/*`, `/v1/heartbeat`, feed/scanner manifest endpoints; agent opens no inbound port | HTTPS on 1517 (1514 for 4.x agents) |
@@ -39,7 +39,7 @@ far lighter to run and easier to explain.
 | Dashboard | server-rendered Jinja + one CSS file, no JS build | OpenSearch Dashboards + Wazuh plugin |
 | Deployment units | 1 systemd unit manager + 1 unit agent per host (+ optional sidecar units); Docker Compose stack for the manager plane | several units + indexer + dashboard + content |
 
-**Published minimums.** Alderson Fleet manager: 2 vCPU / 4 GB RAM / 40 GB disk
+**Published minimums.** HostKestrel manager: 2 vCPU / 4 GB RAM / 40 GB disk
 for a small fleet with 365-day retention (+ ~450 MB RSS per scoring sidecar
 worker); agent: 1 vCPU / 512 MB, Python venv with PyYAML, ~40–60 MB RSS idle,
 no listening port. Wazuh 5.0 published minimums: manager 4 cores / 8 GB RAM /
@@ -47,7 +47,7 @@ no listening port. Wazuh 5.0 published minimums: manager 4 cores / 8 GB RAM /
 package. (Re-check Wazuh minimums against the current release before quoting
 to an auditor.)
 
-**What the difference means in practice.** Alderson Fleet has three pieces you
+**What the difference means in practice.** Kestrel has three pieces you
 can read in an afternoon: the agent daemon, the FastAPI app, and the Postgres
 schema. Wazuh is a search cluster with more capability and more services to
 size, upgrade, back up and monitor.
@@ -143,7 +143,7 @@ Two different Wazuh references are often mixed up:
 
 | | Source / date | Rules | Decoders | Other |
 |---|---|---:|---:|---|
-| Alderson Fleet 0.8.1 | this repo | 91 built-in + 635 Wazuh CTI stored; **301 active** | 46 built-in | 2 SCA policies (124 checks); 6 compliance frameworks |
+| Kestrel 0.8.1 | this repo | 91 built-in + 635 Wazuh CTI stored; **301 active** | 46 built-in | 2 SCA policies (124 checks); 6 compliance frameworks |
 | Wazuh 5 CTI snapshot | lab indexer snapshot, 29 Dec 2026 | 635 | 511 | 135 integrations, 31 detectors |
 | Wazuh public ruleset repo v4.2.0 (rev 40200) | `wazuh/wazuh-ruleset`, cloned 27 Dec 2026 | 3,104 | 956 | 133 rule files; 31 SCA files in 9 folders; levels 0:564, 3:503, 5:700, 10:240, 12:157, others 940 |
 
@@ -222,7 +222,7 @@ content changes materially.
 Legend: **Yes** = implemented and exercised in this repo; **Partial** = a
 documented subset or lab-only path; **No** = not present.
 
-| Capability | Alderson Fleet 0.8.1 | Wazuh 5.0 |
+| Capability | Kestrel 0.8.1 | Wazuh 5.0 |
 |---|---|---|
 | Linux agent, no inbound port | **Yes** | **Yes** |
 | Windows / macOS agents | **No** (Linux only) | **Yes** |
@@ -279,7 +279,7 @@ Measured on the 6 vCPU lab VM (`scripts/bench_fleet.py`, isolated DB; details in
 
 ## 6. Install, day-2 operations, evidence
 
-| | **Alderson Fleet** | **Wazuh** |
+| | **Kestrel** | **Wazuh** |
 |---|---|---|
 | Manager install | `install-all.sh` one command (PostgreSQL role/db, sidecar pool, manager, dashboard, optional nginx/TLS, local agent) or Docker Compose for the manager plane; or `install-manager.sh` only | install indexer, manager, dashboard, certificates, then configure |
 | Agent install | one script: preflight, venv, enroll, unit, heartbeat check, optional `--vuln-scanner`; keeps identity on re-run; `--uninstall` cleans up | package install + agent registration with `WAZUH_MANAGER` |
@@ -291,7 +291,7 @@ Measured on the 6 vCPU lab VM (`scripts/bench_fleet.py`, isolated DB; details in
 
 The retention difference matters for audits: PCI DSS 10.5.1 asks for **12
 months of audit-log history with the most recent 3 months immediately
-available**. Alderson Fleet implements a plain day count (default 365) and
+available**. Kestrel implements a plain day count (default 365) and
 reports the gap if lowered; Wazuh's default indexer policy is size-based, so a
 day-count requirement must be added explicitly.
 
@@ -299,7 +299,7 @@ day-count requirement must be added explicitly.
 
 ## 7. Where each is the better fit
 
-**Alderson Fleet is the better fit when:**
+**Kestrel is the better fit when:**
 
 - the fleet is Linux-only or Linux-dominant, 20–150 VMs, and the team is small
   IT/generalist rather than security analysts;
@@ -329,7 +329,7 @@ day-count requirement must be added explicitly.
   cluster operations;
 - you want commercial support and the wider community.
 
-**Honest gaps in Alderson Fleet at 0.8.1:**
+**Honest gaps in Kestrel at 0.8.1:**
 
 1. Linux-only agent; 425 Wazuh rules stored but disabled for missing collectors
    (Windows/cloud/normalized integrations); no Windows/cloud collector path yet.
@@ -355,7 +355,7 @@ day-count requirement must be added explicitly.
 
 ## 8. Running both during a pilot
 
-1. Install Alderson Fleet on a manager host (`install-all.sh`) and enroll 2–3
+1. Install Kestrel on a manager host (`install-all.sh`) and enroll 2–3
    VMs; leave any existing Wazuh agent in place. Both are read-only on hosts by
    default (active response off).
 2. Compare a week of alerts and vulnerability findings: what Wazuh flagged that
@@ -374,9 +374,9 @@ day-count requirement must be added explicitly.
 
 | If this is you... | Pick |
 |---|---|
-| ≤150 Linux VMs, small IT team, PCI DSS/ISO/NIST evidence, light footprint, readable alerts, sites split across providers | **Alderson Fleet** |
+| ≤150 Linux VMs, small IT team, PCI DSS/ISO/NIST evidence, light footprint, readable alerts, sites split across providers | **Kestrel** |
 | Mixed OS, need Windows/cloud collectors, full Wazuh ruleset/community, indexer-scale storage, full API, commercial support | **Wazuh** |
-| Both, staged | Run Wazuh today, pilot Alderson Fleet beside it with the steps above |
+| Both, staged | Run Wazuh today, pilot Kestrel beside it with the steps above |
 
 ---
 

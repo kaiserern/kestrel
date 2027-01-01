@@ -1,4 +1,4 @@
-"""Alderson Fleet: agent-based security telemetry and compliance platform."""
+"""Kestrel: agent-based security telemetry and compliance platform."""
 
 from .version import __version__
 

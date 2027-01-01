@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Sign in · Alderson Fleet</title>
-  <link rel="icon" href="data:,">
+  <title>Sign in · HostKestrel</title>
+  <link rel="icon" type="image/svg+xml" href="/static/logo.svg?v={{ version }}">
   <link rel="stylesheet" href="/static/console.css?v={{ version }}">
 </head>
 <body class="login-body">
@@ -15,7 +15,7 @@
   <main class="login-panel">
     <div class="login-brand">
       <span class="brand-mark" aria-hidden="true"></span>
-      <span class="brand-name">Alderson Fleet</span>
+      <span class="brand-name">HostKestrel</span>
       <p class="login-lead">Sign in to see what needs attention on your servers, and to show auditors the work is done.</p>
     </div>
     {% if error == '1' %}<div class="flash err" role="alert">That username and password do not match. Try again.</div>{% endif %}

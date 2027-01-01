@@ -6,7 +6,7 @@
 - Pinned commits: `122375c1fadacfe6b74031c3559ee00270498e17` (release v3.3.2) and `6988654ff3f67927f0c7efa77c49c161e9126681`
 - Licence: MIT
 
-Alderson Fleet independently implements read-only concepts inspired by this project: category playbooks, condensed analyst skills, an optional case triage assistant with read-only lookups, and overview source/target cards. No Autopilot runtime or active-response/executor code is included.
+Kestrel independently implements read-only concepts inspired by this project: category playbooks, condensed analyst skills, an optional case triage assistant with read-only lookups, and overview source/target cards. No Autopilot runtime or active-response/executor code is included.
 
 MIT Licence notice for the reference project:
 

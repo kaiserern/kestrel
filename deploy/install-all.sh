@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One-command install of the whole Alderson Fleet stack on a fresh host
+# One-command install of the whole Kestrel stack on a fresh host
 # (Ubuntu 24.04 / RHEL 9): PostgreSQL + manager + dashboard + Alderson ONNX
 # scoring sidecar pool (+ optional local agent and nginx reverse proxy).
 #

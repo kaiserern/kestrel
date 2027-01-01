@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Settings · Alderson Fleet{% endblock %}
+{% block title %}Settings · HostKestrel{% endblock %}
 {% block module %}Settings{% endblock %}
 {% block heading %}Settings{% endblock %}
 {% block note %}<p class="note">Add servers, invite people, tune what each group checks, and decide how long data stays.</p>{% endblock %}
@@ -285,13 +285,13 @@
       <div class="pv-panels">
         <div class="pv-panel pv-telegram">
           <div class="tg-shell">
-            <div class="tg-bar"><span class="dot ok" aria-hidden="true"></span><span class="mono">Alderson Fleet alerts</span><span class="pv-meta">bot message</span></div>
+            <div class="tg-bar"><span class="dot ok" aria-hidden="true"></span><span class="mono">HostKestrel alerts</span><span class="pv-meta">bot message</span></div>
             <div class="tg-bubble" data-preview-body="telegram">{{ preview_alert | safe }}</div>
           </div>
         </div>
         <div class="pv-panel pv-teams">
           <div class="teams-shell">
-            <div class="teams-bar"><span class="teams-mark" aria-hidden="true"></span><span>Alderson Fleet</span><span class="pv-meta">incoming webhook card</span></div>
+            <div class="teams-bar"><span class="teams-mark" aria-hidden="true"></span><span>HostKestrel</span><span class="pv-meta">incoming webhook card</span></div>
             <div class="teams-card" data-preview-body="teams">{{ preview_teams | safe }}</div>
           </div>
         </div>

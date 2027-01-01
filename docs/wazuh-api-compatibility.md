@@ -1,8 +1,8 @@
 # Wazuh-compatible API (read-only subset)
 
-Alderson Fleet can serve a second port (`ALDFLEET_WAZUH_API_PORT=55000`, or `--wazuh-port 55000`) with a REST API shaped like the Wazuh API so existing Wazuh API scripts and dashboards can read agents, groups and the manager/cluster view without a rewrite. It is implemented in `alderson_fleet/manager/wazuh_api.py` and runs in the same process as the dashboard.
+Kestrel can serve a second port (`ALDFLEET_WAZUH_API_PORT=55000`, or `--wazuh-port 55000`) with a REST API shaped like the Wazuh API so existing Wazuh API scripts and dashboards can read agents, groups and the manager/cluster view without a rewrite. It is implemented in `alderson_fleet/manager/wazuh_api.py` and runs in the same process as the dashboard.
 
-**It is a subset.** The endpoints listed below exist and return live Alderson Fleet data; anything else (rules, decoders, active response, `syscollector`, vulnerability endpoints, RBAC/run_as) returns 404. See "Not implemented" at the end.
+**It is a subset.** The endpoints listed below exist and return live Kestrel data; anything else (rules, decoders, active response, `syscollector`, vulnerability endpoints, RBAC/run_as) returns 404. See "Not implemented" at the end.
 
 ## Authentication
 
@@ -71,7 +71,7 @@ curl -s -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:55000/agents?status=
 - `select`, `wait_for_complete`, `distinct`, `q` with Wazuh query syntax (only substring search), RBAC/`run_as`.
 - Write operations (agent delete/restart, group assign) — read-only.
 
-Anything that needs a write or a missing endpoint still uses Alderson Fleet's own API (`/v1/*` for agents, dashboard actions, `alderson-fleet` CLI) or the dashboard.
+Anything that needs a write or a missing endpoint still uses Kestrel's own API (`/v1/*` for agents, dashboard actions, `alderson-fleet` CLI) or the dashboard.
 
 ## Verified
 

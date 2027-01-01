@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Case #{{ case.id }} · Alderson Fleet{% endblock %}
+{% block title %}Case #{{ case.id }} · HostKestrel{% endblock %}
 {% block module %}Case #{{ case.id }}{% endblock %}
 {% block heading %}Case #{{ case.id }}{% endblock %}
 {% block note %}<p class="note">{{ case.title }} · <a class="link" href="/hosts/{{ case.agent_id }}">{{ case.agent_id }}</a> · {{ case.alert_count }} alert{{ '' if case.alert_count == 1 else 's' }} · opened {{ case.created_at | ts }}</p>{% endblock %}

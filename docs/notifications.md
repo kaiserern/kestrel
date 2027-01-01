@@ -1,6 +1,6 @@
 # Notifications: Telegram, Microsoft Teams and e-mail
 
-Alderson Fleet pushes two kinds of messages:
+HostKestrel pushes two kinds of messages:
 
 1. **Alerts** — one message per new alert whose severity is at or above `ALDFLEET_NOTIFY_MIN_SEVERITY` (default `HIGH`).
 2. **Daily digest** — a plain summary of the last 24 hours, sent by the manager's own scheduler (Settings → Automation and alerts) or on demand with `alderson-fleet manager digest --send`.
@@ -34,7 +34,7 @@ WHAT TO CHECK
 2. Was there a successful sign-in from the same address?
 3. If not expected: block the address, change the password and check for new accounts or SSH keys.
 
-Open alert in Alderson Fleet
+Open alert in HostKestrel
 ```
 
 Microsoft Teams receives an Adaptive Card with the same fields: a monospace
@@ -42,7 +42,7 @@ Microsoft Teams receives an Adaptive Card with the same fields: a monospace
 label, the title, a FactSet (Server, Category, Target, When, Case, Raised by),
 the `WHAT HAPPENED` section, an emphasis block with the monospace evidence line,
 the numbered `WHAT TO CHECK` list, an optional footer, and one
-`Open alert in Alderson Fleet` action button. E-mail carries the same title as
+`Open alert in HostKestrel` action button. E-mail carries the same title as
 the subject and the same fields as plain text. The daily digest text is
 unchanged and is the body of the digest e-mail.
 

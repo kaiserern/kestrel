@@ -1,4 +1,4 @@
-"""Wazuh-API-compatible endpoint (subset) for Alderson Fleet.
+"""Wazuh-API-compatible endpoint (subset) for HostKestrel.
 
 Existing scripts and dashboards that talk to the Wazuh REST API (JWT from
 ``POST /security/user/authenticate``, then ``GET /agents`` and friends) can be
@@ -147,7 +147,7 @@ _SORT_COLUMNS = {
 
 # --------------------------------------------------------------------------- app
 def create_wazuh_app(settings: Settings, store: Store) -> FastAPI:
-    api = FastAPI(title="Alderson Fleet — Wazuh-compatible API", docs_url=None, redoc_url=None, openapi_url=None)
+    api = FastAPI(title="HostKestrel — Wazuh-compatible API", docs_url=None, redoc_url=None, openapi_url=None)
 
     def auth_user(authorization: str | None) -> dict | None:
         if not authorization or not authorization.lower().startswith("bearer "):
@@ -170,7 +170,7 @@ def create_wazuh_app(settings: Settings, store: Store) -> FastAPI:
     def root():
         return {
             "data": {
-                "title": "Alderson Fleet Wazuh-compatible API",
+                "title": "HostKestrel Wazuh-compatible API",
                 "api_version": "v1",
                 "hostname": socket.gethostname(),
                 "version": __version__,

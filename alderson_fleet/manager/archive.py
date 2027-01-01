@@ -32,9 +32,9 @@ _searches = threading.BoundedSemaphore(2)  # each one uses a full core
 MAX_WAIT_SEC = 3600  # small batches compress badly, so a quiet fleet is archived once an hour
 
 CHECK_TEXT = {
-    "en": "Alderson Fleet · log archive problem\n{site}: the check of {day} found {bad} damaged files and "
+    "en": "HostKestrel · log archive problem\n{site}: the check of {day} found {bad} damaged files and "
           "{missing} missing events. The events are still in the database; details are in the manager log.",
-    "id": "Alderson Fleet · arsip log bermasalah\n{site}: hasil cek {day} nemu {bad} file rusak dan "
+    "id": "HostKestrel · arsip log bermasalah\n{site}: hasil cek {day} nemu {bad} file rusak dan "
           "{missing} event yang kurang. Event-nya masih ada di database; detailnya di log manager.",
 }
 

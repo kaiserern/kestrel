@@ -1,4 +1,4 @@
-"""Optional read-only AI analyst for Alderson Fleet cases.
+"""Optional read-only AI analyst for HostKestrel cases.
 
 The model reads a bounded, redacted evidence packet built by the manager and may
 ask for the few read-only lookups in ``ai_tools``. It has no database credentials,

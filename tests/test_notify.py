@@ -29,7 +29,7 @@ def test_telegram_message_is_human_and_linked():
     assert "<b>Category</b> · File integrity" in text
     assert "<b>Case</b> · #7" in text
     assert "https://fleet.example.internal/alerts/5" in text
-    assert 'Open alert in Alderson Fleet</a>' in text
+    assert 'Open alert in HostKestrel</a>' in text
     assert "parse_mode" not in text
 
 
@@ -118,7 +118,7 @@ def test_alert_preferences_can_hide_each_message_field():
     assert "File integrity: created" in text
     assert "vm-office-01" not in text
     for absent in ("Category", "Target", "When", "Case", "Raised by", "WHAT HAPPENED", "EVIDENCE",
-                   "WHAT TO CHECK", "Open alert in Alderson Fleet"):
+                   "WHAT TO CHECK", "Open alert in HostKestrel"):
         assert absent not in text
     assert "Contact the on-call analyst at ext. 120" in text
 

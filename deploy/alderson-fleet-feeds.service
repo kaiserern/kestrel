@@ -1,5 +1,5 @@
 [Unit]
-Description=Alderson Fleet vulnerability feed refresh
+Description=Kestrel vulnerability feed refresh
 Wants=network-online.target
 After=network-online.target
 

@@ -180,7 +180,7 @@ def cmd_manager(args) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="alderson-fleet", description="Alderson Fleet manager/agent CLI")
+    parser = argparse.ArgumentParser(prog="alderson-fleet", description="Kestrel manager and agent CLI")
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_agent = sub.add_parser("agent", help="agent commands")

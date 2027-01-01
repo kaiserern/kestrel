@@ -1,6 +1,6 @@
 # Detection content: decoders, rules and IoC lists
 
-Alderson Fleet ships a small, readable ruleset in plain YAML. It runs in the manager on every ingested event, independently of the ML sidecar, so a matching event raises an alert even when the sidecar is down or the event's tier is "allow". Files live in `alderson_fleet/detection/`:
+Kestrel ships a small, readable ruleset in plain YAML. It runs in the manager on every ingested event, independently of the ML sidecar, so a matching event raises an alert even when the sidecar is down or the event's tier is "allow". Files live in `alderson_fleet/detection/`:
 
 | File | What it is | Count |
 |---|---|---|

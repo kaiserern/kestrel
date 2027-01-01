@@ -1,6 +1,6 @@
 # Wazuh-Autopilot inspiration and boundaries
 
-Alderson Fleet takes selected **read-only** ideas from `alokemajumder/Wazuh-Autopilot` (commits `122375c1fadacfe6b74031c3559ee00270498e17`, release v3.3.2, and `6988654ff3f67927f0c7efa77c49c161e9126681`, MIT). This is a concept port into the existing Alderson manager/dashboard; it is not a code merge and does not run the Autopilot runtime.
+Kestrel takes selected **read-only** ideas from `alokemajumder/Wazuh-Autopilot` (commits `122375c1fadacfe6b74031c3559ee00270498e17`, release v3.3.2, and `6988654ff3f67927f0c7efa77c49c161e9126681`, MIT). This is a concept port into the existing Alderson manager/dashboard; it is not a code merge and does not run the Autopilot runtime.
 
 ## Taken as read-only concepts
 

@@ -400,7 +400,7 @@ SEVERITY_ID = {"CRITICAL": "Kritis", "HIGH": "Tinggi", "MEDIUM": "Sedang", "LOW"
 TEXT = {
     "en": {"timeline": "HOW IT WENT", "first": "Check first", "details": "Show log and details", "what": "WHAT HAPPENED", "why": "WHY IT MATTERS",
            "evidence": "EVIDENCE", "file": "FILE DETAILS", "steps": "WHAT TO CHECK",
-           "trigger": "Trigger", "open": "Open alert in Alderson Fleet", "case": "Open case",
+           "trigger": "Trigger", "open": "Open alert in HostKestrel", "case": "Open case",
            "path": "Path", "owner": "Owner / permission", "size": "Size", "bytes": "bytes", "old": "Old SHA256"},
     "id": {"timeline": "URUTAN KEJADIAN", "first": "Cek dulu", "details": "Lihat log dan detail", "what": "APA YANG TERJADI", "why": "KENAPA PENTING",
            "evidence": "BUKTI", "file": "DETAIL FILE", "steps": "YANG PERLU DICEK",
@@ -652,7 +652,7 @@ def build_teams_card(alert: dict, host: str, settings: Settings) -> dict:
     if details:
         body.append({"type": "Container", "id": "details", "isVisible": False, "style": "emphasis",
                      "spacing": "Medium", "items": details})
-    body.append({"type": "TextBlock", "text": " · ".join(filter(None, ("Alderson Fleet", c["footer"]))),
+    body.append({"type": "TextBlock", "text": " · ".join(filter(None, ("HostKestrel", c["footer"]))),
                  "isSubtle": True, "size": "Small", "wrap": True, "spacing": "Medium"})
     card: dict = {
         "type": "AdaptiveCard",
@@ -708,7 +708,7 @@ def render_teams_preview_html(alert: dict, host: str, settings: Settings) -> str
         parts.append('<div class="team-actions">' + "".join(
             f'<a class="team-btn" href="{esc(url, quote=True)}" target="_blank" rel="noopener">{esc(label)}</a>'
             for label, url in c["links"]) + "</div>")
-    parts.append(f'<div class="team-footer">{esc(" · ".join(filter(None, ("Alderson Fleet", c["footer"]))))}</div>')
+    parts.append(f'<div class="team-footer">{esc(" · ".join(filter(None, ("HostKestrel", c["footer"]))))}</div>')
     return "".join(parts)
 
 
@@ -809,7 +809,7 @@ def email_ready(settings: Settings) -> bool:
 def format_alert_email(alert: dict, host: str, settings: Settings) -> tuple[str, str]:
     """Subject and plain-text body for one alert e-mail."""
     c = alert_content(alert, host, settings)
-    subject = f"[Alderson Fleet] {c['severity_word']} · {c['title']} {'di' if c['lang'] == 'id' else 'on'} {c['host']}"
+    subject = f"[HostKestrel] {c['severity_word']} · {c['title']} {'di' if c['lang'] == 'id' else 'on'} {c['host']}"
     return subject[:200], format_alert_text(alert, host, settings)
 
 
@@ -863,7 +863,7 @@ def deliver(settings: Settings, alert: dict, host: str) -> dict:
 def build_digest_teams_card(text: str, settings: Settings) -> dict:
     """Simple Adaptive Card wrapping the plain digest text."""
     lines = [line for line in text.splitlines() if line.strip()]
-    title = lines[0] if lines else "Alderson Fleet digest"
+    title = lines[0] if lines else "HostKestrel digest"
     body = [{"type": "TextBlock", "size": "Medium", "weight": "Bolder", "wrap": True, "text": title}]
     for line in lines[1:]:
         body.append({"type": "TextBlock", "wrap": True, "spacing": "Small", "text": _no_md_link(line)})
@@ -877,7 +877,7 @@ def build_digest_teams_card(text: str, settings: Settings) -> dict:
     lang = alert_language(settings)
     if base:
         card["actions"] = [{"type": "Action.OpenUrl",
-                            "title": "Buka Alderson Fleet" if lang == "id" else "Open Alderson Fleet",
+                            "title": "Buka HostKestrel" if lang == "id" else "Open HostKestrel",
                             "url": base}]
     payload = {"type": "message", "attachments": [{"contentType": "application/vnd.microsoft.card.adaptive", "content": card}]}
     conv_id = str(getattr(settings, "teams_default_conversation_id", "") or "").strip()
