@@ -21,7 +21,7 @@ No cloud account. No inbound port on the agent. No JVM, no Elasticsearch, no 8 G
 | **Vulnerable software** | Trivy rootfs scan (`--pkg-types os`), findings stored per CVE and resolved automatically when a later scan no longer sees them. A result is cached per installed package set and vulnerability DB snapshot, so trivy only reruns when packages or the DB change. Optional in-house scanner (`alderson-vuln`, Rust): same findings, a 1.6 MB per-distro feed instead of the 2 GB DB, sub-second scan, daily auto-refreshed feeds and agent-side binary provisioning; see [docs/vuln-scanner.md](docs/vuln-scanner.md) |
 | **Log collection + scoring** | every journald unit, every readable `/var/log` text log and Docker logs by default → manager → ONNX sidecar `/v1/score/batch` (one worker or a pool of them); events are kept even when the sidecar is down (`tier=unscored`) |
 | **SOC blind spots** | Process attribution from auditd (`execve` + watch rules, user/parent/args), named FIM actors and login address, agent-offline and silent-source alerts, cross-server IP spray and brute-force→sudo→useradd chains, host posture baseline (ports/services/modules), daily validated IoC feeds, broader FIM (`/home/*/.ssh/authorized_keys`, web roots), optional token-protected syslog intake (RFC 3164/5424) and a MITRE coverage page |
-| **Detection rules** | bundled plain-YAML content: 46 decoders, 91 built-in rules (SSH and sudo/su abuse, account changes, persistence via cron/systemd/PAM/ld.so.preload/authorized_keys, reverse shells and encoded payloads, web attack paths and scanner agents, kernel/systemd events, offensive packages, container escapes), the **Wazuh 5 CTI ruleset imported in full** (635 rules; 210 enabled for Linux/agent sources, with level, MITRE tags and plain-language descriptions) and an IoC list (IP / domain / sha256, extendable via `ALDFLEET_IOC_FILE`) — runs on every event, independent of the ML score |
+| **Detection rules** | bundled plain-YAML content: 66 decoders, 106 built-in rules (SSH and sudo/su abuse, account changes, persistence via cron/systemd/PAM/ld.so.preload/authorized_keys, reverse shells and encoded payloads, web attack paths and scanner agents, kernel/systemd events, offensive packages, container escapes), the **Wazuh 5 CTI ruleset imported in full** (635 rules; 210 enabled for Linux/agent sources, with level, MITRE tags and plain-language descriptions) and an IoC list (IP / domain / sha256, extendable via `ALDFLEET_IOC_FILE`) — runs on every event, independent of the ML score |
 | **Alerts and cases** | tier gate, dedupe/cooldown, per-minute cap; alerts with the same server + category + target gather into one case |
 | **Notifications** | designed Telegram HTML message (severity band, title, facts, cause, evidence block, investigation steps, link), Microsoft Teams Adaptive Card with the same fields, and plain-text e-mail over SMTP; **Settings → Alert design and preview** lets admins choose minimum severity, alert categories, which fields appear, evidence length and a footer, with a live Telegram/Teams preview; daily digest on demand or scheduled |
 | **Automation** | built-in scheduler (no cron needed): daily digest and daily retention purge at times you pick in **Settings → Automation and alerts**, once-per-day guard, audited; on a multi-manager setup only the lease-holding leader runs them |
@@ -190,7 +190,7 @@ Install the manager the same way on a second host against the **same** `ALDFLEET
 | Manager footprint | 2 vCPU / 4 GB / 40 GB (+ ~450 MB per sidecar worker) | 4 core / 8 GB / ~8 GB disk baseline, plus indexer storage |
 | Agent footprint | ~40–60 MB RSS idle, PyYAML only | ~60 MB RSS, C/Rust binary package |
 | Storage | PostgreSQL rows, 365-day retention by day count | indexer with rollover-relative retention (GB/shard or docs) |
-| Detection content | 46 decoders, 91 built-in rules + 635 Wazuh 5 CTI rules imported (210 active for Linux/agent sources), IoC list, SCA policies, ML sidecar | large ruleset, decoders, IoC and CVE feeds (Wazuh Cloud CTI) |
+| Detection content | 66 decoders, 106 built-in rules + 635 Wazuh 5 CTI rules imported (210 active for Linux/agent sources), IoC list, SCA policies, ML sidecar | large ruleset, decoders, IoC and CVE feeds (Wazuh Cloud CTI) |
 | Compliance | PCI DSS v4.0, ISO/IEC 27001, GDPR, HIPAA, NIST SP 800-53, TSC — CSV/JSON evidence | modules for PCI DSS, GDPR, HIPAA, NIST 800-53, TSC |
 | Alerting | Telegram, Teams, e-mail with customizable fields/categories, minimum severity and live preview; built-in scheduler | integrations; cron for digests |
 | HA | 2+ managers on one PostgreSQL, scheduler leader lease | indexer cluster + multiple managers |
@@ -215,7 +215,7 @@ alderson_fleet/
                 backup/restore drill
   compliance/   SCA policies (rhel9-cis-l1 65 checks, ubuntu24-cis-l1 59 checks) and
                 framework map (frameworks.yaml, 6 frameworks)
-  detection/    decoders.yaml (46), rules.yaml (91), wazuh_rules.yaml (635 imported, 210 enabled), iocs.yaml
+  detection/    decoders.yaml (66), rules.yaml (106), wazuh_rules.yaml (635 imported, 210 enabled), iocs.yaml
   dashboard/    Jinja templates + console.css + self-hosted fonts
 migrations/     PostgreSQL schema (001_init.sql … 004_alert_rule_detail.sql)
 deploy/         systemd units (manager, sidecar worker template), install scripts
@@ -271,7 +271,7 @@ Dashboard pages: **Overview** (fleet health, severity findings, top-N cards, nee
 
 - [docs/install.md](docs/install.md) — full install, TLS reverse proxy, sidecar pool, two managers behind a load balancer, Wazuh-compatible API port, PostgreSQL, air-gapped install, upgrade, uninstall, sizing, troubleshooting
 - [docs/notifications.md](docs/notifications.md) — Telegram bot, Microsoft Teams webhook, SMTP e-mail, redesigned alert messages, customization/preview, digest and the scheduler
-- [docs/detection.md](docs/detection.md) — decoders, 91 built-in rules, the imported Wazuh 5 CTI pack (635 rules / 210 active), IoC lists, how to add your own
+- [docs/detection.md](docs/detection.md) — decoders, 106 built-in rules, the imported Wazuh 5 CTI pack (635 rules / 210 active), IoC lists, how to add your own
 - [docs/wazuh-api-compatibility.md](docs/wazuh-api-compatibility.md) — Wazuh-compatible endpoint subset, auth, agent object, what is not implemented
 - [docs/project-history.md](docs/project-history.md) — design history and delivery record from the first commit through 0.8.1, with measured numbers and decisions
 - [docs/wazuh-vs-kestrel.md](docs/wazuh-vs-kestrel.md) — detailed comparison with Wazuh 5.0 (architecture, ruleset/vuln lab numbers, features, gaps)

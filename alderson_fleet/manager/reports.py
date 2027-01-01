@@ -625,8 +625,11 @@ def report_network(store: Store, settings: Settings, agent_id: str, body: dict) 
     return {"recorded": len(rows), "alerts": alerts}
 
 
+# Losing one of these blinds the monitoring or opens the server.
+_PROTECTION_SERVICES = {"auditd", "firewalld", "ufw", "nftables", "sshd", "ssh", "rsyslog", "chronyd", "fail2ban"}
+
 def report_posture(store: Store, settings: Settings, agent_id: str, body: dict) -> dict:
-    """Store a host snapshot; alert on new listening ports, services and kernel modules."""
+    """Store a host snapshot; alert on new listening ports, services and kernel modules, and on lost services."""
     entries = body.get("entries") or []
     if not isinstance(entries, list):
         raise ValueError("entries must be a list")
@@ -649,6 +652,7 @@ def report_posture(store: Store, settings: Settings, agent_id: str, body: dict) 
     old_ipv6 = any(r["active"] and re.match(r"(?:tcp|udp)6:[0-9A-Fa-f]{32}:", r["key"]) for r in rows)
     alerts = 0
     now = utcnow()
+    stopped: list[tuple[str, dict]] = []
     with store.conn() as c:
         for (kind, key), detail in wanted.items():
             c.execute(
@@ -663,10 +667,26 @@ def report_posture(store: Store, settings: Settings, agent_id: str, body: dict) 
             if row["active"] and kind in reported and (kind, key) not in present:
                 c.execute("UPDATE host_posture SET active = false, last_seen = now() "
                           "WHERE agent_id = %s AND kind = %s AND key = %s", (agent_id, kind, key))
+                if kind == "service" and (row["detail"] or {}).get("enabled"):
+                    stopped.append((key, row["detail"]))
         c.commit()
     if first:
         store.set_meta(baseline_key, "1")
     else:
+        for key, detail in stopped:
+            alert = {
+                "ts": now, "agent_id": agent_id, "tier": "incident_page",
+                "severity": "HIGH" if key.removesuffix(".service") in _PROTECTION_SERVICES else "MEDIUM",
+                "category": "posture", "source": "posture", "surface": "host_posture",
+                "entity_id": f"service:{key}", "template_key": "posture:service_stopped",
+                "dedupe_key": f"{agent_id}|posture|service_stopped|{key}",
+                "title": f"Service is no longer running: {key}"[:200],
+                "description": f"{key} starts at boot and was running at the last check, but is not running now.",
+                "syntax_evidence": json.dumps(detail)[:200],
+                "raw": json.dumps({"kind": "service", "key": key, "state": "stopped"})[:2000],
+            }
+            if create_alert(store, settings, alert) is not None:
+                alerts += 1
         for (kind, key), detail in wanted.items():
             prev = old.get((kind, key))
             if prev and (prev["active"] or kind != "port"):  # a restarted service or reloaded module is not new

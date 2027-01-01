@@ -8,6 +8,7 @@ import pytest
 from alderson_fleet.config import Settings
 from alderson_fleet.manager import detection
 from alderson_fleet.manager.rust_detect import RustDetector
+from test_detection_ruleset import NEAR_MISS, POSITIVE
 
 BIN = os.environ.get("ALDFLEET_RUST_DETECT_BIN", "/usr/local/bin/alderson-detect")
 
@@ -30,6 +31,9 @@ def test_rust_detector_matches_python_on_representative_events():
         {"seq": 6, "ts": None, "source": "journald:sudo", "category": "auth", "surface": "auth",
          "raw": "sudo: budi : TTY=pts/0 ; PWD=/home/budi ; USER=root ; COMMAND=/usr/sbin/useradd evil"},
     ]
+    # every fixture of the ruleset must give the same alerts in both engines
+    events += [{"seq": i, "ts": None, "source": source, "category": category, "surface": category, "raw": raw}
+               for i, (_, raw, source, category) in enumerate(POSITIVE + NEAR_MISS, 10)]
     detector = RustDetector(settings)
     try:
         rust = detector.detect("a1", events)

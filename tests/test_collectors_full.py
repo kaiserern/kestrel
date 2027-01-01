@@ -64,3 +64,39 @@ def test_wildcard_skips_syslog_copies_only_with_full_journal(tmp_path: Path, mon
     spool = Spool(str(tmp_path / "spool.db"))
     assert tail_files(spool, [str(tmp_path / "mess*")], journal_all=True) == []
     assert [e["raw"] for e in tail_files(spool, [str(log)], journal_all=True)] == ["one"]
+
+
+def test_docker_events_become_lines_for_the_decoder():
+    stopping: dict = {}
+    def line(type_, action, ident="c1", **attrs):
+        event = readers.parse_docker_event({"Type": type_, "Action": action, "time": 1, "Actor": {"ID": ident, "Attributes": attrs}}, stopping)
+        return event and event["raw"]
+    web = {"name": "web-1", "image": "nginx:1"}
+    assert line("container", "die", exitCode="1", **web) == "dockerd: container die web-1 image=nginx:1 exit=1"
+    line("container", "kill", signal="15", **web)
+    assert line("container", "die", exitCode="143", **web).endswith("exit=143 stopped")
+    assert line("container", "exec_start: /bin/bash", **web).endswith("shell=/bin/bash")
+    assert line("container", "exec_start: /bin/sh -c curl localhost", **web) is None
+    assert line("container", "health_status: healthy", **web) is None
+    assert line("network", "connect", "n1", name="host", container="abcdef0123456789") == "dockerd: container connect abcdef012345 network=host"
+
+
+def test_podman_journal_event_uses_the_same_line():
+    event = readers.parse_journal_entry({"MESSAGE": "x", "PODMAN_EVENT": "died", "PODMAN_TYPE": "container",
+                                         "PODMAN_NAME": "db", "PODMAN_IMAGE": "pg:16", "PODMAN_EXIT_CODE": "2"})
+    assert event["raw"] == "dockerd: container die db image=pg:16 exit=2"
+
+
+def test_open_log_files_follows_what_programs_write(tmp_path: Path, monkeypatch):
+    log, data, link = tmp_path / "app" / "logs" / "out.txt", tmp_path / "db" / "000001.log", tmp_path / "secret"
+    for path in (log, data):
+        path.parent.mkdir(parents=True)
+    monkeypatch.setattr(readers, "_open_logs", {"at": 0.0, "paths": set()})
+    with open(log, "w") as a, open(data, "w") as b:
+        a.write("hello\n"), a.flush(), b.write("x"), b.flush()
+        found = readers.open_log_files()
+    assert str(log) in found and str(data) not in found
+    link.write_text("secret")
+    log.unlink()
+    log.symlink_to(link)
+    assert str(log) not in readers.open_log_files()

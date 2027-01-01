@@ -557,7 +557,7 @@ rules:
     decoder: "*"
     match:
       regex:
-        raw: '\b(nmap|masscan|zmap|rustscan|naabu)(?![\w-])'
+        raw: '(^|[|;&(]\s*|\bsudo\s+|bin/|\./)(nmap|masscan|zmap|rustscan|naabu)(\s|$)'
     entity_field: ""
     tags: [T1046]
 
@@ -569,7 +569,7 @@ rules:
     decoder: "*"
     match:
       regex:
-        raw: '\b(hydra|medusa|ncrack|john|hashcat|crackmapexec|kerbrute)\b|impacket'
+        raw: '(^|[|;&(]\s*|\bsudo\s+|bin/|\./)((hydra|medusa|ncrack|hashcat|crackmapexec|kerbrute)(\s+[^:\s]|$)|john\s+(--|\S*[./]))|impacket'
     entity_field: ""
     tags: [T1110]
 
@@ -781,7 +781,7 @@ rules:
     category: audit
     decoder: audit_execve
     match:
-      regex: {exe: '(/(usr/)?(s)?bin/)?(nc|ncat|socat|tcpdump|nmap|masscan|hydra|john|hashcat|mimikatz)$'}
+      regex: {exe: '(^|/)(nc|ncat|socat|tcpdump|nmap|masscan|hydra|john|hashcat|mimikatz)$'}
     entity_field: exe
     tags: [T1046, T1040]
 
@@ -887,16 +887,16 @@ rules:
   - id: oom_killer
     title: "Out-of-memory killer killed {comm}"
     description: "The kernel OOM killer terminated a process (pid {pid})."
-    severity: LOW
+    severity: HIGH
     category: kernel
     decoder: oom_kill
     entity_field: comm
     tags: []
 
   - id: segfault
-    title: "Segmentation fault in {comm}"
-    description: "A process crashed with SIGSEGV."
-    severity: LOW
+    title: "Process crashed: {comm}"
+    description: "A process crashed (segmentation fault or core dump)."
+    severity: MEDIUM
     category: kernel
     decoder: segfault
     entity_field: comm
@@ -923,7 +923,7 @@ rules:
   - id: systemd_unit_failed
     title: "Unit failed to start: {unit}"
     description: "systemd could not start a unit."
-    severity: LOW
+    severity: MEDIUM
     category: systemd
     decoder: systemd_unit
     match:
@@ -939,7 +939,8 @@ rules:
     decoder: systemd_unit
     match:
       equals: {verb: stopped}
-      in: {unit: [auditd.service, firewalld.service, ufw.service, nftables.service, sshd.service, ssh.service, chronyd.service]}
+      in: {unit: [auditd.service, firewalld.service, ufw.service, nftables.service, sshd.service, ssh.service, chronyd.service, rsyslog.service,
+                  security auditing service, security audit logging service]}
     entity_field: unit
     tags: [T1562.001]
 
@@ -1012,3 +1013,152 @@ rules:
       equals: {action: exec}
     entity_field: container
     tags: [T1609]
+
+  - id: docker_container_crashed
+    title: "Container {container} stopped with exit code {exit}"
+    description: "A container ended with an error and nobody stopped it (image {image})."
+    severity: HIGH
+    category: docker
+    decoder: docker_event
+    match:
+      equals: {action: die, stopped: ""}
+      regex: {exit: '^[1-9]'}
+    entity_field: container
+    tags: []
+
+  - id: docker_container_oom
+    title: "Container {container} ran out of memory"
+    description: "The kernel killed a process in a container that reached its memory limit (image {image})."
+    severity: HIGH
+    category: docker
+    decoder: docker_event
+    match:
+      equals: {action: oom}
+    entity_field: container
+    tags: []
+
+  # ------------------------------------------------------------------ service and disk health
+  - id: systemd_service_failed
+    title: "Service failed: {unit}"
+    description: "systemd reported that a service crashed or stopped with an error: {reason}."
+    severity: HIGH
+    category: systemd
+    decoder: systemd_fail
+    match:
+      not_in: {unit: [dnf-makecache.service, apt-daily.service, motd-news.service, fwupd-refresh.service]}
+    entity_field: unit
+    tags: []
+
+  - id: audit_security_service_stopped
+    title: "Security or access service stopped: {unit}"
+    description: "auditd recorded that a service that provides logging, firewalling or remote access was stopped."
+    severity: HIGH
+    category: systemd
+    decoder: audit_service
+    match:
+      equals: {atype: SERVICE_STOP}
+      in: {unit: [auditd, firewalld, ufw, nftables, sshd, ssh, chronyd, rsyslog, fail2ban, alderson-fleet-agent]}
+    entity_field: unit
+    tags: [T1562.001]
+
+  - id: kernel_disk_error
+    title: "Disk or filesystem error on {device}"
+    description: "The kernel reported a storage fault ({fault}). Check the disk before data is lost."
+    severity: HIGH
+    category: kernel
+    decoder: kernel_disk
+    entity_field: device
+    tags: []
+
+  - id: disk_full
+    title: "Disk full: no space left on device"
+    description: "A program could not write because a filesystem is full: {raw}"
+    severity: HIGH
+    category: system
+    decoder: disk_full
+    entity_field: program
+    tags: []
+
+  # ------------------------------------------------------------------ databases, mail, files, DNS, VPN
+  - id: db_auth_failed
+    title: "Database login failed for {user}"
+    description: "A PostgreSQL, MySQL/MariaDB or MongoDB login was refused (from {src_ip}): {raw}"
+    severity: MEDIUM
+    category: auth
+    decoder: db_auth_fail
+    entity_field: src_ip
+    tags: [T1110]
+
+  - id: redis_attack
+    title: "Redis received HTTP commands from {src_ip}"
+    description: "Redis closed a connection that looks like a cross-protocol attack."
+    severity: HIGH
+    category: network
+    decoder: redis_attack
+    entity_field: src_ip
+    tags: [T1190]
+
+  - id: mail_auth_failed
+    title: "Mail login failed from {src_ip}"
+    description: "Postfix or Dovecot refused a login: {raw}"
+    severity: LOW
+    category: auth
+    decoder: mail_auth_fail
+    entity_field: src_ip
+    tags: [T1110]
+
+  - id: ftp_auth_failed
+    title: "FTP login failed for {user} from {src_ip}"
+    description: "vsftpd refused a login."
+    severity: LOW
+    category: auth
+    decoder: ftp_auth_fail
+    entity_field: src_ip
+    tags: [T1110]
+
+  - id: smb_auth_failed
+    title: "Samba login failed for {user} from {src_ip}"
+    description: "Samba refused a login."
+    severity: MEDIUM
+    category: auth
+    decoder: smb_auth_fail
+    entity_field: src_ip
+    tags: [T1110]
+
+  - id: dns_denied
+    title: "DNS {op} denied for {src_ip}"
+    description: "BIND refused a request: {raw}"
+    severity: LOW
+    category: network
+    decoder: dns_denied
+    entity_field: src_ip
+    tags: [T1590.002]
+
+  - id: vpn_auth_failed
+    title: "VPN login failed from {src_ip}"
+    description: "OpenVPN refused a client: {reason}."
+    severity: LOW
+    category: auth
+    decoder: vpn_auth_fail
+    entity_field: src_ip
+    tags: [T1110]
+
+  - id: fail2ban_ban
+    title: "fail2ban blocked {src_ip}"
+    description: "fail2ban banned an address in jail {jail}."
+    severity: LOW
+    category: auth
+    decoder: fail2ban_ban
+    entity_field: src_ip
+    tags: [T1110]
+
+  - id: pam_auth_failed
+    title: "Login failed on service {service}"
+    description: "PAM refused a login for {user} (from {src_ip})."
+    severity: LOW
+    category: auth
+    decoder: pam_auth_fail
+    match:
+      not_in: {service: [sshd, sudo, sudo-i, su, su-l]}
+    entity_field: service
+    tags: [T1110]

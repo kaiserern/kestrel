@@ -2,6 +2,18 @@
 
 All notable changes to Kestrel (formerly Alderson Fleet), newest first. The dashboard Changelog page reads this file.
 
+## [0.33.0] - 2027-01-02
+**Summary:** The agent and the rules now cover service crashes, containers, databases, mail, DNS, VPN and root commands that were missed before.
+- Root commands: auditd writes arguments in quotes or hex, so most command rules never matched them. They are now decoded first, and the alert shows the readable command.
+- Program names: the name from journald is used. RHEL names such as `httpd`, `crond` and `sshd-session` reach the right rules.
+- Services: alerts when a service crashes, keeps restarting, or is enabled but no longer running. Stopping logging, firewall or SSH services is HIGH.
+- Server health: disk and filesystem errors, full disks and out-of-memory kills.
+- Containers: the agent reads Docker and Podman events (crash, out of memory, delete; on Docker also a shell opened inside a container) and Podman container logs.
+- New login and attack rules: PostgreSQL, MySQL/MariaDB, MongoDB, Redis, Postfix, Dovecot, vsftpd, Samba, BIND, OpenVPN, fail2ban and PAM.
+- Logs outside `/var/log` are followed when a running program has them open (at most 200 files). Set `collect.open_logs` to `false` to turn this off.
+- HAProxy, Docker and Apache rules from the Wazuh ruleset get the fields they need to match.
+- Not covered: log formats no decoder knows, files a program opens only for each write, and shell built-ins typed in an interactive shell.
+
 ## [0.32.0] - 2027-01-02
 **Summary:** Alerts are grouped into incidents that say what happened, how far it got and what to do.
 - New incident page: a conclusion as the title, five attack stages, a timeline per server with the raw log lines, why it matters and what to do now. Block the IP on every server it reached, take, resolve or reopen in one click.

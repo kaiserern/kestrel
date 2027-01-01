@@ -26,7 +26,7 @@ from ..config import Settings
 DETECTION_DIR = Path(__file__).resolve().parent.parent / "detection"
 
 _PREFIX_RE = re.compile(
-    r"^(?:[A-Z][a-z]{2}\s+\d+\s+\d{2}:\d{2}:\d{2}\s+\S+\s+)?"
+    r"^(?:(?:[A-Z][a-z]{2}\s+\d+\s+\d{2}:\d{2}:\d{2}|\d{4}-\d{2}-\d{2}T\S+)\s+\S+\s+)?"
     r"(?P<prog>[A-Za-z0-9_./-]+)(?:\[\d+\])?:\s?(?P<msg>.*)$"
 )
 _HTTP_LINE_RE = re.compile(r'"[A-Z]+ \S+ HTTP/\d(?:\.\d)?"')
@@ -268,26 +268,67 @@ def _integration_for(program: str) -> str:
     return "syslog"
 
 
+# Other names a service logs under (RHEL 10 / OpenSSH 9.8 split sshd; RHEL calls Apache httpd).
+_PROGRAM_ALIASES = {"sshd-session": "sshd", "sshd-auth": "sshd", "httpd": "apache", "apache2": "apache",
+                    "auditd": "audit", "crond": "cron"}
+# Programs that keep their name even when the line contains an HTTP request.
+_KEEPS_NAME = {"haproxy", "nginx", "apache", "sshd", "sudo", "kernel", "systemd", "cron"}
+_IDENT_RE = re.compile(r"^[a-z0-9@_.-]+$")
+_EXECVE_ARG_RE = re.compile(r'\ba(\d+)(?:\[\d+\])?=("[^"]*"|\S+)')
+_HEX_RE = re.compile(r"^(?:[0-9A-Fa-f]{2})+$")
+
+
 def _program_and_message(raw: str, source: str) -> tuple[str, str]:
-    match = _PREFIX_RE.match(raw or "")
-    if match and not raw.startswith("type="):
-        return match.group("prog").lower(), match.group("msg")
-    low = (raw or "").lower()
-    if raw.startswith("type=") and "audit(" in low:
+    """Keep in step with program_and_message in alderson-detect/src/main.rs."""
+    raw = raw or ""
+    if raw.startswith("type=") and "audit(" in raw.lower():
         return "audit", raw
-    if _HTTP_LINE_RE.search(raw or ""):
-        return "http", raw
     src = (source or "").lower()
+    match = None if raw.startswith("type=") else _PREFIX_RE.match(raw)
+    prog, msg = (match.group("prog").lower(), match.group("msg")) if match else ("", raw)
+    if "0" <= prog[:1] <= "9":  # a timestamp, not a program
+        prog, msg = "", raw
+    if src.startswith("journald:"):
+        # journald already names the program; "nginx[12]: segfault" from the kernel is a kernel line
+        ident = src[9:]
+        ident = ident[:-8] if ident.endswith(".service") else ident
+        if _IDENT_RE.match(ident):
+            if ident != prog:
+                prog, msg = ident, raw
+    prog = _PROGRAM_ALIASES.get(prog, prog)
+    if prog not in _KEEPS_NAME and _HTTP_LINE_RE.search(raw):
+        return "http", msg
+    if prog:
+        return prog, msg
     # "ssh" covers Ubuntu's journald source (journald:ssh.service); sshd decoders accept both
     for name in ("sshd", "ssh", "sudo", "cron", "docker", "kernel", "audit", "systemd", "nginx", "apache", "http", "haproxy"):
         if name in src:
             return name, raw
-    # journald:<identifier> — the identifier itself is the program (dpkg, dnf, gpasswd, atd, su, ...)
     ident = src.split(":", 1)[1] if ":" in src else src
     ident = ident[:-8] if ident.endswith(".service") else ident
-    if ident and re.match(r"^[a-z0-9@_.-]+$", ident):
+    if _IDENT_RE.match(ident):
         return ident, raw
     return "", raw
+
+
+def _execve_args(raw: str) -> list[str]:
+    """The plain arguments of an auditd EXECVE record.
+
+    The kernel writes them as a0="sh" a1="-c" a2=<hex when it has spaces or quotes>, so a rule
+    that looks for `curl x | sh` never saw it in the raw line.
+    """
+    args: dict[int, str] = {}
+    for index, value in _EXECVE_ARG_RE.findall(raw):
+        if value.startswith('"'):
+            text = value.strip('"')
+        elif value == "(null)":
+            text = ""
+        elif _HEX_RE.match(value):
+            text = bytes.fromhex(value).decode("utf-8", "replace").replace("\x00", " ").replace("\n", "; ")
+        else:
+            text = value
+        args[int(index)] = args.get(int(index), "") + text
+    return [args[i] for i in sorted(args)]
 
 
 def _compile(files: list[Path]) -> dict:
@@ -612,10 +653,18 @@ def detect_event(settings: Settings, agent_id: str, event: dict) -> list[dict]:
         source = str(event.get("source") or "")
         program, message = _program_and_message(raw, source)
         decoder_name, fields = _decode(content, program, message)
+        # text: what the rules look at; raw stays the original line in the alert
+        text, command = raw, ""
+        if raw.startswith("type=EXECVE"):
+            argv = _execve_args(raw)
+            command = " ".join(argv)
+            if command.strip():
+                text = message = command
+                fields = {**fields, "exe": argv[0], "args": command, "command": command}
         host = str(event.get("host") or agent_id)
         base_ctx = {
             **fields,
-            "raw": raw,
+            "raw": text,
             "message": message,
             "program": program,
             "category": str(event.get("category") or ""),
@@ -641,12 +690,22 @@ def detect_event(settings: Settings, agent_id: str, event: dict) -> list[dict]:
                                           str(fields.get("success") or "").lower() in ("yes", "1", "true")):
                 action_value = "started"
         dataset = _integration_for(program)
+        event_code = audit_type or fields.get("type") or ""
+        outcome = _derive_outcome(f"{text} {message}")
+        url_path = url_query = ""
+        if decoder_name == "http_access":
+            url_path, _, url_query = (fields.get("path") or "").partition("?")
+            if program == "haproxy":
+                action_value = "http-request"
+        elif decoder_name == "docker_event":
+            event_code = f"exec_start: {fields['shell']}" if fields.get("shell") else action_value
+            outcome = "failure" if (fields.get("exit") or "0") != "0" and not fields.get("stopped") else "success"
         ecs_category = {
             "auth": "authentication", "http": "web", "audit": "process",
             "docker": "process", "systemd": "host", "kernel": "host",
         }.get(str(event.get("category") or ""), str(event.get("category") or ""))
         wazuh_ctx = {
-            "message": message or raw,
+            "message": message or text,
             "process.name": proc_name,
             "process.command_line": fields.get("command") or fields.get("args") or fields.get("msg") or "",
             "process.executable": exe_path,
@@ -661,14 +720,26 @@ def detect_event(settings: Settings, agent_id: str, event: dict) -> list[dict]:
             "url.original": fields.get("path") or "",
             "http.request.method": fields.get("method") or "",
             "event.action": action_value,
-            "event.code": audit_type or fields.get("type") or "",
+            "event.code": event_code,
             "event.dataset": dataset,
             "event.category": ecs_category,
             "event.kind": "event",
-            "event.outcome": _derive_outcome(f"{raw} {message}"),
+            "event.outcome": outcome,
             "wazuh.integration.name": _integration_for(program),
             "host.name": host,
             "log.level": fields.get("level") or "",
+            "url.path": url_path,
+            "url.query": url_query,
+            "http.response.status_code": fields.get("status") or "",
+            "http.request.referrer": fields.get("ref") or "",
+            "user_agent.original": fields.get("ua") or "",
+            "group.name": fields.get("group") or "",
+            "package.name": fields.get("pkg") or "",
+            "service.name": fields.get("unit") or "",
+            "container.name": fields.get("container") or "",
+            "container.image.name": fields.get("image") or "",
+            "orchestrator.resource.type": fields.get("rtype") or "",
+            "network.name": fields.get("network") or "",
         }
         ctx = _Safe({**base_ctx, **wazuh_ctx})
         low_ctx = {k: str(v).lower() for k, v in ctx.items()}
@@ -695,7 +766,7 @@ def detect_event(settings: Settings, agent_id: str, event: dict) -> list[dict]:
             if not entity and rule.get("source") == "wazuh":
                 entity = str(ctx.get("source.ip") or ctx.get("file.path") or ctx.get("user.name")
                              or ctx.get("host.name") or "")
-            entity = entity or str(event.get("entity_id") or "")
+            entity = entity or command[:200] or str(event.get("entity_id") or "")
             title = _fmt_template(rule["title"], ctx).strip()[:200]
             description = _fmt_template(rule["description"], ctx).strip()[:1000]
             if rule["tags"]:
@@ -718,13 +789,13 @@ def detect_event(settings: Settings, agent_id: str, event: dict) -> list[dict]:
                     "dedupe_key": f"{agent_id}|rule|{rule['id']}|{entity}",
                     "title": title,
                     "description": description,
-                    "syntax_evidence": raw[:200],
+                    "syntax_evidence": text[:200],
                     "event_score": event.get("event_score"),
                     "entity_score": event.get("entity_score"),
                     "raw": raw,
                 }
             )
-        for hit in _ioc_hits(content, raw, fields):
+        for hit in _ioc_hits(content, text, fields):
             entity = hit["value"]
             out.append(
                 {
@@ -744,7 +815,7 @@ def detect_event(settings: Settings, agent_id: str, event: dict) -> list[dict]:
                     "dedupe_key": f"{agent_id}|ioc|{hit['kind']}|{entity}",
                     "title": f"Known-bad {hit['kind']} seen: {entity}"[:200],
                     "description": f"An event matched a known-bad indicator ({hit['kind']}).",
-                    "syntax_evidence": raw[:200],
+                    "syntax_evidence": text[:200],
                     "event_score": event.get("event_score"),
                     "entity_score": event.get("entity_score"),
                     "raw": raw,

@@ -157,18 +157,163 @@ def tail_files(spool: Spool, patterns: list[str], kind: str = "file", journal_al
     return events
 
 
+_open_logs: dict = {"at": 0.0, "paths": set()}
+MAX_OPEN_LOGS = 200
+
+
+def _is_open_log(path: str) -> bool:
+    """A log by its name or folder that the /var/log and container readers do not already cover."""
+    # 000123.log is a database or queue segment (RocksDB, Kafka), not a log
+    if "/." in path:  # editors and caches in home folders
+        return False
+    if path.startswith(("/var/log/", "/var/lib/docker/", "/var/lib/containers/", "/proc/", "/dev/", "/run/")):
+        return False
+    name, folder = os.path.basename(path), os.path.basename(os.path.dirname(path))
+    return (name.endswith(".log") or folder in ("log", "logs")) and not re.fullmatch(r"\d+\.log", name) \
+        and _is_collectable_log(path)
+
+
+def _real_files(paths: set[str]) -> list[str]:
+    """These folders can belong to normal users: a log swapped for a link to /etc/shadow is not read."""
+    return sorted(p for p in paths if os.path.isfile(p) and os.path.realpath(p) == p)
+
+
+def open_log_files(proc: str = "/proc", every: float = 60.0) -> list[str]:
+    """Log files outside /var/log that a running program has open for writing (PostgreSQL on RHEL, /opt apps)."""
+    # ponytail: a program that opens its file only for each write can be missed, and at most
+    # MAX_OPEN_LOGS files are followed; list the path in collect.files for those
+    if time.monotonic() - _open_logs["at"] < every and _open_logs["at"]:
+        return _real_files(_open_logs["paths"])
+    _open_logs["at"] = time.monotonic()
+    paths: set[str] = set(_real_files(_open_logs["paths"]))
+    _open_logs["paths"] = paths
+    for fd in glob.iglob(f"{proc}/[0-9]*/fd/*"):
+        try:
+            path = os.readlink(fd)
+            if path in paths or not path.startswith("/") or not _is_open_log(path):
+                continue
+            pid_dir, number = fd.rsplit("/fd/", 1)
+            flags = re.search(r"flags:\s*(\d+)", Path(f"{pid_dir}/fdinfo/{number}").read_text())
+            if not flags or not int(flags.group(1), 8) & 3:
+                continue  # read-only
+            # inside a container the same path is another file
+            if not os.path.samestat(os.stat(fd), os.stat(path)) or not os.path.isfile(path):
+                continue
+            with open(path, "rb") as fh:
+                if b"\x00" in fh.read(1024):
+                    continue
+        except (OSError, ValueError):
+            continue
+        if len(paths) >= MAX_OPEN_LOGS:
+            break
+        paths.add(path)
+    return _real_files(paths)
+
+
+# What the docker_event decoder knows; health checks, attach, resize and the like are noise.
+_CONTAINER_ACTIONS = {"create", "start", "die", "kill", "oom", "destroy", "remove", "pull", "delete", "untag", "commit",
+                      "archive-path", "extract-to-dir", "unpause", "pause", "export", "connect", "exec"}
+_SHELL = re.compile(r"^(?:/usr)?(/bin/)?(bash|sh|dash|zsh|fish)$")
+_docker_poll: dict = {"at": 0.0, "stopping": {}}
+
+
+def container_event(kind: str, action: str, name: str, *, image: str = "", network: str = "", shell: str = "",
+                    exit_code: str = "", stopped: bool = False, ts: float | None = None) -> dict | None:
+    """One container event as a line for the docker_event decoder."""
+    if action not in _CONTAINER_ACTIONS or not name:
+        return None
+    line = f"dockerd: {kind} {action} {name}"
+    for key, value in (("image", image), ("network", network), ("shell", shell), ("exit", exit_code)):
+        if value:
+            line += f" {key}={value}"
+    return {"source": "docker:events", "raw": line + (" stopped" if stopped else ""), "ts": ts or time.time(), "kind": "docker"}
+
+
+def parse_docker_event(obj: dict, stopping: dict) -> dict | None:
+    """One line of `docker events --format {{json .}}`; stopping remembers who was asked to stop."""
+    actor = obj.get("Actor") or {}
+    attrs = actor.get("Attributes") or {}
+    kind, action = str(obj.get("Type") or ""), str(obj.get("Action") or "")
+    ident = str(actor.get("ID") or "")
+    ts = float(obj.get("timeNano") or 0) / 1e9 or float(obj.get("time") or 0)
+    shell = ""
+    if action.startswith("exec_start:"):
+        # only somebody opening a shell: health checks run an exec every few seconds
+        match = _SHELL.match(action[11:].strip())
+        if not match:
+            return None
+        action, shell = "exec", (match.group(1) or "") + match.group(2)
+    if kind == "container" and action == "kill" and str(attrs.get("signal")) not in ("1", "10", "12"):  # reload signals
+        stopping[ident] = ts
+    name = str(attrs.get("name") or ident)
+    image = str(attrs.get("image") or "")
+    if kind == "image":
+        name = image = str(attrs.get("name") or ident)
+    elif kind == "network" and action == "connect":
+        return container_event("container", action, str(attrs.get("container") or "")[:12], network=name, ts=ts)
+    stopped = action == "die" and stopping.pop(ident, None) is not None
+    return container_event(kind, action, name, image=image, shell=shell,
+                           exit_code=str(attrs.get("exitCode") or "") if action == "die" else "", stopped=stopped, ts=ts)
+
+
+def docker_events(spool: Spool, every: float = 10.0) -> list[dict]:
+    """Container start/stop/crash/exec events since the last poll. Podman's arrive through the journal."""
+    # dockerd too: on RHEL the docker command can be podman
+    docker = shutil.which("docker")
+    if not docker or not shutil.which("dockerd") or time.monotonic() - _docker_poll["at"] < every and _docker_poll["at"]:
+        return []
+    _docker_poll["at"] = time.monotonic()
+    now = f"{time.time():.6f}"
+    since = spool.get_state("docker_events_since")
+    if not since:
+        spool.set_state("docker_events_since", now)
+        return []
+    try:
+        proc = subprocess.run([docker, "events", "--since", since, "--until", now, "--format", "{{json .}}"],
+                              capture_output=True, text=True, errors="replace", timeout=15)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    if proc.returncode != 0:
+        return []  # the same window is asked again next time
+    spool.set_state("docker_events_since", now)
+    events = []
+    for line in proc.stdout.splitlines():
+        try:
+            event = parse_docker_event(json.loads(line), _docker_poll["stopping"])
+        except (ValueError, TypeError, AttributeError):
+            continue
+        if event:
+            events.append(event)
+    if len(_docker_poll["stopping"]) > 1000:
+        _docker_poll["stopping"].clear()
+    return events
+
+
+def _docker_root() -> str:
+    try:
+        return str(json.loads(Path("/etc/docker/daemon.json").read_text(encoding="utf-8")).get("data-root") or "/var/lib/docker")
+    except (OSError, ValueError, AttributeError):
+        return "/var/lib/docker"
+
+
+_CTR_LOG = re.compile(r"^\d{4}-\d\d-\d\dT\S+ (?:stdout|stderr) [FP] ")
+
+
 def tail_docker(spool: Spool) -> list[dict]:
     # rotated *-json.log.1 is finished by read_new_lines; globbing it too would send it twice
-    patterns = ["/var/lib/docker/containers/*/*-json.log"]
+    patterns = [f"{_docker_root()}/containers/*/*-json.log",
+                "/var/lib/containers/storage/overlay-containers/*/userdata/ctr.log"]
     events = []
     for pattern in patterns:
         for path in sorted(glob.glob(pattern)):
-            container = Path(path).parent.name[:12]
+            folder = Path(path).parent
+            container = (folder.parent if folder.name == "userdata" else folder).name[:12]
             for line in read_new_lines(spool, path, **_TAIL_LIMITS):
-                raw = line
+                raw = _CTR_LOG.sub("", line)
                 try:
                     obj = json.loads(line)
-                    raw = str(obj.get("log") or line).rstrip()
+                    if "log" in obj:
+                        raw = str(obj["log"] or line).rstrip()
                 except Exception:
                     pass
                 if raw.strip():
@@ -198,6 +343,17 @@ def parse_journal_entry(obj: dict) -> dict | None:
         return None
     ts_usec = obj.get("__REALTIME_TIMESTAMP")
     ts = float(ts_usec) / 1_000_000 if str(ts_usec or "").isdigit() else time.time()
+    if obj.get("PODMAN_EVENT"):
+        action = {"died": "die"}.get(str(obj["PODMAN_EVENT"]), str(obj["PODMAN_EVENT"]))
+        code = str(obj.get("PODMAN_EXIT_CODE") or "") if action == "die" else ""
+        # ponytail: podman does not say who ended it; 137/143 (kill/term) counts as a normal stop
+        # exec stays a plain log line: podman also writes one for every health check
+        event = None if action == "exec" else container_event(
+            str(obj.get("PODMAN_TYPE") or "container"), action,
+            str(obj.get("PODMAN_NAME") or obj.get("PODMAN_ID") or ""), image=str(obj.get("PODMAN_IMAGE") or ""),
+            exit_code=code, stopped=code in ("137", "143"), ts=ts)
+        if event:
+            return event
     # SYSLOG_IDENTIFIER first: sudo logs inside a session scope whose _SYSTEMD_UNIT is
     # user@0.service; the identifier (sudo, sshd, CRON) is what the decoders key on.
     unit = obj.get("SYSLOG_IDENTIFIER") or obj.get("_SYSTEMD_UNIT") or obj.get("_COMM") or "journal"

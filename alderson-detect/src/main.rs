@@ -183,6 +183,7 @@ struct Engine {
     template_re: Option<Pat>,
     ipv4_re: Option<FastRegex>,
     domain_re: Option<FastRegex>,
+    execve_re: Option<FastRegex>,
     sha_re: Option<FastRegex>,
 }
 
@@ -235,7 +236,7 @@ impl Engine {
                     decoders_by_program.entry(p.to_lowercase()).or_default().push(idx);
                 }
             }
-            decoders.push(Decoder { name: d.name, programs, regex: compile(&d.regex) });
+            decoders.push(Decoder { name: d.name, programs, regex: compile(&format!("(?i){}", d.regex)) });
         }
         let mut builtin_by_decoder: HashMap<String, Vec<Builtin>> = HashMap::new();
         let mut builtin_wildcard = Vec::new();
@@ -314,11 +315,12 @@ impl Engine {
             wazuh_any,
             wazuh_by_program,
             iocs: Iocs { ips: ioc_ips, domains: ioc_domains, hashes: ioc_hashes },
-            prefix_re: compile(r"^(?:[A-Z][a-z]{2}\s+\d+\s+\d{2}:\d{2}:\d{2}\s+\S+\s+)?(?P<prog>[A-Za-z0-9_./-]+)(?:\[\d+\])?:\s?(?P<msg>.*)$"),
+            prefix_re: compile(r"^(?:(?:[A-Z][a-z]{2}\s+\d+\s+\d{2}:\d{2}:\d{2}|\d{4}-\d{2}-\d{2}T\S+)\s+\S+\s+)?(?P<prog>[A-Za-z0-9_./-]+)(?:\[\d+\])?:\s?(?P<msg>.*)$"),
             http_re: compile(r#""[A-Z]+ \S+ HTTP/\d(?:\.\d)?""#),
             template_re: compile(r"\{([A-Za-z0-9_.-]+)\}"),
             ipv4_re: FastRegex::new(r"\b(?:\d{1,3}\.){3}\d{1,3}\b").ok(),
             domain_re: FastRegex::new(r"(?i)\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}\b").ok(),
+            execve_re: FastRegex::new(r#"\ba(\d+)(?:\[\d+\])?=("[^"]*"|\S+)"#).ok(),
             sha_re: FastRegex::new(r"\b[a-fA-F0-9]{64}\b").ok(),
         }
     }
@@ -339,33 +341,77 @@ fn clone_selections(src: &HashMap<String, Vec<WazuhSelection>>) -> HashMap<Strin
     out
 }
 
+fn is_ident(s: &str) -> bool {
+    !s.is_empty() && s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "@_.-".contains(c))
+}
+
+/// Keep in step with `_program_and_message` in alderson_fleet/manager/detection.py.
 fn program_and_message(raw: &str, source: &str, engine: &Engine) -> (String, String) {
-    if let Some(re) = &engine.prefix_re {
-        if !raw.starts_with("type=") {
-            if let Some(c) = re.capture_map(raw) {
-                let prog = c.get("prog").map(|x| lower(x)).unwrap_or_default();
-                let msg = c.get("msg").cloned().unwrap_or_default();
-                return (prog, msg);
-            }
-        }
-    }
-    let low_raw = lower(raw);
-    if raw.starts_with("type=") && low_raw.contains("audit(") {
+    if raw.starts_with("type=") && lower(raw).contains("audit(") {
         return ("audit".into(), raw.to_string());
     }
-    if let Some(re) = &engine.http_re {
-        if is_match(re, raw) { return ("http".into(), raw.to_string()); }
-    }
     let src = lower(source);
+    let mut prog = String::new();
+    let mut msg = raw.to_string();
+    if !raw.starts_with("type=") {
+        if let Some(c) = engine.prefix_re.as_ref().and_then(|re| re.capture_map(raw)) {
+            prog = c.get("prog").map(|x| lower(x)).unwrap_or_default();
+            msg = c.get("msg").cloned().unwrap_or_default();
+        }
+    }
+    if prog.starts_with(|c: char| c.is_ascii_digit()) { // a timestamp, not a program
+        prog.clear();
+        msg = raw.to_string();
+    }
+    if let Some(ident) = src.strip_prefix("journald:") {
+        let ident = ident.strip_suffix(".service").unwrap_or(ident);
+        if is_ident(ident) && ident != prog {
+            prog = ident.to_string();
+            msg = raw.to_string();
+        }
+    }
+    let prog = match prog.as_str() {
+        "sshd-session" | "sshd-auth" => "sshd".to_string(),
+        "httpd" | "apache2" => "apache".to_string(),
+        "auditd" => "audit".to_string(),
+        "crond" => "cron".to_string(),
+        _ => prog.clone(),
+    };
+    let keeps_name = ["haproxy","nginx","apache","sshd","sudo","kernel","systemd","cron"].contains(&prog.as_str());
+    if !keeps_name && engine.http_re.as_ref().map(|re| is_match(re, raw)).unwrap_or(false) {
+        return ("http".into(), msg);
+    }
+    if !prog.is_empty() { return (prog, msg); }
     for name in ["sshd","ssh","sudo","cron","docker","kernel","audit","systemd","nginx","apache","http","haproxy"] {
         if src.contains(name) { return (name.into(), raw.to_string()); }
     }
     let ident = if let Some((_, right)) = src.split_once(':') { right } else { src.as_str() };
     let ident = ident.strip_suffix(".service").unwrap_or(ident);
-    if !ident.is_empty() && ident.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "@_.-".contains(c)) {
-        return (ident.into(), raw.to_string());
-    }
+    if is_ident(ident) { return (ident.into(), raw.to_string()); }
     (String::new(), raw.to_string())
+}
+
+/// The plain arguments of an auditd EXECVE record (quoted, hex and split values).
+fn execve_args(raw: &str, engine: &Engine) -> Vec<String> {
+    let mut args: std::collections::BTreeMap<u32, String> = std::collections::BTreeMap::new();
+    let Some(re) = &engine.execve_re else { return Vec::new(); };
+    for c in re.captures_iter(raw) {
+        let Ok(index) = c[1].parse::<u32>() else { continue; };
+        let value = &c[2];
+        let text = if value.starts_with('"') {
+            value.trim_matches('"').to_string()
+        } else if value == "(null)" {
+            String::new()
+        } else if value.len() % 2 == 0 && value.bytes().all(|b| b.is_ascii_hexdigit()) {
+            let bytes: Vec<u8> = (0..value.len()).step_by(2)
+                .filter_map(|i| u8::from_str_radix(&value[i..i + 2], 16).ok()).collect();
+            String::from_utf8_lossy(&bytes).replace('\0', " ").replace('\n', "; ")
+        } else {
+            value.to_string()
+        };
+        args.entry(index).or_default().push_str(&text);
+    }
+    args.into_values().collect()
 }
 
 fn decode(engine: &Engine, program: &str, message: &str) -> (String, HashMap<String, String>) {
@@ -489,7 +535,7 @@ fn eval_ast(node: &Value, selections: &HashMap<String, Vec<WazuhSelection>>, ctx
     }
 }
 
-fn derive(wazuh: &Wazuh, ctx: &HashMap<String, String>, engine: &Engine, event: &Value, agent_id: &str, source: &str, surface: &str, raw: &str) -> Vec<Value> {
+fn derive(wazuh: &Wazuh, ctx: &HashMap<String, String>, engine: &Engine, event: &Value, agent_id: &str, source: &str, surface: &str, raw: &str, text: &str, command: &str) -> Vec<Value> {
     let rule = &wazuh.rule;
     let mut entity = if rule.entity_field.is_empty() {
         String::new()
@@ -501,6 +547,7 @@ fn derive(wazuh: &Wazuh, ctx: &HashMap<String, String>, engine: &Engine, event: 
             if let Some(v) = ctx.get(k) { if !v.is_empty() { entity = v.clone(); break; } }
         }
     }
+    if entity.is_empty() { entity = truncate(command, 200); }
     if entity.is_empty() { entity = event.get("entity_id").and_then(|v| v.as_str()).unwrap_or("").to_string(); }
     let _ = agent_id;
     let title = truncate(&fmt_template(&rule.title, ctx, &engine.template_re).trim(), 200);
@@ -523,7 +570,7 @@ fn derive(wazuh: &Wazuh, ctx: &HashMap<String, String>, engine: &Engine, event: 
     m.insert("dedupe_key".into(), json!(format!("{}|rule|{}|{}", agent_id, rule.id, entity)));
     m.insert("title".into(), json!(title));
     m.insert("description".into(), json!(description));
-    m.insert("syntax_evidence".into(), json!(truncate(raw, 200)));
+    m.insert("syntax_evidence".into(), json!(truncate(text, 200)));
     m.insert("event_score".into(), event.get("event_score").cloned().unwrap_or(Value::Null));
     m.insert("entity_score".into(), event.get("entity_score").cloned().unwrap_or(Value::Null));
     m.insert("raw".into(), json!(raw));
@@ -536,11 +583,25 @@ fn detect_event(engine: &Engine, agent_id: &str, event: &Value) -> Vec<Value> {
     let category = event.get("category").and_then(|v| v.as_str()).unwrap_or("").to_string();
     let surface = event.get("surface").and_then(|v| v.as_str()).unwrap_or("").to_string();
     let host = event.get("host").and_then(|v| v.as_str()).map(|s| s.to_string()).unwrap_or_else(|| agent_id.to_string());
-    let (program, message) = program_and_message(&raw, &source, engine);
-    let (decoder_name, fields) = decode(engine, &program, &message);
+    let (program, mut message) = program_and_message(&raw, &source, engine);
+    let (decoder_name, mut fields) = decode(engine, &program, &message);
+    // text: what the rules look at; raw stays the original line in the alert
+    let mut text = raw.clone();
+    let mut full_command = String::new();
+    if raw.starts_with("type=EXECVE") {
+        let argv = execve_args(&raw, engine);
+        full_command = argv.join(" ");
+        if !full_command.trim().is_empty() {
+            text = full_command.clone();
+            message = full_command.clone();
+            fields.insert("exe".into(), argv[0].clone());
+            fields.insert("args".into(), full_command.clone());
+            fields.insert("command".into(), full_command.clone());
+        }
+    }
     let mut ctx: HashMap<String, String> = HashMap::new();
     for (k, v) in &fields { ctx.insert(k.clone(), v.clone()); }
-    ctx.insert("raw".into(), raw.clone());
+    ctx.insert("raw".into(), text.clone());
     ctx.insert("message".into(), message.clone());
     ctx.insert("program".into(), program.clone());
     ctx.insert("category".into(), category.clone());
@@ -575,6 +636,23 @@ fn detect_event(engine: &Engine, agent_id: &str, event: &Value) -> Vec<Value> {
         }
     }
     let dataset = integration(&program);
+    let field = |k: &str| fields.get(k).cloned().unwrap_or_default();
+    let mut event_code = if !audit_type.is_empty() { audit_type } else { field("type") };
+    let mut event_outcome = outcome(&format!("{} {}", text, message));
+    let mut url_path = String::new();
+    let mut url_query = String::new();
+    if decoder_name == "http_access" {
+        let (p, q) = path.split_once('?').unwrap_or((path.as_str(), ""));
+        url_path = p.to_string();
+        url_query = q.to_string();
+        if program == "haproxy" { action_value = "http-request".into(); }
+    } else if decoder_name == "docker_event" {
+        let shell = field("shell");
+        event_code = if shell.is_empty() { action_value.clone() } else { format!("exec_start: {}", shell) };
+        let exit = field("exit");
+        let failed = !exit.is_empty() && exit != "0" && field("stopped").is_empty();
+        event_outcome = if failed { "failure".into() } else { "success".into() };
+    }
     let ecs_category = match category.as_str() {
         "auth" => "authentication".to_string(),
         "http" => "web".to_string(),
@@ -583,7 +661,7 @@ fn detect_event(engine: &Engine, agent_id: &str, event: &Value) -> Vec<Value> {
         _ => category.clone(),
     };
     let wazuh_ctx: Vec<(&str, String)> = vec![
-        ("message", if message.is_empty() { raw.clone() } else { message.clone() }),
+        ("message", if message.is_empty() { text.clone() } else { message.clone() }),
         ("process.name", proc_name),
         ("process.command_line", if !command.is_empty() { command.clone() } else if !args.is_empty() { args.clone() } else { msg_field.clone() }),
         ("process.executable", exe.clone()),
@@ -598,14 +676,26 @@ fn detect_event(engine: &Engine, agent_id: &str, event: &Value) -> Vec<Value> {
         ("url.original", path.clone()),
         ("http.request.method", method.clone()),
         ("event.action", action_value),
-        ("event.code", if !audit_type.is_empty() { audit_type } else { fields.get("type").cloned().unwrap_or_default() }),
+        ("event.code", event_code),
         ("event.dataset", dataset),
         ("event.category", ecs_category),
         ("event.kind", "event".into()),
-        ("event.outcome", outcome(&format!("{} {}", raw, message))),
+        ("event.outcome", event_outcome),
         ("wazuh.integration.name", integration(&program)),
         ("host.name", host.clone()),
         ("log.level", level.clone()),
+        ("url.path", url_path),
+        ("url.query", url_query),
+        ("http.response.status_code", field("status")),
+        ("http.request.referrer", field("ref")),
+        ("user_agent.original", field("ua")),
+        ("group.name", field("group")),
+        ("package.name", field("pkg")),
+        ("service.name", field("unit")),
+        ("container.name", field("container")),
+        ("container.image.name", field("image")),
+        ("orchestrator.resource.type", field("rtype")),
+        ("network.name", field("network")),
     ];
     for (k, v) in wazuh_ctx { ctx.insert(k.into(), v); }
     let low_ctx: HashMap<String, String> = ctx.iter().map(|(k, v)| (k.clone(), lower(v))).collect();
@@ -646,7 +736,7 @@ fn detect_event(engine: &Engine, agent_id: &str, event: &Value) -> Vec<Value> {
         };
         if w.entity_field.is_empty() { w.entity_field = r.entity_field.clone(); }
         let pseudo = Wazuh { rule: w, selections: HashMap::new() };
-        out.extend(derive(&pseudo, &ctx, engine, event, agent_id, &source, &surface, &raw));
+        out.extend(derive(&pseudo, &ctx, engine, event, agent_id, &source, &surface, &raw, &text, &full_command));
     }
 
     // Wazuh rules: generic + product-specific
@@ -657,7 +747,7 @@ fn detect_event(engine: &Engine, agent_id: &str, event: &Value) -> Vec<Value> {
             if w.rule.required.iter().any(|f| ctx.get(f).map(|v| v.is_empty()).unwrap_or(true)) { continue; }
         }
         if !eval_ast(&w.rule.ast, &w.selections, &ctx) { continue; }
-        out.extend(derive(w, &ctx, engine, event, agent_id, &source, &surface, &raw));
+        out.extend(derive(w, &ctx, engine, event, agent_id, &source, &surface, &raw, &text, &full_command));
     }
 
     // IoCs
@@ -665,7 +755,7 @@ fn detect_event(engine: &Engine, agent_id: &str, event: &Value) -> Vec<Value> {
     if !engine.iocs.ips.is_empty() {
         let mut candidates: HashSet<String> = HashSet::new();
         if let Some(re) = &engine.ipv4_re {
-            for m in re.find_iter(&raw) { candidates.insert(m.as_str().to_string()); }
+            for m in re.find_iter(&text) { candidates.insert(m.as_str().to_string()); }
         }
         for v in fields.values() { candidates.insert(v.clone()); }
         let mut hits: Vec<String> = candidates.into_iter().filter(|ip| engine.iocs.ips.contains(ip)).collect();
@@ -675,7 +765,7 @@ fn detect_event(engine: &Engine, agent_id: &str, event: &Value) -> Vec<Value> {
     if !engine.iocs.domains.is_empty() {
         if let Some(re) = &engine.domain_re {
             let mut seen: HashSet<String> = HashSet::new();
-            for m in re.find_iter(&raw) {
+            for m in re.find_iter(&text) {
                 let host = m.as_str().to_lowercase();
                 let trimmed = host.trim_end_matches('.');
                 let labels: Vec<&str> = trimmed.split('.').collect();
@@ -691,7 +781,7 @@ fn detect_event(engine: &Engine, agent_id: &str, event: &Value) -> Vec<Value> {
     if !engine.iocs.hashes.is_empty() {
         if let Some(re) = &engine.sha_re {
             let mut found: HashSet<String> = HashSet::new();
-            for m in re.find_iter(&raw) { found.insert(m.as_str().to_lowercase()); }
+            for m in re.find_iter(&text) { found.insert(m.as_str().to_lowercase()); }
             let mut hits: Vec<String> = found.into_iter().filter(|h| engine.iocs.hashes.contains(h)).collect();
             hits.sort();
             for h in hits { ioc_hits.push(("sha256".into(), h)); }
@@ -713,7 +803,7 @@ fn detect_event(engine: &Engine, agent_id: &str, event: &Value) -> Vec<Value> {
         m.insert("dedupe_key".into(), json!(format!("{}|ioc|{}|{}", agent_id, kind, value)));
         m.insert("title".into(), json!(truncate(&format!("Known-bad {} seen: {}", kind, value), 200)));
         m.insert("description".into(), json!("An event matched a known-bad indicator (kind).".replace("kind", &kind)));
-        m.insert("syntax_evidence".into(), json!(truncate(&raw, 200)));
+        m.insert("syntax_evidence".into(), json!(truncate(&text, 200)));
         m.insert("event_score".into(), event.get("event_score").cloned().unwrap_or(Value::Null));
         m.insert("entity_score".into(), event.get("entity_score").cloned().unwrap_or(Value::Null));
         m.insert("raw".into(), json!(raw));

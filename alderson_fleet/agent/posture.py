@@ -122,6 +122,17 @@ def collect_ports() -> list[dict]:
     return out
 
 
+def _enabled_services() -> set[str]:
+    """Services that start at boot: one of these that is gone was not supposed to stop."""
+    try:
+        proc = subprocess.run(
+            ["systemctl", "list-unit-files", "--type=service", "--state=enabled", "--no-legend", "--plain", "--no-pager"],
+            capture_output=True, text=True, timeout=8,
+        )
+    except Exception:  # noqa: BLE001
+        return set()
+    return {line.split()[0] for line in (proc.stdout or "").splitlines() if line.strip()}
+
 def collect_services() -> list[dict]:
     try:
         proc = subprocess.run(
@@ -133,11 +144,12 @@ def collect_services() -> list[dict]:
     if proc.returncode != 0:
         return []
     out: list[dict] = []
+    enabled = _enabled_services()
     for line in (proc.stdout or "").splitlines():
         unit = (line.split() or [""])[0].strip()
         if not unit or not re.fullmatch(r"[A-Za-z0-9@_.\-]+\.service", unit):
             continue
-        out.append({"kind": "service", "key": unit, "detail": {"unit": unit, "state": "running"}})
+        out.append({"kind": "service", "key": unit, "detail": {"unit": unit, "state": "running", "enabled": unit in enabled}})
     return out
 
 

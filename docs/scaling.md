@@ -147,7 +147,7 @@ a subset. Docker collection covers `/var/lib/docker/containers/*/*-json.log`.
 
 - No PostgreSQL replication / automatic failover — one database is the single writer.
 - Sidecar pool is per manager host; there is no shared scoring queue across manager hosts.
-- Detection content is 91 built-in rules / 46 decoders plus the imported Wazuh 5 CTI pack
+- Detection content is 106 built-in rules / 66 decoders plus the imported Wazuh 5 CTI pack
   (635 rules stored, 210 active for Linux/agent sources; 425 Windows/cloud rules disabled
   until collectors exist). The reference Wazuh 5 CTI snapshot has 635 rules / 511 decoders
   (the older public 4.2 ruleset repo has 3,104 / 956). The common Linux families are covered

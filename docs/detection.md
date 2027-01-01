@@ -4,8 +4,8 @@ Kestrel ships a small, readable ruleset in plain YAML. It runs in the manager on
 
 | File | What it is | Count |
 |---|---|---|
-| `decoders.yaml` | regex decoders that turn a raw log line into named fields (`user`, `src_ip`, `command`, `path`, …) per syslog program | 46 decoders |
-| `rules.yaml` | rules that match on decoded fields and produce an alert with severity, category, entity and title | 91 rules |
+| `decoders.yaml` | regex decoders that turn a raw log line into named fields (`user`, `src_ip`, `command`, `path`, …) per syslog program | 66 decoders |
+| `rules.yaml` | rules that match on decoded fields and produce an alert with severity, category, entity and title | 106 rules |
 | `iocs.yaml` | known-bad indicators (IPv4, domain, sha256) matched against the raw line and decoded fields; a hit raises a HIGH `ioc` alert | empty by default |
 | `wazuh_rules.yaml` | Wazuh 5 CTI ruleset imported by `tools/wazuh-import/import_wazuh_rules.py` (see below) | 635 imported, 210 enabled for Linux/agent sources |
 
@@ -50,7 +50,7 @@ rules:
 - `title` may reference decoded fields with `{name}`; `tags` are free labels (MITRE ATT&CK ids where one fits).
 - Four pseudo-fields are always available: `raw`, `program`, `category`, `source`.
 
-## What the 91 rules cover
+## What the 106 rules cover
 
 | Family | Rules |
 |---|---|
@@ -124,7 +124,7 @@ re-run the importer when the snapshot updates).
   collect (auditd, linux/syslog, docker, apache-http, haproxy, wazuh-*,
   normalized-*); Linux rules verified live: SSH root password login and kernel
   module signature failure both fire on journald events through the agent path.
-- **Cost.** With the required-field prefilter the 91 built-in + 210 enabled
+- **Cost.** With the required-field prefilter the 106 built-in + 210 enabled
   Wazuh rules evaluate in ~0.88 ms/event (was 0.55 ms/event for 91 rules);
   disabled rules cost nothing.
 - **Tests.** `tests/test_wazuh_ruleset.py` checks all 635 rules load, every

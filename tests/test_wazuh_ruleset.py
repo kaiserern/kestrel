@@ -32,7 +32,7 @@ def test_all_wazuh_rules_imported_and_loadable():
     assert len(wazuh) == 635
     assert {r["id"] for r in wazuh} == ids
     stats = detection.content_stats(ST)
-    assert stats["rules_builtin"] == 91
+    assert stats["rules_builtin"] == 106
     assert stats["rules_wazuh"] == 635
     assert stats["rules_wazuh_enabled"] == 210
     for r in data:

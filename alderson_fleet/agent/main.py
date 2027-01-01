@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import contextlib
+import glob
 import gzip
 import hashlib
 import json
@@ -288,11 +289,15 @@ class Agent:
         units = cfg.get("journald_units") or []
         if units:
             events += readers.tail_journald(self.spool, units)
-        if cfg.get("files"):
+        files = list(cfg.get("files") or [])
+        if files and cfg.get("open_logs", True):
+            files += [glob.escape(p) for p in readers.open_log_files()]
+        if files:
             journal_all = any(str(u or "").strip().lower() in ("*", "all") for u in units) and bool(shutil.which("journalctl"))
-            events += readers.tail_files(self.spool, cfg.get("files") or [], journal_all=journal_all)
+            events += readers.tail_files(self.spool, files, journal_all=journal_all)
         if cfg.get("docker"):
             events += readers.tail_docker(self.spool)
+            events += readers.docker_events(self.spool)
         return events
 
     def enqueue_events(self, events: list[dict]) -> int:

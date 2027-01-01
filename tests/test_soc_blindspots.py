@@ -385,6 +385,17 @@ def test_posture_baseline_then_port_and_module_alerts(store, settings):
         {"kind": "service", "key": "evil.service", "detail": {"unit": "evil.service"}}]})["alerts"] == 0
 
 
+def test_posture_alerts_when_an_enabled_service_is_gone(store, settings):
+    aid = _agent(store, settings)
+    service = lambda name, enabled: {"kind": "service", "key": name, "detail": {"unit": name, "enabled": enabled}}
+    reports.report_posture(store, settings, aid, {"entries": [
+        service("sshd.service", True), service("nginx.service", True), service("once.service", False), service("cron.service", True)]})
+    gone = {"entries": [service("cron.service", True)]}
+    assert reports.report_posture(store, settings, aid, gone)["alerts"] == 2
+    rows = store.query("SELECT title, severity FROM alerts WHERE template_key = 'posture:service_stopped'")
+    assert {r["severity"] for r in rows if "sshd" in r["title"]} == {"HIGH"}
+    assert reports.report_posture(store, settings, aid, gone)["alerts"] == 0
+
 def test_posture_reads_ipv6_listeners_only(tmp_path):
     table = tmp_path / "tcp6"
     row = "{} 00000000000000000000000000000000:0000 {} 0:0 00:0 0 0 0 {} 1"

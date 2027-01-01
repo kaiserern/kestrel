@@ -134,7 +134,12 @@ decoders:
 
   - name: audit_execve
     program: audit
-    regex: 'type=EXECVE.*?a0="(?P<exe>[^"]+)"(?P<args>.*)'
+    regex: 'type=EXECVE.*? a0="?(?P<exe>[^"\s]+)"?(?P<args>.*)'
+
+  # RHEL 9 writes "Stopped OpenSSH server daemon." to the journal; auditd has the unit name
+  - name: audit_service
+    program: audit
+    regex: 'type=(?P<atype>SERVICE_STOP|SERVICE_START) .*?unit=(?P<unit>[\w@.:-]+).*?res=(?P<result>\w+)'
 
   - name: audit_path
     program: audit
@@ -174,9 +179,22 @@ decoders:
     program: [kernel, kern]
     regex: '(?P<comm>\S+)\[\d+\]: segfault at'
 
+  - name: segfault
+    program: systemd-coredump
+    regex: 'Process \d+ \((?P<comm>[^)]+)\) of user \d+ dumped core'
+
+  - name: kernel_disk
+    program: [kernel, kern]
+    regex: '(?P<fault>I/O error, dev|EXT4-fs error|metadata I/O error|XFS .{0,40}Corruption|Remounting filesystem read-only)(?:[ ,:(]+(?:device )?(?P<device>(?:[sv]d|xvd|dm-|nvme|md)[\w-]*))?'
+
+  # must stay above systemd_unit
+  - name: systemd_fail
+    program: systemd
+    regex: '^(?P<unit>[^\s:]+\.service): (?P<reason>Failed with result \S+|Start request repeated too quickly)'
+
   - name: systemd_unit
     program: [systemd, systemd-logind]
-    regex: '(?P<verb>Started|Stopped|Failed to start|Reloading) (?P<unit>\S+)'
+    regex: '(?P<verb>Started|Stopped|Failed to start|Reloading) (?P<unit>[\w@.:-]+\.(?:service|socket|timer|mount|target)|[^.]+)'
 
   - name: systemd_enable
     program: [systemd, systemctl]
@@ -198,13 +216,77 @@ decoders:
   # ------------------------------------------------------------------ web
   - name: http_access
     program: [http, nginx, apache, apache2, haproxy, caddy]
-    regex: '"(?P<method>[A-Z]+) (?P<path>\S+) HTTP/[0-9.]+" (?P<status>\d{3})(?: \S+ "[^"]*" "(?P<ua>[^"]*)")?'
+    regex: '(?:(?P<src_ip>[0-9a-fA-F:.]{2,45}) \S+ \S+ \[[^\]]+\] )?"(?P<method>[A-Z]+) (?P<path>\S+) HTTP/[0-9.]+" (?P<status>\d{3})(?: \S+ "(?P<ref>[^"]*)" "(?P<ua>[^"]*)")?'
+
+  # option httplog: the status comes before the request
+  - name: http_access
+    program: haproxy
+    regex: '(?P<src_ip>[0-9a-fA-F:.]{2,45}):\d+ \[[^\]]+\] \S+ \S+ [0-9/+-]+ (?P<status>\d{3}) .*"(?P<method>[A-Z]+) (?P<path>\S+) HTTP/[0-9.]+"'
 
   - name: http_error
-    program: [nginx, apache, apache2, caddy]
-    regex: '\[(?P<level>error|crit|alert|emerg)\] (?P<msg>.+)$'
+    program: [http, nginx, apache, apache2, caddy]
+    regex: '\[(?:\w+:)?(?P<level>error|crit|alert|emerg)\] (?P<msg>.+)$'
 
   # ------------------------------------------------------------------ docker
+  # dockerd's own lines, plus the docker and podman events the agent reads
   - name: docker_event
-    program: [dockerd, docker, containerd]
-    regex: 'container (?P<action>create|start|die|kill|exec) (?P<container>[A-Za-z0-9_.-]+)'
+    program: [dockerd, containerd]
+    regex: '(?P<rtype>container|image|volume|network|secret) (?P<action>create|start|die|kill|exec|oom|destroy|remove|pull|delete|untag|commit|archive-path|extract-to-dir|unpause|pause|export|connect) (?P<container>[A-Za-z0-9_./:@-]+)(?: image=(?P<image>\S+))?(?: network=(?P<network>\S+))?(?: shell=(?P<shell>\S+))?(?: exit=(?P<exit>\d+))?(?: (?P<stopped>stopped))?'
+
+  # ------------------------------------------------------------------ services, whatever file or container they log from
+  # Keep these last: a "*" decoder is tried for every line the ones above did not take.
+  - name: db_auth_fail
+    program: "*"
+    regex: 'password authentication failed for user "(?P<user>[^"]*)"'
+
+  - name: db_auth_fail
+    program: "*"
+    regex: 'no pg_hba\.conf entry for host "(?P<src_ip>[^"]+)", user "(?P<user>[^"]*)"'
+
+  - name: db_auth_fail
+    program: "*"
+    regex: 'Access denied for user ''(?P<user>[^'']*)''@''(?P<src_ip>[^'']*)'''
+
+  - name: db_auth_fail
+    program: "*"
+    regex: '"msg":"Authentication failed".*?"remote":"(?P<src_ip>[0-9a-fA-F:.]+):\d+"'
+
+  - name: redis_attack
+    program: "*"
+    regex: 'Possible SECURITY ATTACK detected.*?(?:Connection from (?P<src_ip>[0-9a-fA-F:.]+):\d+|$)'
+
+  - name: mail_auth_fail
+    program: "*"
+    regex: '\[(?P<src_ip>[0-9a-fA-F:.]+)\]: SASL \S+ authentication failed'
+
+  - name: mail_auth_fail
+    program: "*"
+    regex: 'auth failed, \d+ attempts.*?user=<(?P<user>[^>]*)>.*?rip=(?P<src_ip>[0-9a-fA-F:.]+)'
+
+  - name: ftp_auth_fail
+    program: "*"
+    regex: '\[(?P<user>[^\]]*)\] FAIL LOGIN: Client "(?:::ffff:)?(?P<src_ip>[^"]+)"'
+
+  - name: smb_auth_fail
+    program: "*"
+    regex: 'Auth: \[.*?user \[[^\]]*\]\\\[(?P<user>[^\]]*)\].*?status \[NT_STATUS_(?:WRONG_PASSWORD|NO_SUCH_USER|ACCOUNT_LOCKED_OUT)\].*?remote host \[ipv[46]:(?P<src_ip>[0-9a-fA-F:.]+):\d+\]'
+
+  - name: dns_denied
+    program: "*"
+    regex: 'client (?:@\S+ )?(?P<src_ip>[0-9a-fA-F:.]+)#\d+.*?: (?P<op>zone transfer|query|update).*? denied'
+
+  - name: vpn_auth_fail
+    program: "*"
+    regex: '(?P<src_ip>[0-9a-fA-F:.]{2,45}):\d+ (?P<reason>TLS Auth Error|TLS Error: TLS handshake failed|TLS Error: cannot locate HMAC)'
+
+  - name: fail2ban_ban
+    program: "*"
+    regex: 'NOTICE\s+\[(?P<jail>[^\]]+)\] Ban (?P<src_ip>[0-9a-fA-F:.]+)'
+
+  - name: pam_auth_fail
+    program: "*"
+    regex: 'pam_\w+\((?P<service>[^:)]+):auth\): authentication failure;.*?rhost=(?P<src_ip>\S*)(?:\s+user=(?P<user>\S+))?'
+
+  - name: disk_full
+    program: "*"
+    regex: '(?P<fault>No space left on device)'
