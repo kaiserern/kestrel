@@ -2,6 +2,10 @@
 
 All notable changes to Alderson Fleet, newest first. The dashboard Changelog page reads this file.
 
+## [0.30.1] - 2027-01-01
+**Summary:** Active agents refresh after the FIM/network group-config migration, and groups gain audit.network explicitly.
+- Migration 015 stamps `audit.network=true` and bumps active agents' config_rev; the agent's FIM loop now picks up the broadened `/opt`, `/usr/local`, `/srv`, `/home`, `/var/backups` scope on restart.
+
 ## [0.30.0] - 2026-12-31
 **Summary:** Coverage follow-up for Linux: process network telemetry, wider FIM, hash threat feeds, Wazuh ECS/audit mapping, rule-coverage audit and quieter source alerts.
 - Auditd adds `connect/bind/listen` rules (`key=alderson_net`); agent joins SYSCALL + SOCKADDR, decodes IPv4/IPv6/UNIX endpoints, reports to the new `network_events` table; manager alerts on outbound connects to IoC IPs and suspicious `/tmp`/`/dev/shm` executables.
