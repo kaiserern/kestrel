@@ -2,6 +2,11 @@
 
 All notable changes to Alderson Fleet, newest first. The dashboard Changelog page reads this file.
 
+## [0.30.9] - 2027-01-01
+**Summary:** FIM skips migrated-sg/Next.js release trees, and journald readers ignore the agent/manager's own unit logs.
+- Migration 021 adds `/home/**/.next`, `dist`, `build`, `coverage`, `releases`, `9router-orchestrator`, `migrated-sg/home/.local/state` excludes.
+- `parse_journal_entry` drops `alderson-fleet-agent.service` and `alderson-fleet-manager.service` entries, eliminating the manager-log → event → ingest feedback loop.
+
 ## [0.30.8] - 2027-01-01
 **Summary:** Exclude Codex/Claude/Cursor/VS Code plugin and session caches under /home from FIM; they contain tens of thousands of ephemeral plugin files.
 - Migration 020 appends `/home/**/.codex/.tmp`, `.codex/sessions`, `.codex/log`, `.codex/cache`, `.claude/projects`, `.claude/debug`, `.cursor`, `.config/Code*` and related caches; agents reload config.

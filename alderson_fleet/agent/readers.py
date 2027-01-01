@@ -176,9 +176,16 @@ def tail_docker(spool: Spool) -> list[dict]:
     return events
 
 
+SKIP_JOURNAL_UNITS = {"alderson-fleet-agent.service", "alderson-fleet-manager.service"}
+
+
 def parse_journal_entry(obj: dict) -> dict | None:
     """Convert one `journalctl -o json` object to an event dict."""
     if not isinstance(obj, dict):
+        return None
+    # Never ingest our own agent/manager logs: every ingested batch would make the
+    # manager log another request line, creating a feedback loop and spool backlog.
+    if str(obj.get("_SYSTEMD_UNIT") or "") in SKIP_JOURNAL_UNITS:
         return None
     msg = obj.get("MESSAGE")
     if isinstance(msg, list):

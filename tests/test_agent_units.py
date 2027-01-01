@@ -194,6 +194,16 @@ def test_tail_journald_builds_plus_terms_and_reads_json(tmp_path, monkeypatch):
     assert sp.get_state("journal_cursor") == "c1"
 
 
+def test_journal_reader_skips_own_agent_and_manager_logs():
+    entry = {"MESSAGE": "POST /v1/ingest HTTP/1.1 200 OK", "__REALTIME_TIMESTAMP": "1798783500000000",
+             "SYSLOG_IDENTIFIER": "python", "_SYSTEMD_UNIT": "alderson-fleet-manager.service"}
+    assert readers.parse_journal_entry(entry) is None
+    entry["_SYSTEMD_UNIT"] = "alderson-fleet-agent.service"
+    assert readers.parse_journal_entry(entry) is None
+    entry["_SYSTEMD_UNIT"] = "other.service"
+    assert readers.parse_journal_entry(entry)["source"] == "journald:python"
+
+
 def test_fim_full_scan_detects_create_modify_permission_delete(tmp_path):
     sp = Spool(str(tmp_path / "spool.db"))
     base = tmp_path / "etc"
