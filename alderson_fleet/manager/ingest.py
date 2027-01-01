@@ -21,6 +21,9 @@ from .detection import detect_event
 from .scoring import Sidecar
 
 MAX_EVENTS_PER_BATCH = 2000
+# the lines auditd writes for one command or system call; they share one serial number
+AUDIT_COMMAND_RECORDS = tuple(f"type={t} " for t in (
+    "SYSCALL", "EXECVE", "PATH", "CWD", "PROCTITLE", "SOCKADDR", "BPRM_FCAPS", "EOE"))
 log = logging.getLogger(__name__)
 _DETECT_POOL: ProcessPoolExecutor | None = None
 _DETECT_POOL_SIZE = 0
@@ -152,8 +155,7 @@ def ingest_events(store: Store, settings: Settings, sidecar: Sidecar, agent_id: 
     # auditd records every command, also the routine ones of Docker (runc). The model cannot tell them
     # apart, and each one would take a new entity in the worker's memory. Rules, IoCs and correlation
     # still check every line, and the command itself stays in audit_events.
-    score_indexes = [i for i in score_indexes
-                     if not str(fresh[i]["raw"] or "").startswith(("type=EXECVE", "type=SYSCALL"))]
+    score_indexes = [i for i in score_indexes if not str(fresh[i]["raw"] or "").startswith(AUDIT_COMMAND_RECORDS)]
     if score_indexes:
         try:
             scored = sidecar.score_batch(Sidecar.request_items([fresh[i] for i in score_indexes], settings.tenant))
