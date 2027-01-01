@@ -59,9 +59,18 @@ def expand_paths(paths: list[str]) -> list[str]:
     return out
 
 
-def in_scope(path: str, paths: list[str], exclude: list[str], expanded: dict[str, list[str]] | None = None) -> bool:
+def in_scope(path: str, paths: list[str], exclude: list[str], expanded: dict[str, list[str]] | None = None,
+             excl_cache: dict[str, bool] | None = None) -> bool:
     """True when iter_files(paths, exclude) would visit path."""
-    if is_excluded(path, exclude):
+    def excluded(candidate: str) -> bool:
+        if excl_cache is not None and candidate in excl_cache:
+            return excl_cache[candidate]
+        val = is_excluded(candidate, exclude)
+        if excl_cache is not None:
+            excl_cache[candidate] = val
+        return val
+
+    if excluded(path):
         return False
     for base in paths:
         if path == base:
@@ -79,7 +88,7 @@ def in_scope(path: str, paths: list[str], exclude: list[str], expanded: dict[str
         root = base.rstrip("/") + "/"
         if path.startswith(root):
             parts = path[len(root):].split("/")[:-1]
-            if not any(is_excluded(root + "/".join(parts[: i + 1]), exclude) for i in range(len(parts))):
+            if not any(excluded(root + "/".join(parts[: i + 1])) for i in range(len(parts))):
                 return True
     return False
 
@@ -220,10 +229,11 @@ def full_scan(spool: Spool, paths: list[str], exclude: list[str], max_bytes: int
         return entries, []
     delete_paths: list[str] = []
     expanded = {base: glob.glob(base, recursive=True) for base in set(paths) if glob.has_magic(base)}
+    excl_cache: dict[str, bool] = {}
     for path, old in baseline.items():
         if path in seen:
             continue
-        if not in_scope(path, paths, exclude, expanded):
+        if not in_scope(path, paths, exclude, expanded, excl_cache):
             delete_paths.append(path)
             if len(delete_paths) >= 1000:
                 spool.fim_delete_many(delete_paths)

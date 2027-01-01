@@ -2,6 +2,10 @@
 
 All notable changes to Alderson Fleet, newest first. The dashboard Changelog page reads this file.
 
+## [0.30.13] - 2027-01-01
+**Summary:** Memoize directory-exclusion checks during FIM scope reconciliation; repeated ancestor prefixes no longer cost 70 fnmatch checks per row.
+- `in_scope(..., excl_cache=...)` caches exclusion results per path/ancestor; `full_scan` shares one cache for stale-baseline cleanup.
+
 ## [0.30.12] - 2027-01-01
 **Summary:** Cache wildcard path expansion during FIM scope reconciliation so large stale baselines delete quickly.
 - `in_scope` accepts a precomputed `expanded` glob map; `full_scan` computes once per scan instead of calling `glob.glob` per baseline row.
