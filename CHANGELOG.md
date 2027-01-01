@@ -2,6 +2,10 @@
 
 All notable changes to Kestrel (formerly Alderson Fleet), newest first. The dashboard Changelog page reads this file.
 
+## [0.31.2] - 2027-01-02
+**Summary:** Fixes the agent not starting on RHEL with SELinux.
+- Agent: the service stopped with `status=226/NAMESPACE` because SELinux does not let systemd mount `/etc/audit`. The service may now write to `/etc` as a whole. Run `deploy/install-agent.sh` again on affected servers; the identity is kept.
+
 ## [0.31.1] - 2027-01-02
 **Summary:** The repository is now `kaiserern/kestrel`, and the remaining old names in the docs are gone.
 - Clone commands in the docs, the installer and the dashboard use the new address. The old GitHub address redirects, so `git pull` on existing servers keeps working.

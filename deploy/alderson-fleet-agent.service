@@ -21,7 +21,9 @@ ProtectSystem=strict
 ProtectHome=read-only
 ProtectKernelTunables=true
 ProtectControlGroups=true
-ReadWritePaths=/var/lib/alderson-fleet /var/log/alderson-fleet /etc/alderson-fleet -/etc/audit -/root/.cache/trivy /run
+# /etc as a whole, for the audit rules: SELinux on RHEL stops systemd from mounting /etc/audit itself
+# (status=226/NAMESPACE).
+ReadWritePaths=/var/lib/alderson-fleet /var/log/alderson-fleet /etc -/root/.cache/trivy /run
 LimitMEMLOCK=infinity
 MemoryHigh=4G
 MemoryMax=6G
