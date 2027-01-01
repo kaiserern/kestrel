@@ -192,7 +192,8 @@ def full_scan(spool: Spool, paths: list[str], exclude: list[str], max_bytes: int
     # baselines written before oversize files were tracked: add those files silently, once
     absorb_oversize = spool.get_state("fim_oversize") is None
     # a config change is not a file change: files entering or leaving the scope are not reported
-    scope = json.dumps([paths, exclude])
+    scope_obj = [paths, exclude]
+    scope = json.dumps(scope_obj)
     old_scope = json.loads(spool.get_state("fim_scope") or scope)
     pending_upserts: list[dict] = []
 
@@ -227,6 +228,14 @@ def full_scan(spool: Spool, paths: list[str], exclude: list[str], max_bytes: int
     if first_run:
         spool.set_state("fim_scope", scope)
         return entries, []
+    if scope_obj != old_scope:
+        # Paths/excludes changed: rebuild the local baseline from this scan instead of
+        # reconciling every stale row through the exclude matcher. Scope changes are
+        # not file-deletion events.
+        spool.fim_clear()
+        spool.fim_upsert_many(entries)
+        spool.set_state("fim_scope", scope)
+        return entries, changes
     delete_paths: list[str] = []
     expanded = {base: glob.glob(base, recursive=True) for base in set(paths) if glob.has_magic(base)}
     excl_cache: dict[str, bool] = {}
