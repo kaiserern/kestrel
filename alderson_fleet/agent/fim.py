@@ -165,11 +165,20 @@ def full_scan(spool: Spool, paths: list[str], exclude: list[str], max_bytes: int
     # a config change is not a file change: files entering or leaving the scope are not reported
     scope = json.dumps([paths, exclude])
     old_scope = json.loads(spool.get_state("fim_scope") or scope)
+    pending_upserts: list[dict] = []
+
+    def flush_upserts() -> None:
+        if pending_upserts:
+            spool.fim_upsert_many(pending_upserts)
+            pending_upserts.clear()
+
     for entry in iter_files(paths, exclude, max_bytes, baseline):
         if first_run:
             # baseline pertama kali: catat semua file, jangan dilaporkan sebagai "created"
             entries.append(entry)
-            spool.fim_upsert(entry)
+            pending_upserts.append(entry)
+            if len(pending_upserts) >= 500:
+                flush_upserts()
             continue
         path = entry["path"]
         seen.add(path)
@@ -181,22 +190,33 @@ def full_scan(spool: Spool, paths: list[str], exclude: list[str], max_bytes: int
         silent = old is None and (absorb_oversize and not entry["sha256"] or not in_scope(path, *old_scope))
         if not silent:
             changes.append(_change(now, path, kind, entry["sha256"], old["sha256"] if old else "", entry))
-        spool.fim_upsert(entry)
+        pending_upserts.append(entry)
+        if len(pending_upserts) >= 500:
+            flush_upserts()
+    flush_upserts()
     spool.set_state("fim_oversize", 1)
     if first_run:
         spool.set_state("fim_scope", scope)
         return entries, []
+    delete_paths: list[str] = []
     for path, old in baseline.items():
         if path in seen:
             continue
         if not in_scope(path, paths, exclude):
-            spool.fim_delete(path)
+            delete_paths.append(path)
+            if len(delete_paths) >= 1000:
+                spool.fim_delete_many(delete_paths)
+                delete_paths.clear()
             continue
         changes.append(
             {"ts": now, "path": path, "change": "deleted", "sha256": "", "old_sha256": old["sha256"],
              "size": 0, "mode": old.get("mode", "")}
         )
-        spool.fim_delete(path)
+        delete_paths.append(path)
+        if len(delete_paths) >= 1000:
+            spool.fim_delete_many(delete_paths)
+            delete_paths.clear()
+    spool.fim_delete_many(delete_paths)
     spool.set_state("fim_scope", scope)
     return entries, changes
 

@@ -2,6 +2,10 @@
 
 All notable changes to Alderson Fleet, newest first. The dashboard Changelog page reads this file.
 
+## [0.30.6] - 2027-01-01
+**Summary:** Batch FIM baseline writes so broad first scans do not block the agent spool.
+- `Spool.fim_upsert_many`/`fim_delete_many` and batched full_scan upserts/deletes (500/1000 rows per transaction).
+
 ## [0.30.5] - 2027-01-01
 **Summary:** Trim network telemetry noise and exclude Hermes cache/install trees from home FIM.
 - `network_events` skips AF_UNIX sockets and loopback-only connects; keeps external IPv4/IPv6 connect and local bind/listen records.

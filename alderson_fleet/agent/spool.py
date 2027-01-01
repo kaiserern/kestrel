@@ -154,6 +154,36 @@ class Spool:
              entry.get("gid", 0), entry.get("mtime", 0)),
         )
 
+    def fim_upsert_many(self, entries: list[dict]) -> None:
+        if not entries:
+            return
+        c = self.conn()
+        c.execute("BEGIN")
+        try:
+            c.executemany(
+                "INSERT INTO fim(path, sha256, size, mode, uid, gid, mtime) VALUES (?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT(path) DO UPDATE SET sha256=excluded.sha256, size=excluded.size, mode=excluded.mode, "
+                "uid=excluded.uid, gid=excluded.gid, mtime=excluded.mtime",
+                [(e["path"], e["sha256"], e.get("size", 0), e.get("mode", ""), e.get("uid", 0),
+                  e.get("gid", 0), e.get("mtime", 0)) for e in entries],
+            )
+            c.execute("COMMIT")
+        except Exception:
+            c.execute("ROLLBACK")
+            raise
+
+    def fim_delete_many(self, paths: list[str]) -> None:
+        if not paths:
+            return
+        c = self.conn()
+        c.execute("BEGIN")
+        try:
+            c.executemany("DELETE FROM fim WHERE path = ?", [(p,) for p in paths])
+            c.execute("COMMIT")
+        except Exception:
+            c.execute("ROLLBACK")
+            raise
+
     def fim_delete(self, path: str) -> None:
         self.conn().execute("DELETE FROM fim WHERE path = ?", (path,))
 
