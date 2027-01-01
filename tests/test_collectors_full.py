@@ -1,6 +1,7 @@
 from pathlib import Path
 from typing import Any
 
+from alderson_fleet.agent import readers
 from alderson_fleet.agent.readers import _is_collectable_log, journal_terms, tail_files
 from alderson_fleet.agent.spool import Spool
 from alderson_fleet.manager.agents import DEFAULT_GROUP_CONFIG
@@ -56,7 +57,6 @@ def test_rotated_and_binary_logs_are_not_collected_again():
 
 
 def test_wildcard_skips_syslog_copies_only_with_full_journal(tmp_path: Path, monkeypatch):
-    from alderson_fleet.agent import readers
 
     log = tmp_path / "messages"
     log.write_text("one\n")
