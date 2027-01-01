@@ -650,6 +650,7 @@ REGEX_ID: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"^(Mail|VPN) login failed from (.*)$"), lambda m: f"Login {m.group(1)} gagal dari {m.group(2)}"),
     (re.compile(r"^(FTP|Samba) login failed for (.*) from (.*)$"), lambda m: f"Login {m.group(1)} gagal untuk {m.group(2)} dari {m.group(3)}"),
     (re.compile(r"^Login failed on service (.+)$"), lambda m: f"Login gagal di service {m.group(1)}"),
+    (re.compile(r"^Command run: (.+)$"), lambda m: f"Perintah dijalankan: {m.group(1)}"),
     (re.compile(r"^System audit: (.+)$"), lambda m: f"Audit sistem: {m.group(1)}"),
     (re.compile(r"^Web request for a sensitive path: (.+)$"), lambda m: f"Request web ke path sensitif: {m.group(1)}"),
     (re.compile(r"^WordPress endpoint probe: (.+)$"), lambda m: f"Ada yang ngetes endpoint WordPress: {m.group(1)}"),

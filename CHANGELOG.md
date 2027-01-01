@@ -2,6 +2,11 @@
 
 All notable changes to Kestrel (formerly Alderson Fleet), newest first. The dashboard Changelog page reads this file.
 
+## [0.33.2] - 2027-01-02
+**Summary:** Far fewer alerts from routine commands, and audit alerts say what ran.
+- The model no longer raises an alert by itself for a command recorded by auditd, such as the `runc` calls Docker makes all day. Rules, known-bad indicators, attack patterns and correlation still check every command.
+- Audit alerts have a readable title, such as `Command run: sh -c ...`, instead of a piece of the raw log line.
+
 ## [0.33.1] - 2027-01-02
 **Summary:** The Teams card is readable again: shorter, and one fact per line.
 - The five attack stages and the facts are lines instead of narrow columns, and stages that were not seen share one line.

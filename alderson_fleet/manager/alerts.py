@@ -9,6 +9,7 @@ from ..common import SECURITY_CATEGORIES, redact
 from ..config import Settings
 from ..store import Store, utcnow
 from . import incidents, notify
+from .detection import _execve_args
 
 log = logging.getLogger(__name__)
 
@@ -142,10 +143,27 @@ def severity_for(tier: str, syntax_hit: bool = False) -> str:
 def alert_eligible(event: dict, settings: Settings) -> bool:
     if event.get("tier") not in settings.alert_tiers:
         return False
+    # auditd records every command, also the routine ones of Docker (runc). The model alone cannot tell
+    # them apart, so for these lines only an attack pattern counts here. Rules, IoCs and correlation
+    # still check every line, and the command itself stays in audit_events.
+    if str(event.get("raw") or "").startswith(("type=EXECVE", "type=SYSCALL")) and not event.get("syntax_hit"):
+        return False
     if event.get("category") in SECURITY_CATEGORIES or event.get("category") == "correlation":
         return True
     return bool(event.get("syntax_hit"))
 
+
+_AUDIT_FIELD_RE = re.compile(r'\b(acct|exe|comm|unit|res)="?([^"\s\']+)')
+
+def audit_title(raw: str) -> str:
+    """An auditd line in words: the command that ran, or the record type with who, what and the result."""
+    if raw.startswith("type=EXECVE"):
+        command = " ".join(_execve_args(raw)).strip()
+        if command:
+            return f"Command run: {redact(command, maxlen=110)}"
+    kind = raw[5:].split(" ", 1)[0].replace("_", " ").lower()
+    found = dict(_AUDIT_FIELD_RE.findall(raw))
+    return f"System audit: {kind}" + "".join(f", {k} {v}" for k, v in found.items())[:110]
 
 def title_for(event: dict) -> str:
     label = notify.category_label(event.get("category") or "")
@@ -153,6 +171,8 @@ def title_for(event: dict) -> str:
     evidence = (event.get("syntax_evidence") or "").strip()
     if event.get("category") == "correlation" and event.get("title"):
         return event["title"]
+    if re.match(r"type=[A-Z0-9_]+ msg=audit\(", str(event.get("raw") or "")):
+        return audit_title(event["raw"])
     if evidence:
         if (event.get("category") or "") in ("fim", "integrity"):
             return f"File change: {evidence[:80]}"

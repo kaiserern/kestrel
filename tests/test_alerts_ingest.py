@@ -216,3 +216,20 @@ def test_medium_flood_does_not_hide_a_high_alert(store, settings):
     base = {"agent_id": aid, "category": "auth", "entity_id": "203.0.113.51", "title": "x"}
     assert create_alert(store, settings, {**base, "severity": "MEDIUM", "dedupe_key": f"{aid}|m"}) is None
     assert create_alert(store, settings, {**base, "severity": "HIGH", "dedupe_key": f"{aid}|h"})
+
+def test_routine_audit_commands_do_not_alert_and_titles_are_readable(store, settings, fake_sidecar):
+    from alderson_fleet.i18n import translate_text
+    from alderson_fleet.manager.alerts import title_for
+    aid = _agent(store, settings)
+    head = "type=EXECVE msg=audit(1800000000.008:{}): "
+    runc = head.format(1) + 'argc=3 a0="runc" a1="--root" a2="/var/run/docker/runtime-runc/moby"'
+    shell = head.format(2) + 'argc=3 a0="sh" a1="-c" a2=' + b"echo hello world".hex().upper()
+    source = "file:/var/log/audit/audit.log"
+    out = ingest_events(store, settings, fake_sidecar(tiers=["incident_page", "auto_block"]), aid, [
+        {"seq": i, "ts": 1_800_000_000, "source": source, "raw": raw, "kind": "file"} for i, raw in ((1, runc), (2, shell))])
+    assert out["alerts"] == 1  # the model alone says nothing about runc; an attack pattern still alerts
+    title = store.scalar("SELECT title FROM alerts")
+    assert title == "Command run: sh -c echo hello world"
+    assert translate_text(title, "id") == "Perintah dijalankan: sh -c echo hello world"
+    login = "type=USER_AUTH msg=audit(1800000000.1:3): pid=1 uid=0 msg='op=PAM acct=\"root\" exe=\"/usr/bin/su\" res=failed'"
+    assert title_for({"raw": login, "category": "audit"}) == "System audit: user auth, acct root, exe /usr/bin/su, res failed"
