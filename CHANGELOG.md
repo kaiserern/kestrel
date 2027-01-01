@@ -2,6 +2,10 @@
 
 All notable changes to Alderson Fleet, newest first. The dashboard Changelog page reads this file.
 
+## [0.30.10] - 2027-01-01
+**Summary:** Do not queue raw audit records for network syscalls into the generic event pipeline.
+- `AuditCollector.poll_with_raw` drops raw lines for serials reported as structured network events (`alderson_net` connect/bind/listen); they still populate `network_events`, but no longer swamp `events` and detection workers.
+
 ## [0.30.9] - 2027-01-01
 **Summary:** FIM skips migrated-sg/Next.js release trees, and journald readers ignore the agent/manager's own unit logs.
 - Migration 021 adds `/home/**/.next`, `dist`, `build`, `coverage`, `releases`, `9router-orchestrator`, `migrated-sg/home/.local/state` excludes.

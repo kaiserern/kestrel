@@ -310,7 +310,21 @@ class AuditCollector:
         self._set_state("audit_offset", str(self.offset))
         self._set_state("audit_inode", str(self.inode))
         lines = raw.decode("utf-8", "replace").splitlines()
-        return lines, parse_records(lines, self.cache, pending=self.pending, flush=False)
+        events = parse_records(lines, self.cache, pending=self.pending, flush=False)
+        # Network syscalls are reported as structured network_events; do not also queue
+        # their raw audit records for the generic event pipeline (connect storms would
+        # swamp the spool and detection workers).
+        net_serials = {str(e.get("serial")) for e in events if e.get("kind") == "network"}
+        for serial, buf in self.pending.items():
+            sys_rec = buf.get("SYSCALL") or {}
+            if sys_rec.get("key") == "alderson_net" or sys_rec.get("syscall") in NETWORK_SYSCALLS:
+                net_serials.add(str(serial))
+
+        def keep_raw(line: str) -> bool:
+            m = _LINE_RE.match((line or "").strip())
+            return not (m and m.group("serial") in net_serials)
+
+        return [line for line in lines if keep_raw(line)], events
 
     def poll(self, max_bytes: int = 512 * 1024) -> list[dict]:
         return self.poll_with_raw(max_bytes)[1]
