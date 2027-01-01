@@ -37,11 +37,11 @@
       </div>
       <div class="nav-group nav-group-alerts">
         <span class="nav-label">Alerts</span>
-        <a href="/alerts" class="nav-item nav-item-lead {% if path.startswith('/alerts') and not nav_alert_category %}active{% endif %}"{% if nav_open_high %} title="{{ nav_open_high }} open critical or high alerts waiting for a decision"{% endif %}><svg class="nav-icon" aria-hidden="true"><use href="#i-bell"/></svg>All alerts{% if nav_open_high %}<span class="count hot" aria-label="{{ nav_open_high }} open critical or high alerts">{{ nav_open_high }}</span>{% endif %}</a>
+        <a href="/alerts" class="nav-item nav-item-lead {% if path.startswith(('/alerts', '/incidents')) and not nav_alert_category %}active{% endif %}"{% if nav_open_high %} title="{{ nav_open_high }} open critical or high alerts waiting for a decision"{% endif %}><svg class="nav-icon" aria-hidden="true"><use href="#i-bell"/></svg>All alerts{% if nav_open_high %}<span class="count hot" aria-label="{{ nav_open_high }} open critical or high alerts">{{ nav_open_high }}</span>{% endif %}</a>
         {% if nav_alert_categories %}
         <div class="nav-sub" aria-label="Alert categories">
           {% for c in nav_alert_categories %}
-          <a href="/alerts?category={{ c.category }}" class="nav-subitem {% if path.startswith('/alerts') and nav_alert_category == c.category %}active{% endif %}"><span>{{ c.category | cat_label }}</span><span class="nav-sub-n">{{ c.n }}</span></a>
+          <a href="/alerts?category={{ c.category }}" class="nav-subitem {% if path.startswith(('/alerts', '/incidents')) and nav_alert_category == c.category %}active{% endif %}"><span>{{ c.category | cat_label }}</span><span class="nav-sub-n">{{ c.n }}</span></a>
           {% endfor %}
         </div>
         {% endif %}

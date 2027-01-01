@@ -9,6 +9,23 @@ All three channels are independent and optional. Configure one, several, or none
 
 ## What a message looks like
 
+### Incident messages
+
+By default alerts with the same source IP are one incident, with up to three kinds of message:
+
+1. **New incident**: a conclusion as the title, what happened, how far the attack got
+   (tried to get in, signed in, became root, made new access, data going out), a short
+   timeline and what to do first. Buttons: open the incident, IP trail, log and details.
+2. **Update**: only what changed, for example a new server or a new stage.
+3. **Closed**: who closed it, how long after the first alert and what was done.
+
+The stages come from plain rules over the stored logs, without AI. `sudo` and new accounts carry
+no IP, so they are linked by server, account and time; a link that is not certain says "probably".
+"Not seen" means no evidence in the logs, not that it did not happen. `/incidents/<id>` shows the
+same facts with the raw log lines, and has the buttons to take, block, resolve or reopen.
+
+An incident without a login attack has a simpler message, and a lone alert looks like this:
+
 Every channel uses the same content model (server, category, target, time,
 case, rule origin, description, evidence line, investigation prompts, link,
 footer) and the same selected fields. Telegram renders it as HTML:

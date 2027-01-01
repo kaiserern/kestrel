@@ -2,7 +2,7 @@
 {% block title %}Alert #{{ a.id }} · HostKestrel{% endblock %}
 {% block module %}Alert #{{ a.id }}{% endblock %}
 {% block heading %}{{ a.title }}{% endblock %}
-{% block note %}<p class="note"><a class="link" href="/alerts">All alerts</a> · <a class="link" href="/hosts/{{ a.agent_id }}">{{ a.host or a.agent_id }}</a>{% if a.case_id %} · <a class="link" href="/cases/{{ a.case_id }}">case #{{ a.case_id }}</a>{% endif %}</p>{% endblock %}
+{% block note %}<p class="note"><a class="link" href="/alerts">All alerts</a>{% if a.incident_id %} · <a class="link" href="/incidents/{{ a.incident_id }}">Open the incident</a>{% endif %} · <a class="link" href="/hosts/{{ a.agent_id }}">{{ a.host or a.agent_id }}</a>{% if a.case_id %} · <a class="link" href="/cases/{{ a.case_id }}">case #{{ a.case_id }}</a>{% endif %}</p>{% endblock %}
 
 {% block content %}
 <div class="facts">

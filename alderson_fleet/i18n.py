@@ -1275,3 +1275,28 @@ UI_ID.update({
 UI_ID.update({f"Use at most {n} pieces of text, each 3 to 200 characters on its own line": f"Maksimal {n} teks, masing-masing 3 sampai 200 huruf, satu per baris"
               for n in (6, 10)})
 ATTR_ID.update({"Period": "Periode", "Period report": "Laporan periode", "Your own rules": "Rule sendiri", "Hunts": "Hunting"})
+
+# Incident page and the grouped alert list.
+UI_ID.update({
+    "Related alerts are one row. Open it to see how far it got and what to do.": "Alert yang nyambung dijadiin satu baris. Buka buat lihat udah sejauh mana dan harus ngapain.",
+    "Time": "Waktu", "Any time": "Kapan aja", "Last hour": "1 jam terakhir", "Last 24 hours": "24 jam terakhir", "Last 7 days": "7 hari terakhir",
+    "Needs a look": "Perlu dicek", "Being handled": "Lagi ditangani", "Everything": "Semua", "handled by": "dipegang", "closed by": "ditutup",
+    "Nothing matches this filter.": "Nggak ada yang cocok sama filter ini.", "Clear the filters": "Hapus filter", "to see every alert.": "buat lihat semua alert.",
+    "I'll take it": "Gw yang pegang", "Log and details": "Log dan detail", "Open the incident": "Buka insiden",
+    "Open the incident to see every alert": "Buka insiden buat lihat semua alert", "Nobody is on this yet": "Belum ada yang pegang",
+    "Reading the logs took too long, so this picture may be incomplete.": "Baca log-nya kelamaan, jadi gambaran ini mungkin belum lengkap.",
+    "What was done:": "Yang udah dilakuin:", "See the IP trail": "Lihat jejak IP", "How far it got": "Udah sejauh mana",
+    "“Not seen” means the logs show no evidence. It does not prove that it did not happen.": "“Belum terlihat” artinya belum ada buktinya di log, bukan berarti pasti nggak kejadian.",
+    "Do this now": "Kerjain sekarang", "Why this matters": "Kenapa ini serius", "Timeline": "Urutan kejadian",
+    "Click a point to read its log line.": "Klik titiknya buat baca log-nya.", "Alerts in this incident": "Alert di insiden ini",
+})
+ATTR_ID.update({"Alert status": "Status alert", "What was done": "Yang udah dilakuin", "What was done (optional)": "Yang udah dilakuin (opsional)"})
+REGEX_ID.extend([
+    (re.compile(r"^(/ )?Incident #(\d+)(.*)$"), lambda m: f"{m[1] or ''}Insiden #{m[2]}{m[3]}"),
+    (re.compile(r"^Block IP on (\d+) servers?$"), lambda m: f"Blokir IP di {m[1]} server"),
+    (re.compile(r"^Block sent to (\d+) servers$"), lambda m: f"Perintah blokir dikirim ke {m[1]} server"),
+    (re.compile(r"^Not blocked on (.+)$", re.S), lambda m: f"Nggak keblokir di {m[1]}"),
+    (re.compile(r"^([\d.,]+) alerts?$"), lambda m: f"{m[1]} alert"),
+    (re.compile(r"^(\d+) critical$"), lambda m: f"{m[1]} kritis"),
+    (re.compile(r"^(\d+) high$"), lambda m: f"{m[1]} tinggi"),
+])

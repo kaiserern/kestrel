@@ -2,17 +2,18 @@
 {% block title %}Alerts · HostKestrel{% endblock %}
 {% block module %}Alerts{% endblock %}
 {% block heading %}Alerts{% endblock %}
-{% block note %}<p class="page-sub">{{ total }} alert{{ '' if total == 1 else 's' }} in this view, newest first. Open one to read the evidence and what to check.</p>{% endblock %}
+{% block note %}<p class="page-sub">Related alerts are one row. Open it to see how far it got and what to do.</p>{% endblock %}
 {% block tools %}<a class="btn btn-sm" href="/settings#model">How alerts are raised</a>{% endblock %}
 
 {% block content %}
 <section class="ap-panel ap-filter-panel" aria-label="Alert filters">
   <form method="get" action="/alerts" class="al-filters">
-    <div class="al-field"><label for="f-status">Status</label>
-      <select id="f-status" name="status" class="input input-sm">
-        <option value="">Any status</option>
-        {% for s in ['new', 'acked', 'snoozed', 'false_positive', 'resolved'] %}
-          <option value="{{ s }}" {% if filters.status == s %}selected{% endif %}>{{ s.replace('_', ' ') }}</option>
+    <input type="hidden" name="view" value="{{ view }}">
+    {% if filters.status %}<input type="hidden" name="status" value="{{ filters.status }}">{% endif %}
+    <div class="al-field"><label for="f-since">Time</label>
+      <select id="f-since" name="since" class="input input-sm">
+        {% for v, label in [('', 'Any time'), (1, 'Last hour'), (24, 'Last 24 hours'), (168, 'Last 7 days')] %}
+          <option value="{{ v or 0 }}" {% if filters.since == v %}selected{% endif %}>{{ label }}</option>
         {% endfor %}
       </select>
     </div>
@@ -43,7 +44,8 @@
   </form>
 </section>
 
-<section class="ap-panel export-panel" id="alert-export" aria-label="Export alert report">
+<details class="ap-panel export-panel" id="alert-export">
+  <summary class="btn btn-sm">Export report</summary>
   <div class="ap-panel-head">
     <div><h2 class="ap-panel-title">Export report</h2><p class="ap-panel-sub">{% if filters.category %}{{ filters.category | cat_label }} · {% endif %}{{ total }} matching alert{{ '' if total == 1 else 's' }} in this view. Choose a template and format; exports include summary charts and follow the filters above.</p></div>
     <span class="mono small muted">{{ 'category view' if filters.category else 'all alerts' }}</span>
@@ -54,6 +56,7 @@
     <input type="hidden" name="category" value="{{ filters.category }}">
     <input type="hidden" name="agent" value="{{ filters.agent }}">
     <input type="hidden" name="q" value="{{ filters.q }}">
+    <input type="hidden" name="since" value="{{ filters.since or 0 }}">
     <div class="export-grid">
       <div class="al-field export-template"><label for="alert-template">Report template</label>
         <select id="alert-template" name="template" class="input input-sm">
@@ -77,63 +80,71 @@
       <p class="export-note">Custom values are used when “Custom report” is selected. PDF and Word include severity and status charts plus an evidence table; CSV exports the current filtered rows.</p>
     </details>
   </form>
-</section>
+</details>
+
+<nav class="inc-tabs" aria-label="Alert status">
+  {% for v, label in [('open', 'Needs a look'), ('working', 'Being handled'), ('done', 'Finished'), ('all', 'Everything')] %}
+  <a href="/alerts?view={{ v }}{% if qs %}&{{ qs }}{% endif %}" class="{{ 'on' if view == v }}" {% if view == v %}aria-current="page"{% endif %}><span>{{ label }}</span><b>{{ tabs[v].n | num }}</b>
+    {% if v in ['open', 'working'] %}{% if tabs[v].critical %}<span class="sev-tag critical">{{ tabs[v].critical }} critical</span>{% endif %}{% if tabs[v].high %}<span class="sev-tag high">{{ tabs[v].high }} high</span>{% endif %}{% endif %}</a>
+  {% endfor %}
+</nav>
 
 <section class="ap-panel ap-alerts-panel" aria-label="Alerts list">
-  {% if not alerts %}
-    <div class="empty">Nothing matches this filter. <a class="text-link" href="/alerts">Clear the filters</a> to see every alert.</div>
+  {% if not rows %}
+    <div class="empty">Nothing matches this filter. <a class="text-link" href="/alerts?view=all">Clear the filters</a> to see every alert.</div>
   {% else %}
   <ul class="al-list">
-    {% for a in alerts %}
-    <li class="al-row">
-      <div class="al-row-head">
-        <div class="al-row-tags">
-          <span class="sev-tag {{ a.severity | lower }}">{{ a.severity }}</span>
-          <span class="level-pill">level {{ a.rule_level or a.severity | lower }}</span>
-          <span class="al-when">{{ a.ts | ago }}</span>
+    {% for r in rows %}
+    {% set link = '/incidents/%s' % r.incident_id if r.incident_id else '/alerts/%s' % r.alerts[0].id %}
+    <li class="al-row inc-row {{ r.severity | lower }}">
+      <div class="inc-main">
+        <span class="sev-tag {{ r.severity | lower }}">{{ r.severity }}</span>
+        <div class="inc-what">
+          <h3 class="al-title"><a href="{{ link }}">{{ r.title }}</a></h3>
+          <div class="al-meta">{{ r.hosts }} <span>·</span> <span>{{ r.n | num }} alert{{ '' if r.n == 1 else 's' }}</span> <span>·</span> <span class="al-when" title="{{ r.last_ts | ts }}">{{ r.last_ts | ago }}</span>{% if r.owner and r.state != 'done' %} <span>·</span> <span>handled by</span> {{ r.owner }}{% endif %}</div>
         </div>
-        <div class="al-row-right">
-          <span class="alert-status {{ a.status }}">{{ a.status.replace('_', ' ') }}</span>
-          <a class="btn btn-xs btn-secondary" href="/alerts/{{ a.id }}">Details</a>
-        </div>
-      </div>
-      <h3 class="al-title"><a href="/alerts/{{ a.id }}">{{ a.title }}</a></h3>
-      <div class="al-meta">
-        <a href="/hosts/{{ a.agent_id }}">{{ a.host or a.agent_id }}</a>
-        <span>·</span> {{ a.category | cat_label }}
-        {% if a.entity_id %}<span>·</span> target <span class="mono">{% if a.entity_id is ip %}<a class="link" href="/ip?q={{ a.entity_id | urlencode }}">{{ a.entity_id }}</a>{% else %}{{ a.entity_id }}{% endif %}</span>{% endif %}
-        {% if a.case_id %}<span>·</span> <a href="/cases/{{ a.case_id }}">case #{{ a.case_id }}</a>{% endif %}
-      </div>
-      {% if a.description %}<p class="al-desc">{{ a.description }}</p>{% endif %}
-      {% if a.raw %}
-      <div class="al-evidence">
-        <span class="al-ev-label">Evidence line</span>
-        <pre class="evidence-block">{{ a.raw }}</pre>
-      </div>
-      {% endif %}
-      <div class="al-row-foot">
-        <span class="rule-meta">Raised by {{ a | origin }}{% if a.rule_product %} · product {{ a.rule_product }}{% endif %}{% if a.rule_tags %} · tags {{ a.rule_tags }}{% endif %}</span>
-        {% if user.role != 'viewer' %}
-        <form method="post" action="/alerts/{{ a.id }}/action" class="al-actions">
+        {% if r.told %}<span class="inc-dots" role="img" aria-label="{% for s in r.told.stages %}{{ s[0] }}: {{ s[1] }}. {% endfor %}">{% for s in r.told.stages %}<i class="{{ 'on' if s[2] }}" title="{{ s[0] }}: {{ s[1] }}"></i>{% endfor %}</span>{% endif %}
+        {% if r.incident_id and user.role != 'viewer' %}
+        <form method="post" action="/incidents/{{ r.incident_id }}/action" class="al-actions">
           <input type="hidden" name="csrf" value="{{ csrf }}">
-          {% if a.status == 'new' %}<button class="btn btn-xs btn-secondary" name="action" value="ack" type="submit">Acknowledge</button>{% endif %}
-          {% if a.status in ['new', 'acked', 'snoozed'] %}
-            <button class="btn btn-xs" name="action" value="resolve" type="submit">Resolve</button>
-            <button class="btn btn-xs btn-quiet" name="action" value="false_positive" type="submit">Not a threat</button>
-          {% else %}
-            <button class="btn btn-xs btn-quiet" name="action" value="reopen" type="submit">Reopen</button>
-          {% endif %}
+          {% if r.state == 'open' %}<button class="btn btn-xs btn-secondary" name="action" value="take" type="submit">I'll take it</button>{% endif %}
+          {% if r.state != 'done' %}<button class="btn btn-xs" name="action" value="resolve" type="submit">Resolve</button>
+          <button class="btn btn-xs btn-quiet" name="action" value="false_positive" type="submit">Not a threat</button>
+          {% else %}<button class="btn btn-xs btn-quiet" name="action" value="reopen" type="submit">Reopen</button>{% endif %}
         </form>
         {% endif %}
       </div>
+      <details class="inc-fold"><summary>Log and details</summary>
+        {% for a in r.alerts %}
+        <div class="inc-alert">
+          <div class="al-meta"><span class="sev-tag {{ a.severity | lower }}">{{ a.severity }}</span> <span class="level-pill">level {{ a.rule_level or a.severity | lower }}</span> <a href="/alerts/{{ a.id }}">{{ a.title }}</a></div>
+          <div class="al-meta">{{ a.ts | ts }} <span>·</span> <a href="/hosts/{{ a.agent_id }}">{{ a.host }}</a> <span>·</span> {{ a.category | cat_label }}{% if a.entity_id %} <span>·</span> target <span class="mono">{% if a.entity_id is ip %}<a class="link" href="/ip?q={{ a.entity_id | urlencode }}">{{ a.entity_id }}</a>{% else %}{{ a.entity_id }}{% endif %}</span>{% endif %}{% if a.case_id %} <span>·</span> <a href="/cases/{{ a.case_id }}">case #{{ a.case_id }}</a>{% endif %}</div>
+          {% if a.description %}<p class="al-desc">{{ a.description }}</p>{% endif %}
+          {% if a.raw %}<div class="al-evidence"><span class="al-ev-label">Evidence line</span><pre class="evidence-block">{{ a.raw }}</pre></div>{% endif %}
+          <div class="al-row-foot">
+            <span class="rule-meta">Raised by {{ a | origin }}{% if a.rule_product %} · product {{ a.rule_product }}{% endif %}{% if a.rule_tags %} · tags {{ a.rule_tags }}{% endif %}</span>
+            {% if not r.incident_id and user.role != 'viewer' %}
+            <form method="post" action="/alerts/{{ a.id }}/action" class="al-actions">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              {% if a.status == 'new' %}<button class="btn btn-xs btn-secondary" name="action" value="ack" type="submit">I'll take it</button>{% endif %}
+              {% if a.status in ['new', 'acked', 'snoozed'] %}<button class="btn btn-xs" name="action" value="resolve" type="submit">Resolve</button>
+              <button class="btn btn-xs btn-quiet" name="action" value="false_positive" type="submit">Not a threat</button>
+              {% else %}<button class="btn btn-xs btn-quiet" name="action" value="reopen" type="submit">Reopen</button>{% endif %}
+            </form>
+            {% endif %}
+          </div>
+        </div>
+        {% endfor %}
+        {% if r.n > r.alerts | length %}<p class="hint"><a class="text-link" href="{{ link }}">Open the incident to see every alert</a></p>{% endif %}
+      </details>
     </li>
     {% endfor %}
   </ul>
   {% if pages > 1 %}
   <nav class="pager" aria-label="Pages">
-    {% if page_no > 1 %}<a class="btn btn-sm" href="?page_no={{ page_no - 1 }}&status={{ filters.status }}&severity={{ filters.severity }}&category={{ filters.category }}&agent={{ filters.agent }}&q={{ filters.q }}">← Newer</a>{% endif %}
+    {% if page_no > 1 %}<a class="btn btn-sm" href="/alerts?view={{ view }}&page_no={{ page_no - 1 }}{% if qs %}&{{ qs }}{% endif %}">← Newer</a>{% endif %}
     <span class="mono small muted">Page {{ page_no }} of {{ pages }}</span>
-    {% if page_no < pages %}<a class="btn btn-sm" href="?page_no={{ page_no + 1 }}&status={{ filters.status }}&severity={{ filters.severity }}&category={{ filters.category }}&agent={{ filters.agent }}&q={{ filters.q }}">Older →</a>{% endif %}
+    {% if page_no < pages %}<a class="btn btn-sm" href="/alerts?view={{ view }}&page_no={{ page_no + 1 }}{% if qs %}&{{ qs }}{% endif %}">Older →</a>{% endif %}
   </nav>
   {% endif %}
   {% endif %}

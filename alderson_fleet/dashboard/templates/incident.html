@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+{% block title %}Incident #{{ i.id }} · HostKestrel{% endblock %}
+{% block module %}Incident #{{ i.id }}{% endblock %}
+{% block heading %}{{ title }}{% endblock %}
+{% block note %}<p class="note"><a class="link" href="/alerts">All alerts</a> · <span class="sev-tag {{ severity | lower }}">{{ severity }}</span> · {% if state == 'done' %}<span>Finished</span>{% if i.closed_by %} · <span>closed by</span> {{ i.closed_by }}{% endif %}{% elif i.owner %}<span>handled by</span> {{ i.owner }}{% else %}<span>Nobody is on this yet</span>{% endif %} · {{ when }}</p>{% endblock %}
+
+{% block content %}
+{% if told %}<p class="inc-story">{{ told.text }}</p>{% endif %}
+{% if told and told.partial %}<p class="hint">Reading the logs took too long, so this picture may be incomplete.</p>{% endif %}
+{% if i.close_note %}<p class="hint"><b>What was done:</b> <span>{{ i.close_note }}</span></p>{% endif %}
+
+<div class="inc-actions">
+  {% if user.role != 'viewer' %}
+  <form method="post" action="/incidents/{{ i.id }}/action" class="inline-form wrap">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    {% if state != 'done' %}
+      {% if ip and user.role == 'admin' %}<button class="btn btn-primary" name="action" value="block" type="submit">Block IP on {{ reached }} server{{ '' if reached == 1 else 's' }}</button>{% endif %}
+      {% if state == 'open' or not i.owner %}<button class="btn" name="action" value="take" type="submit">I'll take it</button>{% endif %}
+    {% else %}<button class="btn" name="action" value="reopen" type="submit">Reopen</button>{% endif %}
+  </form>
+  {% endif %}
+  {% if ip %}<a class="btn" href="/ip?q={{ ip | urlencode }}">See the IP trail</a>{% endif %}
+  {% if user.role != 'viewer' and state != 'done' %}
+  <form method="post" action="/incidents/{{ i.id }}/action" class="inline-form wrap">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input class="input input-sm" name="note" maxlength="500" aria-label="What was done" placeholder="What was done (optional)">
+    <button class="btn" name="action" value="resolve" type="submit">Resolve</button>
+    <button class="btn btn-quiet" name="action" value="false_positive" type="submit">Not a threat</button>
+  </form>
+  {% endif %}
+</div>
+
+{% if told %}
+<section class="section-block"><div class="card">
+  <div class="section-head"><h2>How far it got</h2></div>
+  <ol class="inc-stages">
+    {% for label, value, lit in told.stages %}<li class="{{ 'on' if lit }}"><b>{{ label }}</b><span>{{ value }}</span></li>{% endfor %}
+  </ol>
+  <p class="hint">“Not seen” means the logs show no evidence. It does not prove that it did not happen.</p>
+</div></section>
+{% endif %}
+
+<div class="inc-two">
+  <section class="section-block"><div class="card">
+    <div class="section-head"><h2>Do this now</h2></div>
+    <ol class="inc-steps">{% for s in steps %}<li>{{ s }}</li>{% endfor %}</ol>
+  </div></section>
+  {% if told and told.reasons %}
+  <section class="section-block"><div class="card">
+    <div class="section-head"><h2>Why this matters</h2></div>
+    <ul class="inc-steps">{% for s in told.reasons %}<li>{{ s }}</li>{% endfor %}</ul>
+  </div></section>
+  {% endif %}
+</div>
+
+{% if points %}
+<section class="section-block"><div class="card">
+  <div class="section-head"><h2>Timeline</h2><span class="hint">Click a point to read its log line.</span></div>
+  <div class="inc-lanes">
+    {% for host, items in lanes.items() %}
+    <div class="inc-lane"><span class="mono">{{ host }}</span><div class="inc-track">
+      {% for p in items %}<a class="inc-dot {{ p.kind }}" style="left:{{ p.left }}%" href="#log-{{ p.nr }}" title="{{ p.ts | ts }} · {{ p.text }}" aria-label="{{ p.text }}"></a>{% endfor %}
+    </div></div>
+    {% endfor %}
+  </div>
+  {% for p in points %}
+  <details class="inc-event"><summary><i class="inc-dot {{ p.kind }}"></i><span class="mono">{{ p.ts | ts }}</span><b>{{ p.host }}</b><span>{{ p.text }}</span></summary>
+    <pre class="evidence-block" id="log-{{ p.nr }}">{{ p.raw or '-' }}</pre></details>
+  {% endfor %}
+</div></section>
+{% endif %}
+
+<section class="section-block"><div class="card">
+  <div class="section-head"><h2>Alerts in this incident</h2><span class="hint">{{ count | num }}</span></div>
+  <ul class="row-list">
+    {% for a in alerts %}<li class="row-item"><span class="sev-tag {{ a.severity | lower }}">{{ a.severity }}</span> <a class="link" href="/alerts/{{ a.id }}">{{ a.title }}</a> <span class="muted small">{{ a.host }} · {{ a.ts | ts }}</span></li>{% endfor %}
+  </ul>
+</div></section>
+{% endblock %}

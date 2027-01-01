@@ -138,6 +138,7 @@ def tick(store: Store, settings: Settings, node_id: str, now: datetime | None = 
 
     attempt("daily partitions", ensure_partitions, store)
     attempt("incidents", incidents.flush, store, settings)
+    attempt("incident stories", incidents.refresh, store, settings)
     attempt("ip backfill", ipforensics.backfill, store)
     attempt("disk check", check_disk, store, settings)
     attempt("response actions", response.sweep, store)

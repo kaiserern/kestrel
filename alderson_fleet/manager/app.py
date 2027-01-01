@@ -32,7 +32,7 @@ from . import ai_analyst
 from . import alerts as alert_svc
 from . import compliance as compliance_svc
 from ..changelog import load_changelog
-from . import custom_rules, incidents, insights, ipforensics, maintenance, notify, reports, reporting as report_svc, response as response_svc, security
+from . import custom_rules, incidents, insights, ipforensics, maintenance, notify, reports, reporting as report_svc, response as response_svc, security, story
 from .audit import log_action
 from .ingest import ingest_events
 from .scoring import Sidecar
@@ -832,7 +832,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
             },
         )
 
-    def _alert_filter_clause(status: str, severity: str, category: str, agent: str, q: str):
+    def _alert_filter_clause(status: str, severity: str, category: str, agent: str, q: str, since: int = 0):
         where, params = [], []
         if status:
             where.append("a.status = %s"); params.append(status)
@@ -845,6 +845,8 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
         if q:
             where.append("(a.title ILIKE %s OR a.description ILIKE %s OR a.raw ILIKE %s OR a.entity_id ILIKE %s)")
             params += [f"%{q}%"] * 4
+        if since > 0:
+            where.append("a.ts > now() - %s * interval '1 hour'"); params.append(min(since, 87600))
         return (("WHERE " + " AND ".join(where)) if where else ""), tuple(params)
 
     def _export_response(payload: bytes, ext: str, name: str) -> Response:
@@ -854,8 +856,8 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
         return Response(content=payload, media_type=media, headers={
             "Content-Disposition": f'attachment; filename="{report_svc.safe_filename(name)}.{ext}"'})
 
-    def _alert_export_rows(status: str, severity: str, category: str, agent: str, q: str, lang: str = "en"):
-        clause, params = _alert_filter_clause(status, severity, category, agent, q)
+    def _alert_export_rows(status: str, severity: str, category: str, agent: str, q: str, lang: str = "en", since: int = 0):
+        clause, params = _alert_filter_clause(status, severity, category, agent, q, since)
         rows = store.query(
             f"SELECT a.id, a.ts, a.severity, a.status, a.category, a.agent_id, ag.host, a.title, "
             f"a.description, a.raw, a.syntax_evidence, a.entity_id FROM alerts a "
@@ -871,35 +873,132 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
 
     @app.get("/alerts", response_class=HTMLResponse)
     def alerts_page(request: Request, status: str = "", severity: str = "", category: str = "", agent: str = "",
-                    q: str = "", page_no: int = 1):
-        user = require_page_user(request)
-        clause, params = _alert_filter_clause(status, severity, category, agent, q)
-        per_page = 60
-        total = int(store.scalar(f"SELECT count(*) FROM alerts a {clause}", tuple(params)) or 0)
+                    q: str = "", since: int = 0, view: str = "", page_no: int = 1):
+        """One row per incident. An alert from before incidents existed is a row by itself."""
+        require_page_user(request)
+        lang = request_language(request)
+        if view not in ("open", "working", "done", "all"):
+            view = "all" if status or agent or q else "open"  # a link to specific alerts must always show them
+        clause, params = _alert_filter_clause(status, severity, category, agent, q, since)
+        # ponytail: groups every matching alert on each view; store the state on incidents when that gets slow
+        groups = (
+            "WITH g AS (SELECT coalesce('i' || a.incident_id, 'a' || a.id) AS gid, max(a.incident_id) AS incident_id, "
+            "count(*) AS n, min(a.ts) AS first_ts, max(a.ts) AS last_ts, count(DISTINCT a.agent_id) AS servers, "
+            "max(CASE a.severity WHEN 'CRITICAL' THEN 4 WHEN 'HIGH' THEN 3 WHEN 'MEDIUM' THEN 2 ELSE 1 END) AS rank, "
+            "CASE WHEN bool_or(a.status = 'new') THEN 'open' WHEN bool_or(a.status IN ('acked', 'snoozed')) THEN 'working' "
+            f"ELSE 'done' END AS state FROM alerts a {clause} GROUP BY 1), "
+            "s AS (SELECT g.*, CASE WHEN i.likely THEN 4 ELSE g.rank END AS sev, i.key, i.owner, i.facts "
+            "FROM g LEFT JOIN incidents i ON i.id = g.incident_id) ")
+        tabs = {v: {"n": 0, "critical": 0, "high": 0} for v in ("open", "working", "done", "all")}
+        total = 0
+        for r in store.query(groups + "SELECT state, sev, count(*) AS n, sum(n) AS alerts FROM s GROUP BY 1, 2", params):
+            total += int(r["alerts"])
+            for tab in (tabs[r["state"]], tabs["all"]):
+                tab["n"] += r["n"]
+                tab["critical"] += r["n"] * (r["sev"] == 4)
+                tab["high"] += r["n"] * (r["sev"] == 3)
+        per_page = 40
+        pages = max((tabs[view]["n"] + per_page - 1) // per_page, 1)
+        page_no = max(1, min(page_no, pages))
         rows = store.query(
-            f"SELECT a.id, a.ts, a.agent_id, ag.host, a.severity, a.title, a.description, a.status, a.category, "
-            f"a.entity_id, a.tier, a.case_id, a.raw, a.syntax_evidence, a.template_key, a.rule_level, a.rule_source, "
-            f"a.rule_tags, a.rule_product, a.notes, a.source "
-            f"FROM alerts a LEFT JOIN agents ag ON ag.agent_id = a.agent_id {clause} "
-            f"ORDER BY a.ts DESC LIMIT {per_page} OFFSET {(max(page_no, 1) - 1) * per_page}",
-            tuple(params),
-        )
-        cats = store.query("SELECT DISTINCT category FROM alerts ORDER BY category")
-        agents = store.query("SELECT agent_id, host FROM agents ORDER BY host")
-        pages = max((total + per_page - 1) // per_page, 1)
-        return page(
-            request,
-            "alerts.html",
-            {"alerts": rows, "total": total, "page_no": page_no, "pages": pages, "cats": cats, "agents": agents,
-             "filters": {"status": status, "severity": severity, "category": category, "agent": agent, "q": q}},
-        )
+            groups + "SELECT * FROM s WHERE %s = 'all' OR state = %s ORDER BY "
+            + ("sev DESC, " if view == "open" else "") + "last_ts DESC, gid LIMIT %s OFFSET %s",
+            (*params, view, view, per_page, (page_no - 1) * per_page))
+        # the newest alerts of each row, for its title and the folded part
+        members: dict[str, list[dict]] = {}
+        where = f"{clause} AND" if clause else "WHERE"
+        for a in store.query(
+                "SELECT * FROM (SELECT a.id, a.ts, a.agent_id, coalesce(ag.host, a.agent_id) AS host, a.severity, a.title, "
+                "a.description, a.status, a.category, a.entity_id, a.tier, a.case_id, a.raw, a.rule_level, a.rule_source, "
+                "a.rule_tags, a.rule_product, a.source, coalesce('i' || a.incident_id, 'a' || a.id) AS gid, "
+                "row_number() OVER (PARTITION BY coalesce('i' || a.incident_id, 'a' || a.id) ORDER BY a.ts DESC, a.id DESC) AS nr "
+                f"FROM alerts a LEFT JOIN agents ag ON ag.agent_id = a.agent_id {where} "
+                "(a.incident_id = ANY(%s) OR a.id = ANY(%s))) x WHERE nr <= 5 ORDER BY ts DESC",
+                (*params, [r["incident_id"] for r in rows if r["incident_id"]],
+                 [int(r["gid"][1:]) for r in rows if not r["incident_id"]])):
+            members.setdefault(a["gid"], []).append(a)
+        rows = [r for r in rows if r["gid"] in members]  # removed between the two queries
+        for r in rows:
+            r["alerts"] = members[r["gid"]]
+            hosts = list(dict.fromkeys(a["host"] for a in r["alerts"]))
+            r["hosts"] = ", ".join(hosts[:3]) + (f" +{r['servers'] - len(hosts[:3])}" if r["servers"] > len(hosts[:3]) else "")
+            r["severity"] = {4: "CRITICAL", 3: "HIGH", 2: "MEDIUM"}.get(r["sev"], "LOW")
+            r["told"] = story.describe(r["facts"] or {}, lang)
+            r["title"] = r["told"]["title"] if r["told"] else incidents.title_of(
+                r["key"] or "", r["alerts"], lang, r["hosts"], r["n"], r["servers"])
+        filters = {"status": status, "severity": severity, "category": category, "agent": agent, "q": q, "since": since or ""}
+        return page(request, "alerts.html", {
+            "rows": rows, "total": total, "page_no": page_no, "pages": pages, "view": view, "tabs": tabs, "filters": filters,
+            "qs": urllib.parse.urlencode({k: v for k, v in filters.items() if v}),
+            "cats": store.query("SELECT DISTINCT category FROM alerts ORDER BY category"),
+            "agents": store.query("SELECT agent_id, host FROM agents ORDER BY host")})
+
+    @app.get("/incidents/{incident_id}", response_class=HTMLResponse)
+    def incident_page(request: Request, incident_id: int):
+        require_page_user(request)
+        row = store.query_one("SELECT * FROM incidents WHERE id = %s", (incident_id,))
+        rows = incidents.alerts_of(store, incident_id) if row else []
+        if not rows:
+            raise HTTPException(status_code=404, detail="incident not found")
+        if row["facts_at"] is None and row["key"].startswith("ip:"):
+            incidents.update_facts(store, settings, row, rows)
+        lang = request_language(request)
+        told = story.describe(row["facts"], lang)
+        hosts = list(dict.fromkeys(r["host"] for r in rows))
+        points = story.events(row["facts"], lang) if told else []
+        points += [{"ts": r["ts"], "host": r["host"], "kind": "alert", "text": i18n.translate_text(r["title"], lang), "raw": redact(r["raw"] or "", maxlen=500)}
+                   for r in rows if not told or r["category"] != "auth"][:40]
+        points.sort(key=lambda p: p["ts"])
+        start = points[0]["ts"] if points else rows[0]["ts"]
+        width = max((points[-1]["ts"] - start).total_seconds(), 1) if points else 1
+        lanes: dict[str, list[dict]] = {}
+        for nr, p in enumerate(points, 1):
+            p.update(nr=nr, left=round(2 + 96 * (p["ts"] - start).total_seconds() / width, 1))
+            lanes.setdefault(p["host"], []).append(p)
+        statuses = {r["status"] for r in rows}
+        server = ", ".join(hosts[:3]) + (f" +{len(hosts) - 3}" if len(hosts) > 3 else "")
+        return page(request, "incident.html", {
+            "i": row, "told": told, "alerts": rows[::-1][:100], "count": len(rows), "points": points, "lanes": lanes,
+            "title": told["title"] if told else incidents.title_of(row["key"], rows, lang, server),
+            "severity": incidents.severity_of(rows, row["likely"]), "ip": row["key"][3:] if row["key"].startswith("ip:") else "",
+            "when": incidents._range(rows[0]["ts"], rows[-1]["ts"], lang),
+            "state": "open" if "new" in statuses else "working" if statuses & {"acked", "snoozed"} else "done",
+            "reached": len({*row["agents"], *(row["facts"].get("hosts") or {})}),
+            "steps": told["steps"] if told else alert_svc.steps_for(rows[-1]["category"])})
+
+    @app.post("/incidents/{incident_id}/action")
+    def incident_action(request: Request, incident_id: int, action: str = Form(...), csrf: str = Form(""), note: str = Form("")):
+        user = require_page_user(request)
+        check_csrf(request, user, csrf)
+        require_role(user, "admin" if action == "block" else "analyst")
+        row = store.query_one("SELECT * FROM incidents WHERE id = %s", (incident_id,))
+        if not row:
+            raise HTTPException(status_code=404, detail="incident not found")
+        if action == "block" and row["key"].startswith("ip:"):
+            done, refused = 0, []
+            for agent_id in sorted({*row["agents"], *(row["facts"].get("hosts") or {})}):
+                try:  # a day, or less when the group of the server allows less
+                    response_svc.block_now(store, settings, agent_id, row["key"][3:], 86400, user["username"], client_ip(request))
+                    done += 1
+                except ValueError as exc:
+                    refused.append(f"{(row['facts'].get('hosts') or {}).get(agent_id, agent_id)}: {i18n.translate_text(str(exc), request_language(request))}")
+            result = {"notice": f"Block sent to {done} servers"} if done else {}
+            if refused:
+                result["error"] = "Not blocked on " + "; ".join(refused[:5]) + (f" (+{len(refused) - 5})" if len(refused) > 5 else "")
+            return RedirectResponse(f"/incidents/{incident_id}?{urllib.parse.urlencode(result)}", status_code=303)
+        if action not in incidents.ACTIONS:
+            raise HTTPException(status_code=400, detail="unknown action")
+        if incidents.act(store, incident_id, action, user["username"], note.strip()[:500]):
+            alert_svc._notify_pool.submit(incidents.send_closed, store, settings, incident_id)
+        log_action(store, f"incident.{action}", actor=user["username"], ip=client_ip(request), object=str(incident_id))
+        return RedirectResponse(request.headers.get("referer") or f"/incidents/{incident_id}", status_code=303)
 
     @app.get("/alerts/export.csv")
     def alerts_export_csv(request: Request, status: str = "", severity: str = "", category: str = "", agent: str = "",
-                          q: str = ""):
+                          q: str = "", since: int = 0):
         user = require_page_user(request)
         lang = request_language(request)
-        rows = report_svc.alert_export_rows(_alert_export_rows(status, severity, category, agent, q, lang))
+        rows = report_svc.alert_export_rows(_alert_export_rows(status, severity, category, agent, q, lang, since))
         payload = report_svc._csv_bytes(report_svc.display_rows(rows, lang), report_svc.alert_columns("audit", lang))
         log_action(store, "alerts.export", actor=user["username"], ip=client_ip(request),
                    object=category or "all", detail={"format": "csv", "rows": len(rows)})
@@ -908,12 +1007,12 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
     @app.get("/alerts/export.{fmt}")
     def alerts_export(request: Request, fmt: str, status: str = "", severity: str = "", category: str = "", agent: str = "",
                       q: str = "", template: str = "audit", title: str = "", subtitle: str = "",
-                      prepared_by: str = "", footer: str = "", accent: str = ""):
+                      prepared_by: str = "", footer: str = "", accent: str = "", since: int = 0):
         user = require_page_user(request)
         if fmt not in ("pdf", "docx"):
             raise HTTPException(404)
         lang = request_language(request)
-        rows = report_svc.alert_export_rows(_alert_export_rows(status, severity, category, agent, q, lang))
+        rows = report_svc.alert_export_rows(_alert_export_rows(status, severity, category, agent, q, lang, since))
         tpl = report_svc.resolve_template(template, default_title=report_svc.tr("Alert report", lang),
                                           default_subtitle=report_svc.tr("Alerts from HostKestrel", lang),
                                           title=title, subtitle=subtitle, prepared_by=prepared_by, footer=footer,
@@ -957,7 +1056,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
         user = require_page_user(request)
         check_csrf(request, user, csrf)
         require_role(user, "analyst")
-        row = store.query_one("SELECT id, status, agent_id, case_id FROM alerts WHERE id = %s", (alert_id,))
+        row = store.query_one("SELECT id, status, agent_id, case_id, incident_id FROM alerts WHERE id = %s", (alert_id,))
         if not row:
             raise HTTPException(status_code=404, detail="alert not found")
         mapping = {
@@ -988,6 +1087,13 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
                 "UPDATE cases SET alert_count = GREATEST(alert_count + %s, 0), updated_at = now() WHERE id = %s",
                 (delta, row["case_id"]),
             )
+        if row["incident_id"] and action == "reopen":
+            store.execute("UPDATE incidents SET closed_at = NULL, closed_by = '', close_note = '' WHERE id = %s", (row["incident_id"],))
+        elif row["incident_id"] and action in ("resolve", "false_positive") and not store.scalar(
+                "SELECT count(*) FROM alerts WHERE incident_id = %s AND status IN ('new', 'acked', 'snoozed')", (row["incident_id"],)):
+            # the last open alert also closes the incident
+            if incidents.act(store, row["incident_id"], action, user["username"], note.strip()[:500]):
+                alert_svc._notify_pool.submit(incidents.send_closed, store, settings, row["incident_id"])
         log_action(store, f"alert.{action}", actor=user["username"], ip=client_ip(request), object=str(alert_id),
                    detail={"from": row["status"], "to": new_status})
         return RedirectResponse(request.headers.get("referer") or "/alerts", status_code=303)

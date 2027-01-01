@@ -375,6 +375,8 @@ def alert_link(settings: Settings, alert: dict) -> str:
     base = (settings.dashboard_url or "").rstrip("/")
     if not base:
         return ""
+    if alert.get("incident_id"):
+        return f"{base}/incidents/{alert['incident_id']}"
     if alert.get("id"):
         return f"{base}/alerts/{alert['id']}"
     return f"{base}/alerts?agent={urllib.parse.quote(str(alert.get('agent_id') or ''))}"
@@ -398,19 +400,24 @@ LABELS_ID = {
 }
 SEVERITY_ID = {"CRITICAL": "Kritis", "HIGH": "Tinggi", "MEDIUM": "Sedang", "LOW": "Rendah", "ALERT": "Alert"}
 TEXT = {
-    "en": {"timeline": "HOW IT WENT", "first": "Check first", "details": "Show log and details", "what": "WHAT HAPPENED", "why": "WHY IT MATTERS",
+    "en": {"timeline": "HOW IT WENT", "first": "Check first", "do": "Do this first", "stages": "HOW FAR IT GOT",
+           "incident": "Open incident", "ip": "IP trail", "closed": "Closed", "details": "Show log and details", "what": "WHAT HAPPENED", "why": "WHY IT MATTERS",
            "evidence": "EVIDENCE", "file": "FILE DETAILS", "steps": "WHAT TO CHECK",
            "trigger": "Trigger", "open": "Open alert in HostKestrel", "case": "Open case",
            "path": "Path", "owner": "Owner / permission", "size": "Size", "bytes": "bytes", "old": "Old SHA256"},
-    "id": {"timeline": "URUTAN KEJADIAN", "first": "Cek dulu", "details": "Lihat log dan detail", "what": "APA YANG TERJADI", "why": "KENAPA PENTING",
+    "id": {"timeline": "URUTAN KEJADIAN", "first": "Cek dulu", "do": "Kerjain dulu", "stages": "UDAH SEJAUH MANA",
+           "incident": "Buka insiden", "ip": "Jejak IP", "closed": "Selesai", "details": "Lihat log dan detail", "what": "APA YANG TERJADI", "why": "KENAPA PENTING",
            "evidence": "BUKTI", "file": "DETAIL FILE", "steps": "YANG PERLU DICEK",
            "trigger": "Pemicu", "open": "Buka alert", "case": "Buka kasus",
            "path": "Lokasi", "owner": "Pemilik / izin", "size": "Ukuran", "bytes": "byte", "old": "SHA256 lama"},
 }
 _CHANGE = {"permission": "permission changed"}
+SHORT_CARDS = ("update", "closed")  # only what changed: no log, no steps, no tiles
 
 
 def _severity_head(c: dict) -> str:
+    if c["card"] in SHORT_CARDS:
+        return c["severity_word"].upper()
     return f"ALERT {c['severity_word'].upper()}" if c["lang"] == "id" else f"{c['severity']} ALERT"
 
 
@@ -492,9 +499,16 @@ def alert_content(alert: dict, host: str, settings: Settings) -> dict:
     show_desc = getattr(settings, "notify_show_description", True) and bool(description)
     show_ev = getattr(settings, "notify_show_evidence", True) and bool(raw)
     link = alert_link(settings, alert) if getattr(settings, "notify_show_link", True) else ""
-    links = [(t["open"], link)] if link else []
-    if link and case and getattr(settings, "notify_show_case", True):
+    card = incident.get("card") or ""
+    links = [(t["incident" if alert.get("incident_id") else "open"], link)] if link else []
+    if link and case and not card and getattr(settings, "notify_show_case", True):
         links.append((f"{t['case']} {case}", f"{settings.dashboard_url.rstrip('/')}/cases/{alert['case_id']}"))
+    if card in SHORT_CARDS:
+        facts = [f for f in facts if f["key"] in ("server", "when")]
+        show_ev, steps = False, []
+        severity_word = t["closed"] if card == "closed" else f"Update · {severity_word}"
+    elif link and card and entity and getattr(settings, "notify_show_target", True):
+        links.append((t["ip"], f"{settings.dashboard_url.rstrip('/')}/ip?q={urllib.parse.quote(entity)}"))
     footer = str(getattr(settings, "notify_footer", "") or "").strip()
     return {
         "severity": severity, "severity_word": severity_word, "title": title, "host": host_name,
@@ -504,6 +518,7 @@ def alert_content(alert: dict, host: str, settings: Settings) -> dict:
         "steps": steps, "facts": facts, "link": link, "links": links, "footer": footer,
         "show_server": bool(getattr(settings, "notify_show_server", True)),
         "lang": lang, "tiles": incident.get("tiles") or [], "timeline": incident.get("timeline") or [],
+        "stages": incident.get("stages") or [], "card": card, "first": t["do" if incident.get("stages") else "first"],
     }
 
 
@@ -518,7 +533,7 @@ def format_alert_telegram(alert: dict, host: str, settings: Settings) -> str:
         text = _telegram_html(c, desc_max, evidence_max)
         if len(text) <= 3900:
             return text
-    return _telegram_html({**c, "facts": [], "description": "", "timeline": [], "evidence": "", "steps": [], "footer": ""}, 0, 0)
+    return _telegram_html({**c, "facts": [], "description": "", "stages": [], "timeline": [], "evidence": "", "steps": [], "footer": ""}, 0, 0)
 
 
 def _telegram_html(c: dict, desc_max: int, evidence_max: int) -> str:
@@ -535,6 +550,9 @@ def _telegram_html(c: dict, desc_max: int, evidence_max: int) -> str:
             lines.append(f"<b>{_esc(fact['label'])}</b> · {value}")
     if c["description"]:
         lines += ["", f"<b>{c['description_label']}</b>", _esc(c["description"], desc_max)]
+    if c["stages"]:
+        lines += ["", f"<b>{t['stages']}</b>"]
+        lines += [f"{'🔴' if lit else '⚪'} {_esc(label)}: {_esc(value, 80)}" for label, value, lit in c["stages"]]
     if c["timeline"]:
         lines += ["", f"<b>{t['timeline']}</b>"]
         lines += [f"{when} · " + (f"<code>{_esc(server, 80)}</code> · " if server else "") + _esc(what, 160)
@@ -565,6 +583,8 @@ def format_alert_text(alert: dict, host: str, settings: Settings) -> str:
         lines.append(f"{fact['label']}: {fact['value']}")
     if c["description"]:
         lines.append(f"{c['description_label'].capitalize()}: {c['description']}")
+    if c["stages"]:
+        lines.append(f"{t['stages'].capitalize()}: " + ", ".join(f"{label} ({value})" for label, value, _lit in c["stages"]))
     if c["timeline"]:
         lines.append(f"{t['timeline'].capitalize()}:")
         lines += [" · ".join(filter(None, row)) for row in c["timeline"]]
@@ -580,12 +600,15 @@ def format_alert_text(alert: dict, host: str, settings: Settings) -> str:
     return "\n".join(lines)
 
 
-def _severity_style(severity: str) -> str:
-    return {"CRITICAL": "attention", "HIGH": "attention", "MEDIUM": "warning", "LOW": "good"}.get(severity, "emphasis")
+def _severity_style(c: dict) -> str:
+    if c["card"] == "closed":
+        return "good"
+    return {"CRITICAL": "attention", "HIGH": "attention", "MEDIUM": "warning", "LOW": "good"}.get(c["severity"], "emphasis")
 
 
 def _badge(c: dict) -> str:
     icon = {"CRITICAL": "🔥", "HIGH": "🔴", "MEDIUM": "🟠"}.get(c["severity"], "🟢")
+    icon = {"update": "🔄", "closed": "✅"}.get(c["card"], icon)
     return f"{icon} {c['severity_word'].upper()}"
 
 
@@ -593,6 +616,8 @@ def _split_facts(c: dict) -> tuple[list[tuple[str, str]], list[dict]]:
     """(tiles, facts behind the details button). An incident brings its own number tiles."""
     front = () if c["tiles"] else ("server", "category", "target")
     tiles = c["tiles"] or [(f["label"], f["value"]) for f in c["facts"] if f["key"] in front]
+    if c["stages"]:  # the five stages say more than the numbers
+        tiles = []
     return tiles, [f for f in c["facts"] if f["key"] not in (*front, "when")]
 
 
@@ -623,7 +648,7 @@ def build_teams_card(alert: dict, host: str, settings: Settings) -> dict:
     if any(f["key"] == "when" for f in c["facts"]):
         strip.append(("stretch", [{**_rich(c["when"], size="Small"), "horizontalAlignment": "Right"}]))
     body: list[dict] = [
-        {"type": "Container", "style": _severity_style(c["severity"]), "bleed": True, "items": [_columns(*strip)]},
+        {"type": "Container", "style": _severity_style(c), "bleed": True, "items": [_columns(*strip)]},
         {"type": "TextBlock", "text": _no_md_link(c["title"]), "size": "Large", "weight": "Bolder",
          "wrap": True, "spacing": "Medium"},
     ]
@@ -636,6 +661,13 @@ def build_teams_card(alert: dict, host: str, settings: Settings) -> dict:
         for column in row["columns"]:
             column["style"] = "emphasis"
         body.append(row)
+    if c["stages"]:
+        row = _columns(*(("stretch", [_rich(label, size="Small", isSubtle=not lit),
+                                      _rich(value, size="Small", weight="Bolder" if lit else "Default", isSubtle=not lit)])
+                         for label, value, lit in c["stages"]), spacing="Small")
+        for column, (_label, _value, lit) in zip(row["columns"], c["stages"]):
+            column["style"] = "attention" if lit else "emphasis"
+        body += [_rich(t["stages"], size="Small", weight="Bolder", isSubtle=True), row]
     if c["timeline"]:
         body.append(_rich(t["timeline"], size="Small", weight="Bolder", isSubtle=True))
         body += [_columns(("90px", [_rich(when, size="Small", color="Accent")]),
@@ -643,7 +675,7 @@ def build_teams_card(alert: dict, host: str, settings: Settings) -> dict:
                  for when, server, what in c["timeline"]]
     if c["steps"]:
         body.append({"type": "Container", "style": "accent", "spacing": "Medium", "items": [
-            _rich(f"👉 {t['first']}: {c['steps'][0]}", weight="Bolder"), *(_rich(f"• {x}") for x in c["steps"][1:])]})
+            _rich(f"👉 {c['first']}: {c['steps'][0]}", weight="Bolder"), *(_rich(f"• {x}") for x in c["steps"][1:])]})
     details = [_rich(f["value"], f["label"]) for f in hidden]
     if c["file_rows"]:
         details += [_rich(t["file"], weight="Bolder")] + [_rich(v, label, mono=True) for label, v in c["file_rows"]]
@@ -684,19 +716,23 @@ def render_teams_preview_html(alert: dict, host: str, settings: Settings) -> str
     esc = html.escape
     tiles, hidden = _split_facts(c)
     when = esc(c["when"]) if any(f["key"] == "when" for f in c["facts"]) else ""
-    parts = [f'<div class="team-strip {_severity_style(c["severity"])}"><b>{esc(_badge(c))}</b><span>{when}</span></div>',
+    parts = [f'<div class="team-strip {_severity_style(c)}"><b>{esc(_badge(c))}</b><span>{when}</span></div>',
              f'<div class="team-title">{esc(c["title"])}</div>']
     if c["description"]:
         parts.append(f'<p class="team-desc">{esc(c["description"])}</p>')
     if tiles:
         parts.append(f'<div class="team-tiles{" big" if c["tiles"] else ""}">' + "".join(
             f"<div><small>{esc(label)}</small><b>{esc(value)}</b></div>" for label, value in tiles) + "</div>")
+    if c["stages"]:
+        parts.append(f'<div class="team-label">{esc(t["stages"])}</div><div class="team-stages">' + "".join(
+            f'<div class="{"on" if lit else ""}"><small>{esc(label)}</small><b>{esc(value)}</b></div>'
+            for label, value, lit in c["stages"]) + "</div>")
     if c["timeline"]:
         parts.append(f'<div class="team-label">{esc(t["timeline"])}</div><dl class="team-facts">' + "".join(
             f"<dt>{esc(clock)}</dt><dd>{f'<b>{esc(server)}:</b> ' if server else ''}{esc(what)}</dd>"
             for clock, server, what in c["timeline"]) + "</dl>")
     if c["steps"]:
-        parts.append(f'<div class="team-first"><b>👉 {esc(t["first"])}: {esc(c["steps"][0])}</b>'
+        parts.append(f'<div class="team-first"><b>👉 {esc(c["first"])}: {esc(c["steps"][0])}</b>'
                      '<ul class="team-steps">' + "".join(f"<li>{esc(x)}</li>" for x in c["steps"][1:]) + "</ul></div>")
     rows = [(f["label"], f["value"]) for f in hidden] + list(c["file_rows"])
     evidence = "" if c["file_rows"] else c["evidence"]

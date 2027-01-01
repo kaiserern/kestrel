@@ -2,6 +2,14 @@
 
 All notable changes to Kestrel (formerly Alderson Fleet), newest first. The dashboard Changelog page reads this file.
 
+## [0.32.0] - 2027-01-02
+**Summary:** Alerts are grouped into incidents that say what happened, how far it got and what to do.
+- New incident page: a conclusion as the title, five attack stages, a timeline per server with the raw log lines, why it matters and what to do now. Block the IP on every server it reached, take, resolve or reopen in one click.
+- The alert list shows one row per incident, with tabs for what needs a look, what is being handled and what is finished, and a time filter. Logs and the report export are folded.
+- Teams, Telegram and e-mail: a new incident, a short update with only what changed, and a closing message.
+- `sudo` and new accounts after a suspicious sign-in are linked to it by server, account and time. Links that are not certain say so.
+- Alerts from before this version stay in the list as their own rows.
+
 ## [0.31.2] - 2027-01-02
 **Summary:** Fixes the agent not starting on RHEL with SELinux.
 - Agent: the service stopped with `status=226/NAMESPACE` because SELinux does not let systemd mount `/etc/audit`. The service may now write to `/etc` as a whole. Run `deploy/install-agent.sh` again on affected servers; the identity is kept.

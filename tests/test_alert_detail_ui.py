@@ -87,8 +87,8 @@ def test_alert_design_settings_and_live_preview(store, settings):
     page = client.get("/settings")
     assert page.status_code == 200
     for needle in ("Alert design and preview", 'id="alert-design"', 'id="alert-prefs-form"',
-                   'data-preview-body="telegram"', 'data-preview-body="teams"', "HIGH ALERT",
-                   "team-strip", "Check first", "WHAT TO CHECK", "WHAT HAPPENED"):
+                   'data-preview-body="telegram"', 'data-preview-body="teams"', "CRITICAL ALERT",
+                   "team-strip", "Do this first", "team-stages", "WHAT TO CHECK", "WHAT HAPPENED"):
         assert needle in page.text, needle
     csrf = re.search(r'name="csrf" value="([^"]+)"', page.text).group(1)
 
