@@ -121,6 +121,10 @@ def run_retention(store: Store, settings: Settings) -> dict:
             "DELETE FROM audit_events WHERE ts < now() - (%s * interval '1 day')",
             (getattr(settings, "audit_event_retention_days", 30),),
         ).rowcount
+        counts["network_events"] = c.execute(
+            "DELETE FROM network_events WHERE ts < now() - (%s * interval '1 day')",
+            (getattr(settings, "audit_event_retention_days", 30),),
+        ).rowcount
         counts["source_health"] = c.execute(
             "DELETE FROM source_health WHERE last_seen < now() - interval '30 days'"
         ).rowcount

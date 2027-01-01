@@ -369,6 +369,8 @@ class Agent:
                     self.client.report("vulns", payload)
                 elif kind == "audit":
                     self.client.report("audit", payload)
+                elif kind == "network":
+                    self.client.report("network", payload)
                 elif kind == "posture":
                     self.client.report("posture", payload)
                 elif kind == "task_result":
@@ -943,7 +945,8 @@ class Agent:
             return {"enabled": False, "changed": False}
         paths = self.fim_config()[0]
         out = auditd.sync_rules(paths, execve=bool(cfg.get("execve", True)),
-                                fim_watch=bool(cfg.get("fim_watch", True)))
+                                fim_watch=bool(cfg.get("fim_watch", True)),
+                                network=bool(cfg.get("network", True)))
         if out.get("changed") or out.get("error"):
             self.log(f"auditd rules: {out}")
         if out.get("ok") and out.get("sig"):
@@ -964,8 +967,12 @@ class Agent:
                 "kind": "file",
             } for line in lines]
             self.enqueue_events(raw_events)
-        for i in range(0, len(events), 500):
-            self.spool.enqueue("audit", {"events": events[i:i + 500]})
+        audit_events = [e for e in events if e.get("kind") != "network"]
+        network_events = [e for e in events if e.get("kind") == "network"]
+        for i in range(0, len(audit_events), 500):
+            self.spool.enqueue("audit", {"events": audit_events[i:i + 500]})
+        for i in range(0, len(network_events), 500):
+            self.spool.enqueue("network", {"events": network_events[i:i + 500]})
         return len(events)
 
     def audit_loop(self) -> None:

@@ -69,12 +69,15 @@ def check_agents(store: Store, settings: Settings) -> dict:
 def check_sources(store: Store, settings: Settings) -> dict:
     """Alert when a source that used to send events stops for too long."""
     minutes = max(1, int(getattr(settings, "source_silence_min", 30) or 30))
+    import fnmatch
+    skip = list(getattr(settings, "source_silence_skip", []) or [])
     rows = store.query(
         "SELECT s.agent_id, s.source, s.last_seen, s.alert_ts, a.host "
         "FROM source_health s JOIN agents a ON a.agent_id = s.agent_id "
         "WHERE a.status = 'active' AND s.last_seen < now() - (%s * interval '1 minute')",
         (minutes,),
     )
+    rows = [r for r in rows if not any(fnmatch.fnmatch(r["source"], pat) for pat in skip)]
     alerts = 0
     now = utcnow()
     for r in rows:

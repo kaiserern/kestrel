@@ -392,6 +392,8 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
                 return reports.report_inventory(store, aid, payload)
             if kind == "audit":
                 return reports.report_audit(store, aid, payload)
+            if kind == "network":
+                return reports.report_network(store, settings, aid, payload)
             if kind == "posture":
                 return reports.report_posture(store, settings, aid, payload)
             if kind == "vulns":

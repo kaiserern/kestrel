@@ -151,6 +151,43 @@ def test_audit_rules_are_additive_and_failure_restores(tmp_path):
     assert path.read_text() == text
 
 
+def test_network_audit_parser_and_report_alerts_on_ioc(tmp_path, store, settings):
+    lines = [
+        'type=SYSCALL msg=audit(1800000000.100:77): arch=c000003e syscall=42 success=yes exit=0 '
+        'ppid=10 pid=20 auid=0 uid=0 euid=0 comm="curl" exe="/usr/bin/curl" key="alderson_net"',
+        'type=SOCKADDR msg=audit(1800000000.100:77): saddr=020001BBC0000209',
+        'type=SYSCALL msg=audit(1800000001.200:78): arch=c000003e syscall=49 success=yes '
+        'ppid=10 pid=21 auid=0 uid=0 euid=0 comm="python3" exe="/usr/bin/python3" key="alderson_net"',
+        'type=SOCKADDR msg=audit(1800000001.200:78): saddr=020000507F000001',
+    ]
+    events = auditd.parse_records(lines, {}, flush=True)
+    net = [e for e in events if e.get("kind") == "network"]
+    assert len(net) == 2
+    assert net[0]["action"] == "connect" and net[0]["remote_addr"] == "192.0.2.9" and net[0]["remote_port"] == 443
+    assert net[1]["action"] == "bind" and net[1]["local_port"] == 80
+    ioc = tmp_path / "iocs.yaml"
+    ioc.write_text("ips:\n  - 192.0.2.9\n")
+    s = dataclasses.replace(settings, ioc_file=str(ioc))
+    det = __import__("alderson_fleet.manager.detection", fromlist=["load_content"])
+    det._cache["key"] = None
+    aid = _agent(store, settings)
+    out = reports.report_network(store, s, aid, {"events": net})
+    assert out["recorded"] == 2 and out["alerts"] == 1
+    assert store.scalar("SELECT count(*) FROM network_events") == 2
+    row = store.query_one("SELECT category, title, entity_id FROM alerts WHERE source = 'network'")
+    assert row["category"] == "ioc" and row["entity_id"] == "192.0.2.9" and "192.0.2.9" in row["title"]
+
+
+def test_source_silence_skips_scheduled_low_frequency_sources(store, settings):
+    aid = _agent(store, settings)
+    availability.observe_sources(store, aid, ["journald:apt.systemd.daily", "journald:sshd"])
+    store.execute("UPDATE source_health SET last_seen = now() - interval '3 hours' WHERE agent_id = %s", (aid,))
+    out = availability.check_sources(store, settings)
+    assert out["alerts"] == 1
+    assert store.scalar("SELECT count(*) FROM alerts WHERE category = 'availability'") == 1
+    assert "journald:sshd" in store.scalar("SELECT title FROM alerts WHERE category = 'availability'")
+
+
 def test_fim_glob_expansion(tmp_path):
     target = tmp_path / "home" / "alice" / ".ssh" / "authorized_keys"
     target.parent.mkdir(parents=True)

@@ -561,9 +561,30 @@ fn detect_event(engine: &Engine, agent_id: &str, event: &Value) -> Vec<Value> {
     let method = fields.get("method").cloned().unwrap_or_default();
     let action = fields.get("action").or_else(|| fields.get("verb")).cloned().unwrap_or_default();
     let level = fields.get("level").cloned().unwrap_or_default();
+    let audit_type = raw.split_whitespace().next().and_then(|w| w.strip_prefix("type=")).unwrap_or("").to_string();
+    let mut proc_name = program.clone();
+    if program == "audit" {
+        if !comm.is_empty() { proc_name = comm.clone(); }
+        else if !exe.is_empty() { proc_name = exe.rsplit('/').next().unwrap_or("").to_string(); }
+    }
+    let mut action_value = fields.get("action").or_else(|| fields.get("verb")).cloned().unwrap_or_default();
+    if program == "audit" && action_value.is_empty() {
+        let success = fields.get("success").cloned().unwrap_or_default().to_lowercase();
+        if audit_type == "EXECVE" || (audit_type == "SYSCALL" && (success == "yes" || success == "1" || success == "true")) {
+            action_value = "started".into();
+        }
+    }
+    let dataset = integration(&program);
+    let ecs_category = match category.as_str() {
+        "auth" => "authentication".to_string(),
+        "http" => "web".to_string(),
+        "audit" | "docker" => "process".to_string(),
+        "systemd" | "kernel" => "host".to_string(),
+        _ => category.clone(),
+    };
     let wazuh_ctx: Vec<(&str, String)> = vec![
         ("message", if message.is_empty() { raw.clone() } else { message.clone() }),
-        ("process.name", if program == "audit" && !comm.is_empty() { comm.clone() } else { program.clone() }),
+        ("process.name", proc_name),
         ("process.command_line", if !command.is_empty() { command.clone() } else if !args.is_empty() { args.clone() } else { msg_field.clone() }),
         ("process.executable", exe.clone()),
         ("process.args", if !args.is_empty() { args.clone() } else { command.clone() }),
@@ -576,7 +597,10 @@ fn detect_event(engine: &Engine, agent_id: &str, event: &Value) -> Vec<Value> {
         ("file.path", path.clone()),
         ("url.original", path.clone()),
         ("http.request.method", method.clone()),
-        ("event.action", action.clone()),
+        ("event.action", action_value),
+        ("event.code", if !audit_type.is_empty() { audit_type } else { fields.get("type").cloned().unwrap_or_default() }),
+        ("event.dataset", dataset),
+        ("event.category", ecs_category),
         ("event.kind", "event".into()),
         ("event.outcome", outcome(&format!("{} {}", raw, message))),
         ("wazuh.integration.name", integration(&program)),

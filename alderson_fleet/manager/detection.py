@@ -624,11 +624,32 @@ def detect_event(settings: Settings, agent_id: str, event: dict) -> list[dict]:
         }
         # ECS-style aliases consumed by the imported Wazuh rules (and their
         # {field.path} title templates).
+        audit_type = ""
+        if raw.startswith("type="):
+            am = re.match(r"type=([A-Z0-9_]+)", raw)
+            audit_type = am.group(1) if am else ""
+        exe_path = fields.get("exe") or ""
+        proc_name = program
+        if program == "audit":
+            if fields.get("comm"):
+                proc_name = fields["comm"]
+            elif exe_path:
+                proc_name = exe_path.rsplit("/", 1)[-1]
+        action_value = fields.get("action") or fields.get("verb") or ""
+        if program == "audit" and not action_value:
+            if audit_type == "EXECVE" or (audit_type == "SYSCALL" and
+                                          str(fields.get("success") or "").lower() in ("yes", "1", "true")):
+                action_value = "started"
+        dataset = _integration_for(program)
+        ecs_category = {
+            "auth": "authentication", "http": "web", "audit": "process",
+            "docker": "process", "systemd": "host", "kernel": "host",
+        }.get(str(event.get("category") or ""), str(event.get("category") or ""))
         wazuh_ctx = {
             "message": message or raw,
-            "process.name": (fields.get("comm") if program == "audit" and fields.get("comm") else program),
+            "process.name": proc_name,
             "process.command_line": fields.get("command") or fields.get("args") or fields.get("msg") or "",
-            "process.executable": fields.get("exe") or "",
+            "process.executable": exe_path,
             "process.args": fields.get("args") or fields.get("command") or "",
             "process.pid": fields.get("pid") or "",
             "user.name": fields.get("user") or fields.get("actor") or "",
@@ -639,7 +660,10 @@ def detect_event(settings: Settings, agent_id: str, event: dict) -> list[dict]:
             "file.path": fields.get("path") or "",
             "url.original": fields.get("path") or "",
             "http.request.method": fields.get("method") or "",
-            "event.action": fields.get("action") or fields.get("verb") or "",
+            "event.action": action_value,
+            "event.code": audit_type or fields.get("type") or "",
+            "event.dataset": dataset,
+            "event.category": ecs_category,
             "event.kind": "event",
             "event.outcome": _derive_outcome(f"{raw} {message}"),
             "wazuh.integration.name": _integration_for(program),

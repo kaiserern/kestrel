@@ -173,6 +173,10 @@ a subset. Docker collection covers `/var/lib/docker/containers/*/*-json.log`.
   without a matching decoder name in `decoders.yaml`, or it becomes a wildcard scan.
 - **Cross-server correlation** reads only auth/service/systemd/audit categories through
   `events(category, ts)`; keep raw auth failures categorised as `auth` for it to see them.
+- **Network telemetry:** auditd rules `connect/bind/listen` (`key=alderson_net`) are
+  joined from SYSCALL + SOCKADDR and written to `network_events` (IPv4/IPv6/UNIX).
+  This is process-level egress telemetry without an eBPF dependency; it is not a full
+  packet capture. IoC IP connections and `/tmp`-style egress raise alerts.
 - **Database tuning measured on the lab cluster (PostgreSQL 16, 11 GB VM):**
   `shared_buffers=1GB`, `work_mem=16MB`, `maintenance_work_mem=256MB`,
   `effective_cache_size=4GB`, `random_page_cost=1.1`. Apply dynamic values with

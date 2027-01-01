@@ -14,11 +14,13 @@ def test_default_collect_reaches_all_logs_and_docker():
     assert journal_terms(["*"]) == []
     assert journal_terms(["all"]) == []
 
-    # FIM stays on the safe default paths; scanning /opt or /usr/local walks huge
-    # application trees and must not be enabled by default.
+    # Broader FIM scope is enabled with targeted cache/build excludes.
     fim_paths: Any = DEFAULT_GROUP_CONFIG["fim"]["paths"]
-    assert "/opt" not in fim_paths
-    assert "/usr/local" not in fim_paths
+    fim_exclude: Any = DEFAULT_GROUP_CONFIG["fim"]["exclude"]
+    for p in ("/opt", "/usr/local", "/srv", "/home", "/var/backups", "/var/www"):
+        assert p in fim_paths, p
+    assert "/opt/**/pnpm-store" in fim_exclude
+    assert "/home/**/node_modules" in fim_exclude
 
 
 def test_tail_files_recursive_skips_binary_symlink_and_compressed(tmp_path: Path):

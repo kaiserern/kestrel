@@ -488,6 +488,84 @@ def report_audit(store: Store, agent_id: str, body: dict) -> dict:
     return {"recorded": len(rows)}
 
 
+def report_network(store: Store, settings: Settings, agent_id: str, body: dict) -> dict:
+    """Store process-level connect/bind/listen records and alert on known-bad or suspicious egress."""
+    events = body.get("events") or []
+    if not isinstance(events, list):
+        raise ValueError("events must be a list")
+    rows: list[tuple] = []
+    for ev in events[:2000]:
+        if not isinstance(ev, dict):
+            continue
+        ts = ts_to_dt(ev.get("ts")) or utcnow()
+        action = _clean_text(ev.get("action"), 20)
+        if action not in ("connect", "bind", "listen", "accept", "accept4"):
+            continue
+        rows.append((
+            agent_id, ts, _int_or_none(ev.get("pid")), _int_or_none(ev.get("ppid")),
+            _clean_text(ev.get("user_name"), 100), _clean_text(ev.get("comm"), 120),
+            _clean_text(ev.get("exe"), 300), action, _clean_text(ev.get("proto"), 12),
+            _clean_text(ev.get("local_addr"), 100), _int_or_none(ev.get("local_port")),
+            _clean_text(ev.get("remote_addr"), 100), _int_or_none(ev.get("remote_port")),
+            _clean_text(ev.get("key"), 64),
+            json.dumps(_clean_json(ev.get("raw") if isinstance(ev.get("raw"), dict) else {})),
+        ))
+    alerts = 0
+    if rows:
+        arrays = [list(col) for col in zip(*rows)]
+        with store.conn() as c:
+            c.execute(
+                "INSERT INTO network_events(agent_id, ts, pid, ppid, user_name, comm, exe, action, proto, "
+                "local_addr, local_port, remote_addr, remote_port, key, raw) "
+                "SELECT %s, u.ts, u.pid, u.ppid, u.user_name, u.comm, u.exe, u.action, u.proto, u.local_addr, "
+                "u.local_port, u.remote_addr, u.remote_port, u.key, u.raw::jsonb FROM unnest("
+                "%s::timestamptz[], %s::integer[], %s::integer[], %s::text[], %s::text[], %s::text[], %s::text[], "
+                "%s::text[], %s::text[], %s::integer[], %s::text[], %s::integer[], %s::text[], %s::text[]"
+                ") AS u(ts, pid, ppid, user_name, comm, exe, action, proto, local_addr, local_port, remote_addr, "
+                "remote_port, key, raw) ON CONFLICT (agent_id, ts, pid, action, remote_addr, remote_port, local_port, comm) DO NOTHING",
+                (agent_id, *arrays[1:]),
+            )
+            c.commit()
+    try:
+        from .detection import load_content
+        iocs = (load_content(settings).get("iocs") or {}).get("ips") or set()
+    except Exception:  # noqa: BLE001
+        iocs = set()
+    for ev in events[:2000]:
+        if not isinstance(ev, dict) or ev.get("action") != "connect":
+            continue
+        remote = _clean_text(ev.get("remote_addr"), 100)
+        if not remote or remote.startswith("127.") or remote == "::1":
+            continue
+        exe = _clean_text(ev.get("exe"), 300)
+        comm = _clean_text(ev.get("comm"), 120)
+        suspicious = exe.startswith(("/tmp/", "/dev/shm/", "/var/tmp/", "/run/user/"))
+        if remote not in iocs and not suspicious:
+            continue
+        if remote in iocs:
+            title = f"Outbound connection to known-bad IP {remote} by {comm or exe or 'process'}"
+            category, rule_source, rule_tags, template = "ioc", "ioc", "ioc", "ioc:network"
+        else:
+            title = f"Suspicious process opened outbound connection: {exe or comm} to {remote}"
+            category, rule_source, rule_tags, template = "runtime", "builtin", "T1071", "rule:network_egress"
+        payload = {
+            "ts": ts_to_dt(ev.get("ts")) or utcnow(), "agent_id": agent_id, "tier": "rule",
+            "severity": "HIGH", "category": category, "source": "network", "surface": "network",
+            "entity_id": remote, "template_key": template,
+            "dedupe_key": f"{agent_id}|network|{template}|{remote}|{comm}",
+            "title": title[:200],
+            "description": (f"{comm or exe or 'process'} (pid {ev.get('pid')}) connected from {agent_id} to "
+                            f"{remote}:{ev.get('remote_port')} (proto {ev.get('proto')})."),
+            "syntax_evidence": json.dumps({"action": "connect", "remote": remote, "port": ev.get("remote_port")}),
+            "raw": json.dumps(_clean_json(ev.get("raw") if isinstance(ev.get("raw"), dict) else {}))[:2000],
+            "rule_source": rule_source, "rule_tags": rule_tags, "rule_level": "high", "rule_product": "",
+        }
+        if create_alert(store, settings, payload) is not None:
+            alerts += 1
+    store.execute("UPDATE agents SET last_seen_at = now() WHERE agent_id = %s", (agent_id,))
+    return {"recorded": len(rows), "alerts": alerts}
+
+
 def report_posture(store: Store, settings: Settings, agent_id: str, body: dict) -> dict:
     """Store a host snapshot; alert on new listening ports, services and kernel modules."""
     entries = body.get("entries") or []

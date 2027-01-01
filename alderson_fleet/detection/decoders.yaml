@@ -128,6 +128,10 @@ decoders:
     regex: 'type=(?P<atype>ADD_USER|DEL_USER|USER_CHAUTHTOK|USER_ACCT|USER_MGMT|ADD_GROUP|DEL_GROUP|GRP_MGMT).*?op=(?P<op>[a-z-]+) acct="(?P<user>[^"]*)" exe="(?P<exe>[^"]*)"'
 
   # ------------------------------------------------------------------ auditd
+  - name: audit_syscall
+    program: audit
+    regex: 'type=SYSCALL.*?success=(?P<success>\w+).*?ppid=(?P<ppid>\d+).*?pid=(?P<pid>\d+).*?auid=(?P<auid>\d+).*?uid=(?P<uid>\d+).*?comm="(?P<comm>[^"]*)".*?exe="(?P<exe>[^"]*)".*?key="(?P<key>[^"]*)"'
+
   - name: audit_execve
     program: audit
     regex: 'type=EXECVE.*?a0="(?P<exe>[^"]+)"(?P<args>.*)'

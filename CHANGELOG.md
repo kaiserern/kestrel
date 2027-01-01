@@ -2,6 +2,16 @@
 
 All notable changes to Alderson Fleet, newest first. The dashboard Changelog page reads this file.
 
+## [0.30.0] - 2026-12-31
+**Summary:** Coverage follow-up for Linux: process network telemetry, wider FIM, hash threat feeds, Wazuh ECS/audit mapping, rule-coverage audit and quieter source alerts.
+- Auditd adds `connect/bind/listen` rules (`key=alderson_net`); agent joins SYSCALL + SOCKADDR, decodes IPv4/IPv6/UNIX endpoints, reports to the new `network_events` table; manager alerts on outbound connects to IoC IPs and suspicious `/tmp`/`/dev/shm` executables.
+- FIM defaults now include `/opt`, `/usr/local`, `/srv`, `/home`, `/var/backups` with cache/build excludes (`node_modules`, `.git`, pnpm-store, venv, target, etc.). Migration 014 appends them to existing groups.
+- IoC feeds accept hash-only lists; live feed list adds blackpot.io CC0 SHA-256 and OffSeq Mirage SHA-256 feeds in addition to Feodo/OpenPhish/urlhaus-filter.
+- Wazuh ECS aliases improved: `event.code` (audit record type), `event.action` (`started` for successful audit exec), `event.dataset`, `event.category`, and `audit_syscall` decoder (comm/exe/success/key); Python and Rust stay parity.
+- New `rule_coverage` module and `scripts/audit_rule_coverage.py` report enabled/disabled Wazuh products, live alerts by rule source and never-hit enabled rules.
+- Source-silence alerts skip scheduled low-frequency logs (apt, dpkg, fwupdmgr, unattended-upgrades, aide, CRON/bash, backup/daily jobs); default silence threshold is 60 minutes.
+- Network events retention added; Rust detector parity remains at 0 mismatches on live samples.
+
 ## [0.29.1] - 2026-12-31
 **Summary:** Rust alert description keeps the full Wazuh tags suffix, matching Python exactly.
 - Removed the duplicate 1000-character cut after appending rule tags; parity now passes on 250 random live events with zero mismatches.

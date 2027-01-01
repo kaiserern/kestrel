@@ -96,7 +96,8 @@ curl -s http://127.0.0.1:8100/readyz | jq '{status, db, sidecar}'
 | `ALDFLEET_IOC_FILE` | – | extra IoC YAML (same shape as `alderson_fleet/detection/iocs.yaml`) |
 | `ALDFLEET_IOC_FEED_URLS` | – | comma list of public IoC feed URLs; merged and validated daily into `ALDFLEET_IOC_FILE` |
 | `ALDFLEET_IOC_FEED_ENABLED` | on when URLs are set | turn the daily feed refresh on/off |
-| `ALDFLEET_SOURCE_SILENCE_MIN` | 30 | alert when a previously active log source has sent nothing for this many minutes |
+| `ALDFLEET_SOURCE_SILENCE_MIN` | 60 | alert when a continuously active log source has sent nothing for this many minutes |
+| `ALDFLEET_SOURCE_SILENCE_SKIP` | built-in scheduled-log list | extra comma-separated glob patterns to ignore for source-silence alerts (apt, unattended-upgrades, aide, CRON, etc. are skipped by default) |
 | `ALDFLEET_SYSLOG_TOKEN` | – | enables `/v1/syslog`; clients send it in `X-Alderson-Syslog-Token` |
 | `ALDFLEET_SYSLOG_ALLOW` | – | optional comma list of source IPs allowed to send syslog |
 | `ALDFLEET_AUDIT_EVENT_RETENTION_DAYS` | 30 | retention for parsed `audit_events` (process attribution); raw audit lines still follow the normal event retention/archive |

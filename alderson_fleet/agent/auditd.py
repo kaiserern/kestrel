@@ -25,6 +25,13 @@ RULES_PATH = "/etc/audit/rules.d/60-alderson.rules"
 AUDIT_LOG = "/var/log/audit/audit.log"
 MARKER = "# Managed by Alderson Fleet - do not edit this block by hand"
 EXECVE_SYSCALLS = {"59", "221", "322", "11", "281"}  # x86_64, aarch64, i386, arm
+NETWORK_SYSCALLS = {
+    # connect, accept, accept4, bind, listen across x86_64, aarch64 and i386/arm
+    "42": "connect", "43": "accept", "288": "accept4", "49": "bind", "50": "listen",
+    "203": "connect", "202": "accept", "242": "accept", "200": "bind", "201": "listen",
+    "362": "connect", "289": "accept4", "361": "bind", "284": "listen",
+}
+SOCKADDR_RE = re.compile(r"saddr=([0-9A-Fa-f]+)")
 
 _LINE_RE = re.compile(r"^type=([A-Z0-9_]+)\s+msg=audit\((?P<ts>\d+(?:\.\d+)?):(?P<serial>\d+)\):\s*(?P<body>.*)$")
 _FIELD_RE = re.compile(r'([A-Za-z0-9_]+)=("(?:[^"\\]|\\.)*"|\S+)')
@@ -93,13 +100,43 @@ def _proc_parent(ppid: int | None, cache: dict[int, dict]) -> tuple[str, str]:
     return comm[:120], exe[:300]
 
 
+def _parse_sockaddr(body: str) -> tuple[str, str, int | None, str]:
+    """Decode auditd SOCKADDR hex into (proto, address, port, raw_family)."""
+    m = SOCKADDR_RE.search(body or "")
+    if not m:
+        return "", "", None, ""
+    try:
+        raw = bytes.fromhex(m.group(1))
+    except ValueError:
+        return "", "", None, ""
+    if len(raw) < 4:
+        return "", "", None, ""
+    family = int.from_bytes(raw[:2], "little")
+    port = int.from_bytes(raw[2:4], "big")
+    if family == 2 and len(raw) >= 8:  # AF_INET
+        addr = ".".join(str(b) for b in raw[4:8])
+        return "tcp", addr, port, "inet"
+    if family == 10 and len(raw) >= 24:  # AF_INET6
+        try:
+            import socket
+            addr = socket.inet_ntop(socket.AF_INET6, raw[8:24])
+        except Exception:  # noqa: BLE001
+            addr = raw[8:24].hex()
+        return "tcp6", addr, port, "inet6"
+    if family == 1:  # AF_UNIX
+        addr = raw[2:].split(b"\\0", 1)[0].decode("utf-8", "replace").strip("\x00")
+        return "unix", addr[:300], None, "unix"
+    return "", "", None, str(family)
+
+
 def build_event(buf: dict, cache: dict[int, dict] | None = None) -> dict | None:
     """Turn the collected audit records of one serial into a report row."""
     cache = cache if cache is not None else {}
     sys = buf.get("SYSCALL") or {}
     key = sys.get("key", "")
     syscall = sys.get("syscall", "")
-    if not (key.startswith("alderson") or syscall in EXECVE_SYSCALLS or buf.get("EXECVE") or buf.get("PATHS")):
+    is_network = key == "alderson_net" or syscall in NETWORK_SYSCALLS
+    if not (key.startswith("alderson") or syscall in EXECVE_SYSCALLS or buf.get("EXECVE") or buf.get("PATHS") or is_network):
         return None
     execve = buf.get("EXECVE") or {}
     argc = _int(execve.get("argc"), 0) or 0
@@ -118,7 +155,7 @@ def build_event(buf: dict, cache: dict[int, dict] | None = None) -> dict | None:
     parent_comm, parent_exe = _proc_parent(ppid, cache)
     parent_comm, parent_exe = _clean(parent_comm), _clean(parent_exe)
     auid, uid, euid = _int(sys.get("auid")), _int(sys.get("uid")), _int(sys.get("euid"))
-    return {
+    ev = {
         "serial": buf["serial"],
         "ts": buf["ts"],
         "pid": pid,
@@ -131,7 +168,7 @@ def build_event(buf: dict, cache: dict[int, dict] | None = None) -> dict | None:
         "comm": comm,
         "exe": exe,
         "args": argv,
-        "cwd": _clean(sys.get("cwd") or "")[:300],
+        "cwd": (sys.get("cwd") or "")[:300],
         "key": key[:64],
         "parent_comm": parent_comm,
         "parent_exe": parent_exe,
@@ -145,6 +182,21 @@ def build_event(buf: dict, cache: dict[int, dict] | None = None) -> dict | None:
             "key": key,
         },
     }
+    if is_network:
+        action = NETWORK_SYSCALLS.get(syscall, "") or ("connect" if key == "alderson_net" and not buf.get("SOCKADDR") else "")
+        proto, addr, port, family = _parse_sockaddr(buf.get("SOCKADDR") or "")
+        ev["kind"] = "network"
+        ev["action"] = action
+        ev["proto"] = proto
+        ev["addr"] = addr
+        ev["port"] = port
+        ev["family"] = family
+        if action == "connect":
+            ev["remote_addr"], ev["remote_port"] = addr, port
+        else:
+            ev["local_addr"], ev["local_port"] = addr, port
+        ev["raw"]["sockaddr"] = _clean(buf.get("SOCKADDR") or "")[:300]
+    return ev
 
 
 def parse_records(lines: list[str], cache: dict[int, dict] | None = None, *,
@@ -186,6 +238,8 @@ def parse_records(lines: list[str], cache: dict[int, dict] | None = None, *,
         elif typ == "PATH":
             f = _fields(body)
             buf.setdefault("PATHS", []).append(f.get("name", ""))
+        elif typ == "SOCKADDR":
+            buf["SOCKADDR"] = body
         elif typ == "PROCTITLE":
             f = _fields(body)
             buf["PROCTITLE"] = f.get("proctitle", "")
@@ -276,12 +330,18 @@ def raw_event_ts(line: str) -> float | None:
         return None
 
 
-def rules_text(fim_paths: list[str], *, execve: bool = True, fim_watch: bool = True) -> str:
-    lines = [MARKER, "# Rule keys: alderson_exec (process start), alderson_fim (watched file writes)"]
+def rules_text(fim_paths: list[str], *, execve: bool = True, fim_watch: bool = True,
+               network: bool = True) -> str:
+    lines = [MARKER, "# Rule keys: alderson_exec (process start), alderson_fim (watched file writes), alderson_net (connect/bind/listen)"]
     if execve:
         lines += [
             "-a always,exit -F arch=b64 -S execve -F key=alderson_exec",
             "-a always,exit -F arch=b32 -S execve -F key=alderson_exec",
+        ]
+    if network:
+        lines += [
+            "-a always,exit -F arch=b64 -S connect -S bind -S listen -F key=alderson_net",
+            "-a always,exit -F arch=b32 -S connect -S bind -S listen -F key=alderson_net",
         ]
     if fim_watch:
         seen: set[str] = set()
@@ -298,7 +358,7 @@ def rules_text(fim_paths: list[str], *, execve: bool = True, fim_watch: bool = T
 
 
 def sync_rules(fim_paths: list[str], *, execve: bool = True, fim_watch: bool = True,
-               rules_path: str = RULES_PATH, runner=None, which=None) -> dict:
+               network: bool = True, rules_path: str = RULES_PATH, runner=None, which=None) -> dict:
     """Install/update the marked rule file and ask auditd to load it.
 
     Runs only when the content changes.  Existing non-Alderson rules are never
@@ -307,7 +367,7 @@ def sync_rules(fim_paths: list[str], *, execve: bool = True, fim_watch: bool = T
     which = which or shutil.which
     if not which("augenrules") or not which("auditctl"):
         return {"ok": False, "changed": False, "error": "auditd/augenrules is not installed"}
-    text = rules_text(fim_paths, execve=execve, fim_watch=fim_watch)
+    text = rules_text(fim_paths, execve=execve, fim_watch=fim_watch, network=network)
     path = Path(rules_path)
     try:
         old = path.read_text(encoding="utf-8") if path.exists() else ""
