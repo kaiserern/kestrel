@@ -27,6 +27,10 @@ DEFAULT_GROUP_CONFIG = {
         "paths": ["/etc", "/usr/bin", "/usr/sbin", "/root/.ssh", "/var/spool/cron",
                   "/home/*/.ssh/authorized_keys", "/var/www", "/usr/share/nginx/html", "/etc/nginx", "/etc/apache2",
                   "/opt", "/usr/local", "/srv", "/home", "/var/backups"],
+        # Real-time inotify stays on security-critical trees; broad app/home trees rely on periodic full scan.
+        "realtime_paths": ["/etc", "/usr/bin", "/usr/sbin", "/root/.ssh", "/var/spool/cron",
+                           "/home/*/.ssh/authorized_keys", "/var/www", "/usr/share/nginx/html",
+                           "/etc/nginx", "/etc/apache2"],
         "exclude": [
             "/etc/mtab", "/etc/resolv.conf", "/etc/ld.so.cache", "/etc/adjtime", "/etc/machine-id",
             "/etc/printcap", "/etc/aliases.db", "/etc/ssl/certs", "/etc/pki/ca-trust",
@@ -36,6 +40,11 @@ DEFAULT_GROUP_CONFIG = {
             "/home/**/.local/share/Trash", "/opt/**/node_modules", "/opt/**/.git", "/opt/**/.venv",
             "/opt/**/venv", "/opt/**/target", "/opt/**/pnpm-store", "/opt/**/__pycache__",
             "/usr/local/**/node_modules", "/usr/local/**/.git", "/srv/**/node_modules", "/srv/**/.git",
+            "/home/**/.local/share/containers", "/home/**/.docker", "/home/**/.gradle", "/home/**/.m2",
+            "/home/**/go/pkg/mod", "/home/**/.vscode*", "/home/**/.local/share/Trash",
+            "/opt/**/.next", "/opt/**/dist", "/opt/**/build", "/opt/**/coverage", "/opt/**/logs",
+            "/opt/**/.docker", "/opt/**/.local/share/containers", "/opt/**/go/pkg/mod",
+            "/usr/local/**/.next", "/usr/local/**/dist", "/usr/local/**/build",
         ],
         "interval_sec": 900,
         "realtime": True,

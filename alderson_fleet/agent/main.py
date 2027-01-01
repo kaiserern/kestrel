@@ -441,15 +441,21 @@ class Agent:
         for i in range(0, len(clean), 1000):
             self.spool.enqueue("fim_changes", {"changes": clean[i : i + 1000]})
 
+    def fim_realtime_paths(self, fallback: list[str]) -> list[str]:
+        cfg = self.group_cfg("fim") or {}
+        rp = cfg.get("realtime_paths")
+        return list(rp) if isinstance(rp, list) and rp else fallback
+
     def fim_realtime_loop(self) -> None:
         cfg = self.group_cfg("fim")
         if not cfg.get("enabled", True):
             return
         paths, exclude, max_bytes, interval, realtime = self.fim_config()
+        watch_paths = self.fim_realtime_paths(paths)
         self._fim_watcher = None
         if realtime:
             try:
-                self._fim_watcher = fim.InotifyWatcher(paths, exclude)
+                self._fim_watcher = fim.InotifyWatcher(watch_paths, exclude)
                 self.log(f"inotify watcher active on {len(self._fim_watcher.wd_to_dir)} directories")
                 if self._fim_watcher.missed:
                     self.log(f"inotify: {self._fim_watcher.missed} directories not watched (limit reached); "

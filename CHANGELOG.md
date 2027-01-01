@@ -2,6 +2,11 @@
 
 All notable changes to Alderson Fleet, newest first. The dashboard Changelog page reads this file.
 
+## [0.30.2] - 2027-01-01
+**Summary:** Keep realtime inotify on critical trees while broad FIM roots use periodic scanning, and add build/cache excludes.
+- `fim.realtime_paths` limits inotify to `/etc`, system binaries, cron/SSH keys, web roots and nginx/apache config; `/opt`, `/usr/local`, `/srv`, `/home`, `/var/backups` remain in the periodic full scan.
+- Added excludes for container/IDE/Gradle/Go build caches, `.next`, `dist`, `build`, `coverage`, `logs`.
+
 ## [0.30.1] - 2027-01-01
 **Summary:** Active agents refresh after the FIM/network group-config migration, and groups gain audit.network explicitly.
 - Migration 015 stamps `audit.network=true` and bumps active agents' config_rev; the agent's FIM loop now picks up the broadened `/opt`, `/usr/local`, `/srv`, `/home`, `/var/backups` scope on restart.
