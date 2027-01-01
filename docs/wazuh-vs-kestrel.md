@@ -2,7 +2,7 @@
 
 Reference line: **Wazuh 5.0.0** (documented product behaviour and the lab stack
 run on 29 December 2026); Wazuh 4.x is noted where it matters. Kestrel
-state: **0.9.0** (`kaiserern/alderson-fleet`, alert-message customization and live preview; earlier behaviour documented through 0.8.1).
+state: **0.9.0** (`kaiserern/kestrel`, alert-message customization and live preview; earlier behaviour documented through 0.8.1).
 
 This is written for the person who has to choose a platform for an office of
 20–150 Linux VMs split across sites/providers and explain the choice to an
@@ -56,7 +56,7 @@ size, upgrade, back up and monitor.
 
 ## 2. Detection content and ruleset coverage
 
-### 2.1 What Alderson carries today
+### 2.1 What Kestrel carries today
 
 | Content | Count | Notes |
 |---|---:|---|
@@ -149,7 +149,7 @@ Two different Wazuh references are often mixed up:
 
 The 4.2 repo is the larger legacy/community ruleset; the Wazuh 5 CTI snapshot
 is the packaged content that the Wazuh 5 content-manager served in this lab.
-Alderson imports the latter in full and enables the Linux/agent part; it does
+Kestrel imports the latter in full and enables the Linux/agent part; it does
 not vendor the 4.2 repo. **Licence:** the Wazuh CTI ruleset is GPLv2 (Wazuh,
 Inc.). The generated pack carries the warning in its header and
 `docs/detection.md` flags it; review licensing before redistributing this pack.
@@ -359,7 +359,7 @@ day-count requirement must be added explicitly.
    VMs; leave any existing Wazuh agent in place. Both are read-only on hosts by
    default (active response off).
 2. Compare a week of alerts and vulnerability findings: what Wazuh flagged that
-   Alderson missed and the reverse. Use `/alerts?category=...` and the
+   Kestrel missed and the reverse. Use `/alerts?category=...` and the
    `rule_source=wazuh` metadata now stored on alerts to separate imported Wazuh
    rules from built-in rules.
 3. Compare vulnerable-package sets by `(CVE, package, installed version)` rather

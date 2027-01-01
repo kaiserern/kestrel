@@ -17,7 +17,7 @@ documentation.wazuh.com (downloaded and reviewed, not just listed).
 - **Functional invariants**: every existing form/action (enroll token, user add, group config,
   alert actions, case note, task dispatch, active response, revoke/rotate, compliance export,
   logout, CSRF, RBAC) keeps working; `/fleet` stays the landing page; `/hosts/{id}` unchanged.
-- **Brand**: Alderson Fleet is its own product; no Kryvora/Shoal colour or terminology carries
+- **Brand**: Kestrel is its own product; no Kryvora/Shoal colour or terminology carries
   over. Dark console kept (the operator's stated preference); serif display type is dropped.
 
 ## Rejected baseline (what "jangan kayak sekarang" rejects)

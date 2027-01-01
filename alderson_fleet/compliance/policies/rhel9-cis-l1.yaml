@@ -1,4 +1,4 @@
-# Alderson Fleet SCA policy: RHEL 9 CIS Level 1 (internal subset).
+# Kestrel SCA policy: RHEL 9 CIS Level 1 (internal subset).
 #
 # Check IDs are internal. They are aligned with common RHEL 9 hardening items but
 # are NOT a certified reproduction of a CIS Benchmark; the control owner must

@@ -105,7 +105,7 @@ def test_alert_exports_pdf_csv_docx_with_charts_and_custom_template(store, setti
     pdf = client.get("/alerts/export.pdf?category=auth&template=custom&title=Custom+Alert+Report&subtitle=Board+view&prepared_by=Security+Team&footer=Internal")
     assert pdf.status_code == 200 and pdf.headers["content-type"] == "application/pdf"
     assert pdf.content.startswith(b"%PDF") and len(pdf.content) > 10000
-    assert "alderson-fleet-alerts-auth-custom.pdf" in pdf.headers["content-disposition"]
+    assert "kestrel-alerts-auth-custom.pdf" in pdf.headers["content-disposition"]
 
     csv_resp = client.get("/alerts/export.csv?category=auth")
     assert csv_resp.status_code == 200 and csv_resp.headers["content-type"].startswith("text/csv")

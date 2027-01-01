@@ -8,7 +8,7 @@ Kestrel takes selected **read-only** ideas from `alokemajumder/Wazuh-Autopilot` 
 - Case intelligence: deterministic entities, MITRE codes from `rule_tags`, alert timeline, and findings citing existing alert IDs.
 - Playbooks: small Markdown checklists per alert category (`alderson_fleet/playbooks/`), including a generic fallback. They can guide a human even with AI off.
 - Optional AI analyst role catalog: 13 SOC-role labels mapped honestly; only 4 core AI passes run by default, 7 extended passes run when chosen (four of them only when their data exists). Runtime is a bounded graph, not a free-form swarm.
-- Read-only lookups the model can ask for, answered from Alderson's own database (`manager/ai_tools.py`), and five short Linux skills (`alderson_fleet/playbooks/skill-*.md`): linking alerts, forensics, hunting, response planning, detection rules.
+- Read-only lookups the model can ask for, answered from Kestrel's own database (`manager/ai_tools.py`), and five short Linux skills (`alderson_fleet/playbooks/skill-*.md`): linking alerts, forensics, hunting, response planning, detection rules.
 - Run records: per-run and per-role model, status, latency, usage and error.
 
 ## Deliberately not ported

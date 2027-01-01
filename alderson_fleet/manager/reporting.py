@@ -160,7 +160,7 @@ def _hex(value: str | None, fallback: str = DEFAULT_ACCENT) -> str:
 
 def safe_filename(value: str) -> str:
     cleaned = re.sub(r"[^a-zA-Z0-9._-]+", "-", str(value or "").strip()).strip("-._")
-    return cleaned[:90] or "alderson-fleet-report"
+    return cleaned[:90] or "kestrel-report"
 
 
 def _clean(value, limit: int, fallback: str = "") -> str:

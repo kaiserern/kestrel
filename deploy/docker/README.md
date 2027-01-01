@@ -74,7 +74,7 @@ Agents verify the server certificate: copy `deploy/docker/tls/fleet.crt` to each
 and pass `--ca-bundle` to `install-agent.sh` (or install it into the VM's trust store):
 
 ```bash
-git clone https://github.com/kaiserern/alderson-fleet.git && cd alderson-fleet
+git clone https://github.com/kaiserern/kestrel.git && cd kestrel
 sudo bash deploy/install-agent.sh --manager-url https://fleet.office.internal \
   --enroll-token '<TOKEN FROM SETTINGS>' --ca-bundle ./fleet.crt --host "$(hostname -s)"
 ```

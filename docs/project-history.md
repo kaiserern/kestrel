@@ -1,6 +1,6 @@
-# Alderson Fleet — design history and delivery record
+# Kestrel — design history and delivery record
 
-This document records how Alderson Fleet was designed and built from the first
+This document records how Kestrel was designed and built from the first
 commit (27 December 2026) through release **0.9.0** (29 December 2026): the
 goals, the architecture as it stands, every delivery stage with the numbers that
 were measured along the way, and the decisions that shaped the product.
@@ -10,7 +10,7 @@ on the lab host (6 vCPU / 11.9 GiB Ubuntu 24.04) or copied from a test/command
 output at the time it was taken; where a number came from a comparison lab or
 from upstream Wazuh documentation, that is stated. Release notes with the full
 commit-level detail live under
-[GitHub Releases](https://github.com/kaiserern/alderson-fleet/releases).
+[GitHub Releases](https://github.com/kaiserern/kestrel/releases).
 
 ---
 
@@ -486,7 +486,7 @@ each CTI snapshot refresh.
 
 ---
 
-*Sources: git history of `kaiserern/alderson-fleet` through v0.9.0 (following `c1114b5`),
+*Sources: git history of `kaiserern/kestrel` through v0.9.0 (following `c1114b5`),
 `docs/pilot-test-report-2026-12-27.md`, `docs/scaling.md`,
 `docs/vuln-scanner.md`, `docs/detection.md`, `docs/wazuh-vuln-comparison.md`,
 `docs/design/dashboard-redesign.md`, and release notes v0.2.0–v0.8.1.*

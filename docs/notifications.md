@@ -38,7 +38,7 @@ Open alert in HostKestrel
 ```
 
 Microsoft Teams receives an Adaptive Card with the same fields: a monospace
-`ALDERSON FLEET · SECURITY ALERT` kicker, a severity-coloured `High alert`
+`HOSTKESTREL · SECURITY ALERT` kicker, a severity-coloured `High alert`
 label, the title, a FactSet (Server, Category, Target, When, Case, Raised by),
 the `WHAT HAPPENED` section, an emphasis block with the monospace evidence line,
 the numbered `WHAT TO CHECK` list, an optional footer, and one

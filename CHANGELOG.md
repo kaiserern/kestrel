@@ -2,6 +2,12 @@
 
 All notable changes to Kestrel (formerly Alderson Fleet), newest first. The dashboard Changelog page reads this file.
 
+## [0.31.1] - 2027-01-02
+**Summary:** The repository is now `kaiserern/kestrel`, and the remaining old names in the docs are gone.
+- Clone commands in the docs, the installer and the dashboard use the new address. The old GitHub address redirects, so `git pull` on existing servers keeps working.
+- Exported files start with `kestrel-` instead of `alderson-fleet-`.
+- README names the licence of the bundled Wazuh ruleset (GPLv2).
+
 ## [0.31.0] - 2027-01-02
 **Summary:** New name and logo: the tool and agent are now Kestrel, the manager and dashboard are HostKestrel.
 - Dashboard, sign-in page, Telegram, Teams, e-mail and reports show the new name. E-mail subjects now start with `[HostKestrel]`, so update any mailbox filter on the old name.
@@ -373,7 +379,7 @@ All notable changes to Kestrel (formerly Alderson Fleet), newest first. The dash
 ## [0.8.2] - 2026-12-29
 **Summary:** Documentation release: project history and a rewritten Wazuh comparison.
 - Added `docs/project-history.md` covering the design and delivery timeline from 0.2.0 to 0.8.1.
-- Rewrote `docs/wazuh-vs-alderson.md` with architecture, ruleset coverage, lab numbers, feature matrix, gaps and a decision guide.
+- Rewrote `docs/wazuh-vs-kestrel.md` with architecture, ruleset coverage, lab numbers, feature matrix, gaps and a decision guide.
 
 ## [0.8.1] - 2026-12-29
 **Summary:** Clearer alert and case detail for the imported Wazuh ruleset.

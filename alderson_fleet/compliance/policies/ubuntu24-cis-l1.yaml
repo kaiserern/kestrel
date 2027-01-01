@@ -1,4 +1,4 @@
-# Alderson Fleet SCA policy: Ubuntu 24.04 LTS CIS Level 1 (internal subset).
+# Kestrel SCA policy: Ubuntu 24.04 LTS CIS Level 1 (internal subset).
 #
 # Check IDs are internal. They follow common Ubuntu 24.04 hardening items but
 # are NOT a certified reproduction of a CIS Benchmark; the control owner must

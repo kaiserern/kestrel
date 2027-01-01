@@ -2,7 +2,7 @@
 name = "alderson-logs"
 version = "0.1.0"
 edition = "2021"
-description = "Compressed, checksummed log archive for Alderson Fleet"
+description = "Compressed, checksummed log archive for Kestrel"
 license = "Apache-2.0"
 
 [dependencies]

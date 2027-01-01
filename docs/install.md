@@ -19,7 +19,7 @@ database, env file, sidecar install and admin user (the admin password is not ch
 To keep the password out of the process list, pass it as `ALDFLEET_ADMIN_PASSWORD` instead of the flag.
 
 ```bash
-git clone https://github.com/kaiserern/alderson-fleet.git && cd alderson-fleet
+git clone https://github.com/kaiserern/kestrel.git && cd kestrel
 sudo bash deploy/install-all.sh --admin-password 'AdminPassword12+' \
   --domain fleet.office.internal          # omit --domain for 127.0.0.1:8100 only
 ```
@@ -141,11 +141,11 @@ Other tuning lives on the `Settings` object in `alderson_fleet/config.py` (`cool
 
 Devices send plain syslog, and the manager does not listen for that. Let rsyslog on one VM with an agent
 receive it; the agent collects everything under `/var/log`. In `/etc/rsyslog.d/10-network.conf`, with your
-device network in place of `10.204.20.0/24`:
+device network in place of `10.20.0.0/24`:
 
 ```
 module(load="imudp")
-$AllowedSender UDP, 127.0.0.1, 10.204.20.0/24
+$AllowedSender UDP, 127.0.0.1, 10.20.0.0/24
 template(name="perDevice" type="string" string="/var/log/network/%fromhost-ip%.log")
 ruleset(name="network") { action(type="omfile" dynaFile="perDevice") }
 input(type="imudp" port="514" ruleset="network")
@@ -266,7 +266,7 @@ sudo update-ca-certificates          # Debian/Ubuntu;  RHEL: sudo cp fleet-crt /
 Create a one-time enrollment token in **Settings → Connect a server** (or `cd /opt/alderson-fleet && .venv/bin/python -m alderson_fleet manager token --ttl-hours 24 --group default`). The token works once and expires after 24 hours by default. The Settings page shows the command with this host's URL and the fresh token already filled in.
 
 ```bash
-git clone https://github.com/kaiserern/alderson-fleet.git && cd alderson-fleet
+git clone https://github.com/kaiserern/kestrel.git && cd kestrel
 sudo bash deploy/install-agent.sh \
   --manager-url "https://fleet.office.internal" \
   --enroll-token "<TOKEN>" \
@@ -310,7 +310,7 @@ Collection settings (`collect.*`, `fim.*`, `sca.*`, `vuln.*`, `active_response.*
   - `kill_process` (10 per hour, no undo): the process number and name must be in the case's alerts, and the process must have started before the alert. Services such as `sshd`, `systemd` and `dockerd` are never stopped.
   - `quarantine_file` (10 per hour): copies the file to `/var/lib/alderson-fleet/quarantine`, then removes the original. Only under `/tmp`, `/var/tmp`, `/dev/shm`, `/home`, `/root`, `/opt`, `/srv`, `/var/www`, `/usr/local` and `/etc/cron.d`, never SSH keys. Nothing cleans this folder up.
   - `disable_user` (5 per hour): ends the account, so new logins with a password or a key are refused; open sessions stay. Local users with uid 1000 or higher only. List your own admin accounts in `active_response.protected_users`.
-  - `isolate_host` (3 per hour): drops all traffic except to the manager. Put the addresses that must keep SSH access in `active_response.isolate_allow` (e.g. `["10.204.20.0/24"]`). It is lifted after `active_response.isolate_ttl_sec` (default 3600) by a systemd timer or a reboot, and at once when the agent cannot reach the manager. The agent must use the manager's IP address, and the manager's own server is never isolated.
+  - `isolate_host` (3 per hour): drops all traffic except to the manager. Put the addresses that must keep SSH access in `active_response.isolate_allow` (e.g. `["10.20.0.0/24"]`). It is lifted after `active_response.isolate_ttl_sec` (default 3600) by a systemd timer or a reboot, and at once when the agent cannot reach the manager. The agent must use the manager's IP address, and the manager's own server is never isolated.
   - `quarantine_file`, `disable_user` and `isolate_host` need systemd, so the lab container agent cannot do them.
 
 ### Air-gapped / no internet

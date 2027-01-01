@@ -4,7 +4,7 @@
 
 # Kestrel
 
-**Kestrel** is the tool and the agent on each server; **HostKestrel** is its manager and dashboard. Package, service and setting names still use `alderson-fleet` and `ALDFLEET_`.
+**Kestrel** is the tool and the agent on each server; **HostKestrel** is its manager and dashboard.
 
 One small manager and a lightweight agent on every Linux server. It watches the files that matter, runs CIS-style configuration checks per OS, finds known-vulnerable packages, collects security logs, scores them with an ML sidecar plus a small YAML ruleset, sends alerts to **Telegram**, **Microsoft Teams** and **e-mail**, and keeps the audit evidence for **PCI DSS, ISO/IEC 27001, GDPR, HIPAA, NIST SP 800-53 and SOC 2** — on your own network.
 
@@ -67,7 +67,7 @@ No cloud account. No inbound port on the agent. No JVM, no Elasticsearch, no 8 G
 ### 0. Whole stack in one command (recommended)
 
 ```bash
-git clone https://github.com/kaiserern/alderson-fleet.git && cd alderson-fleet
+git clone https://github.com/kaiserern/kestrel.git && cd kestrel
 sudo bash deploy/install-all.sh --admin-password 'AdminPassword12+'
 ```
 
@@ -95,7 +95,7 @@ host's journald/files/nftables. Details, backups, upgrades and the lab-only agen
 ### 1. Manager only (if you install pieces yourself)
 
 ```bash
-git clone https://github.com/kaiserern/alderson-fleet.git && cd alderson-fleet
+git clone https://github.com/kaiserern/kestrel.git && cd kestrel
 
 sudo bash deploy/install-manager.sh \
   --pg-dsn "postgresql://alderson_fleet:***@127.0.0.1:5432/alderson_fleet" \
@@ -111,7 +111,7 @@ The installer copies the code to `/opt/alderson-fleet`, builds its virtualenv, a
 Create a one-time enrollment token in **Settings → Connect a server**, then on the VM:
 
 ```bash
-git clone https://github.com/kaiserern/alderson-fleet.git && cd alderson-fleet
+git clone https://github.com/kaiserern/kestrel.git && cd kestrel
 
 sudo bash deploy/install-agent.sh \
   --manager-url https://fleet.office.internal \
@@ -198,7 +198,7 @@ Install the manager the same way on a second host against the **same** `ALDFLEET
 | Install | one shell script per host | package + manager stack (wazuh-indexer, wazuh-manager, wazuh-dashboard) |
 | Licence | Apache-2.0 | GPLv2 / AGPLv3 components |
 
-Full comparison, including what Kestrel does **not** do yet: [docs/wazuh-vs-alderson.md](docs/wazuh-vs-alderson.md).
+Full comparison, including what Kestrel does **not** do yet: [docs/wazuh-vs-kestrel.md](docs/wazuh-vs-kestrel.md).
 
 ---
 
@@ -274,7 +274,7 @@ Dashboard pages: **Overview** (fleet health, severity findings, top-N cards, nee
 - [docs/detection.md](docs/detection.md) — decoders, 91 built-in rules, the imported Wazuh 5 CTI pack (635 rules / 210 active), IoC lists, how to add your own
 - [docs/wazuh-api-compatibility.md](docs/wazuh-api-compatibility.md) — Wazuh-compatible endpoint subset, auth, agent object, what is not implemented
 - [docs/project-history.md](docs/project-history.md) — design history and delivery record from the first commit through 0.8.1, with measured numbers and decisions
-- [docs/wazuh-vs-alderson.md](docs/wazuh-vs-alderson.md) — detailed comparison with Wazuh 5.0 (architecture, ruleset/vuln lab numbers, features, gaps)
+- [docs/wazuh-vs-kestrel.md](docs/wazuh-vs-kestrel.md) — detailed comparison with Wazuh 5.0 (architecture, ruleset/vuln lab numbers, features, gaps)
 - [docs/vuln-scanner.md](docs/vuln-scanner.md) — own Rust scanner, per-distro feeds, parity and report-volume benchmarks
 - [docs/compliance-mapping.md](docs/compliance-mapping.md) — how SCA checks map to six frameworks, derived fleet controls
 - [docs/kantor-baseline.md](docs/kantor-baseline.md) — office baseline notes and lab numbers from the pilot
@@ -283,4 +283,4 @@ Dashboard pages: **Overview** (fleet health, severity findings, top-N cards, nee
 
 ## License
 
-Apache-2.0 (see [LICENSE](LICENSE)). No GPL Wazuh code is copied into this repository. Bundled fonts (Instrument Serif, Instrument Sans, JetBrains Mono) are under the SIL Open Font License; see `alderson_fleet/dashboard/static/fonts/`.
+Apache-2.0 (see [LICENSE](LICENSE)). The bundled Wazuh CTI ruleset (`alderson_fleet/detection/wazuh_rules.yaml`) is Wazuh, Inc. content under GPLv2; no other Wazuh code is included. Bundled fonts (Instrument Serif, Instrument Sans, JetBrains Mono) are under the SIL Open Font License; see `alderson_fleet/dashboard/static/fonts/`.

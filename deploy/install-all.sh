@@ -393,7 +393,7 @@ echo "Connect a server on another VM:"
 echo "  1. Dashboard -> Settings -> Connect a server -> Create token (one-time, default 24 h)"
 echo "     (CLI: cd ${PREFIX} && .venv/bin/python -m alderson_fleet manager token --ttl-hours 24)"
 echo "  2. On the VM:"
-echo "       git clone https://github.com/kaiserern/alderson-fleet.git && cd alderson-fleet"
+echo "       git clone https://github.com/kaiserern/kestrel.git && cd kestrel"
 if [[ "$WITH_NGINX" -eq 1 ]]; then
   echo "       scp root@$(hostname -s):${CERT} ./fleet-ca.crt    # self-signed certificate"
   echo "       sudo bash deploy/install-agent.sh --manager-url ${MANAGER_URL} \\"

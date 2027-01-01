@@ -903,7 +903,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
         payload = report_svc._csv_bytes(report_svc.display_rows(rows, lang), report_svc.alert_columns("audit", lang))
         log_action(store, "alerts.export", actor=user["username"], ip=client_ip(request),
                    object=category or "all", detail={"format": "csv", "rows": len(rows)})
-        return _export_response(payload, "csv", "alderson-fleet-alerts-" + (category or "all"))
+        return _export_response(payload, "csv", "kestrel-alerts-" + (category or "all"))
 
     @app.get("/alerts/export.{fmt}")
     def alerts_export(request: Request, fmt: str, status: str = "", severity: str = "", category: str = "", agent: str = "",
@@ -924,7 +924,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
             "category": category and notify.category_label(category, lang), "server": server, "search": q})
         log_action(store, "alerts.export", actor=user["username"], ip=client_ip(request), object=category or "all",
                    detail={"format": fmt, "template": tpl["key"], "rows": len(rows)})
-        return _export_response(payload, fmt, "alderson-fleet-alerts-" + (category or "all") + "-" + tpl["key"])
+        return _export_response(payload, fmt, "kestrel-alerts-" + (category or "all") + "-" + tpl["key"])
 
     @app.get("/alerts/{alert_id}", response_class=HTMLResponse)
     def alert_page(request: Request, alert_id: int):
@@ -1198,7 +1198,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
                                         report_svc.evidence_columns(lang))
         log_action(store, "compliance.export", actor=user["username"], ip=client_ip(request), object=selected,
                    detail={"rows": len(rows), "format": "csv", "filters": {"status": status, "host": host, "q": q}})
-        return _export_response(payload, "csv", f"alderson-fleet-{selected}-evidence")
+        return _export_response(payload, "csv", f"kestrel-{selected}-evidence")
 
     @app.get("/compliance/export.json")
     def compliance_export_json(request: Request, framework: str = "", status: str = "", host: str = "", q: str = ""):
@@ -1225,7 +1225,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
             "status": status and report_svc.show(status, lang), "server": host, "search": q})
         log_action(store, f"compliance.export.{fmt}", actor=user["username"], ip=client_ip(request), object=selected,
                    detail={"rows": len(rows), "template": tpl["key"], "filters": {"status": status, "host": host, "q": q}})
-        return _export_response(payload, fmt, "alderson-fleet-" + selected + "-compliance-" + tpl["key"])
+        return _export_response(payload, fmt, "kestrel-" + selected + "-compliance-" + tpl["key"])
 
     # ------------------------------------------------------------------ audit
     # ------------------------------------------------------------------ IP forensics
@@ -1249,7 +1249,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
         payload = report_svc.build_ip_report(fmt, found, ipforensics.details(store, found), days, request_language(request))
         log_action(store, "ip.export", actor=user["username"], ip=client_ip(request), object=q,
                    detail={"format": fmt, "days": days})
-        return _export_response(payload, fmt, "alderson-fleet-ip-" + q)
+        return _export_response(payload, fmt, "kestrel-ip-" + q)
 
     # ------------------------------------------------------------------ hunts, own rules, period report
     @app.get("/ai", response_class=HTMLResponse)
@@ -1312,7 +1312,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
         payload = report_svc.build_period_report(fmt, insights.period(store, days, lang), lang)
         log_action(store, "report.export", actor=user["username"], ip=client_ip(request), object="period",
                    detail={"format": fmt, "days": days})
-        return _export_response(payload, fmt, f"alderson-fleet-report-{days}d")
+        return _export_response(payload, fmt, f"kestrel-report-{days}d")
 
     # ------------------------------------------------------------------ log search
     @app.get("/logs", response_class=HTMLResponse)
@@ -1399,7 +1399,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, sid
         manager_url = settings.dashboard_url.strip() or str(request.base_url).rstrip("/")
         token_placeholder = new_token or "<TOKEN>"
         install_cmd = (
-            "git clone https://github.com/kaiserern/alderson-fleet.git && cd alderson-fleet\n"
+            "git clone https://github.com/kaiserern/kestrel.git && cd kestrel\n"
             "sudo bash deploy/install-agent.sh \\\n"
             f"  --manager-url {manager_url} \\\n"
             f"  --enroll-token '{token_placeholder}' \\\n"

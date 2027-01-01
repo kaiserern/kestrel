@@ -40,7 +40,7 @@ When AI is off, the case page hides the AI section and the manager makes no netw
 
 ## 13-role catalog
 
-Only roles tagged `AI · core` or `AI · extended` call a model. `engine` roles are existing deterministic Alderson code; inactive roles are shown in Settings for clarity and do not run.
+Only roles tagged `AI · core` or `AI · extended` call a model. `engine` roles are existing deterministic Kestrel code; inactive roles are shown in Settings for clarity and do not run.
 
 | Role | Kind |
 |---|---|

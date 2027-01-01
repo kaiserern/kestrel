@@ -1,5 +1,5 @@
 //! alderson-vuln: lightweight OS package vulnerability scanner used by the
-//! Alderson Fleet agent. Reads the host's package database and a compact
+//! Kestrel agent. Reads the host's package database and a compact
 //! per-distro vulnerability feed produced by the feed-builder tool, and emits
 //! findings in the same shape the agent reports for trivy scans.
 //!

@@ -60,7 +60,7 @@ curl -s -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:55000/agents?status=
 }
 ```
 
-- `id` is the Alderson agent id (slug + hex), not a Wazuh `001`-style number. It is stable and works in `/agents/{id}`.
+- `id` is the Kestrel agent id (slug + hex), not a Wazuh `001`-style number. It is stable and works in `/agents/{id}`.
 - `status`: `active` when the heartbeat is fresher than `ALDFLEET_AGENT_STALE_SEC`, `disconnected` when stale or revoked, `never_connected` when there was never a heartbeat.
 - `ip` is `"any"` because agents keep no inbound listener and do not register an address; `site`, `alderson_status` and `alderson_heartbeat` are extra fields.
 - `node_name` is the manager hostname; `manager` is the tenant label.

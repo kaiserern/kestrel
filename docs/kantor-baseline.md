@@ -48,5 +48,5 @@ Status: **not filled in yet**. Numbers marked "lab" come from the development VM
 ## 5. Decisions already taken
 
 - Retention default: 365 days (matches PCI DSS 10.5.1; lower it only with the auditor in the room).
-- Repository: private on GitHub (`kaiserern/alderson-fleet`).
+- Repository: public on GitHub (`kaiserern/kestrel`).
 - Windows agent: out of scope for this release.
