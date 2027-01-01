@@ -149,6 +149,11 @@ def ingest_events(store: Store, settings: Settings, sidecar: Sidecar, agent_id: 
         score_indexes = [i for i, e in enumerate(fresh) if (int(e["seq"]) % every == 0 if e["seq"] else i % every == 0)]
     else:
         score_indexes = []
+    # auditd records every command, also the routine ones of Docker (runc). The model cannot tell them
+    # apart, and each one would take a new entity in the worker's memory. Rules, IoCs and correlation
+    # still check every line, and the command itself stays in audit_events.
+    score_indexes = [i for i in score_indexes
+                     if not str(fresh[i]["raw"] or "").startswith(("type=EXECVE", "type=SYSCALL"))]
     if score_indexes:
         try:
             scored = sidecar.score_batch(Sidecar.request_items([fresh[i] for i in score_indexes], settings.tenant))

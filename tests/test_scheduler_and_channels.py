@@ -120,6 +120,22 @@ def test_sidecar_round_robin_and_parallel_order():
     assert sorted(seen) == ["http://a", "http://b", "http://c"]
 
 
+def test_sidecar_sends_small_pieces_and_leaves_a_failing_worker():
+    pool = Sidecar(urls=["http://a", "http://b"], parallel_min_events=1000)
+    sizes: list[tuple[str, int]] = []
+
+    def fake_post(base, items):
+        sizes.append((base, len(items)))
+        if base == "http://a":
+            raise OSError("down")
+        return [{"raw": it["raw"]} for it in items]
+
+    pool._post = fake_post  # type: ignore[method-assign]
+    out = pool.score_batch([{"raw": str(i)} for i in range(70)])
+    assert [d["raw"] for d in out] == [str(i) for i in range(70)]
+    assert sizes == [("http://a", 32), ("http://b", 32), ("http://b", 32), ("http://b", 6)]
+
+
 def test_sidecar_health_aggregates(monkeypatch):
     pool = Sidecar(urls=["http://a", "http://b"])
 

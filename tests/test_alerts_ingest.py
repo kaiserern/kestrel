@@ -224,12 +224,20 @@ def test_routine_audit_commands_do_not_alert_and_titles_are_readable(store, sett
     head = "type=EXECVE msg=audit(1800000000.008:{}): "
     runc = head.format(1) + 'argc=3 a0="runc" a1="--root" a2="/var/run/docker/runtime-runc/moby"'
     shell = head.format(2) + 'argc=3 a0="sh" a1="-c" a2=' + b"echo hello world".hex().upper()
+    login = "type=USER_AUTH msg=audit(1800000000.1:3): pid=1 uid=0 msg='op=PAM acct=\"root\" exe=\"/usr/bin/su\" res=failed'"
     source = "file:/var/log/audit/audit.log"
-    out = ingest_events(store, settings, fake_sidecar(tiers=["incident_page", "auto_block"]), aid, [
-        {"seq": i, "ts": 1_800_000_000, "source": source, "raw": raw, "kind": "file"} for i, raw in ((1, runc), (2, shell))])
-    assert out["alerts"] == 1  # the model alone says nothing about runc; an attack pattern still alerts
-    title = store.scalar("SELECT title FROM alerts")
+    sidecar = fake_sidecar(tiers=["incident_page", "incident_page"])
+
+    def send(*lines):
+        return ingest_events(store, settings, sidecar, aid, [
+            {"seq": seq, "ts": 1_800_000_000, "source": source, "raw": raw, "kind": "file"} for seq, raw in lines])
+
+    path = 'type=PATH msg=audit(1800000000.008:1): item=0 name="/usr/bin/runc" nametype=NORMAL'
+    assert send((1, runc), (2, shell), (4, path))["alerts"] == 0
+    assert sidecar.calls == 0  # commands never reach the model
+    send((3, login))
+    assert sidecar.calls == 1  # other audit records do
+    title = title_for({"raw": shell, "category": "audit"})
     assert title == "Command run: sh -c echo hello world"
     assert translate_text(title, "id") == "Perintah dijalankan: sh -c echo hello world"
-    login = "type=USER_AUTH msg=audit(1800000000.1:3): pid=1 uid=0 msg='op=PAM acct=\"root\" exe=\"/usr/bin/su\" res=failed'"
     assert title_for({"raw": login, "category": "audit"}) == "System audit: user auth, acct root, exe /usr/bin/su, res failed"

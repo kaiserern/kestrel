@@ -2,6 +2,11 @@
 
 All notable changes to Kestrel (formerly Alderson Fleet), newest first. The dashboard Changelog page reads this file.
 
+## [0.33.3] - 2027-01-02
+**Summary:** The model workers should need less memory on servers that run many commands.
+- The lines auditd writes for each command (`SYSCALL`, `EXECVE`, `PATH`, `CWD`, `PROCTITLE`, `SOCKADDR`) no longer go to the model, so the model alone no longer raises alerts for them. Each command took a new place in its memory. Rules, known-bad indicators and correlation still check every line, and sign-in and account records still go to the model.
+- The manager sends log lines to the model 32 at a time, so one large batch no longer makes a worker grow for good.
+
 ## [0.33.2] - 2027-01-02
 **Summary:** Far fewer alerts from routine commands, and audit alerts say what ran.
 - The model no longer raises an alert by itself for a command recorded by auditd, such as the `runc` calls Docker makes all day. Rules, known-bad indicators, attack patterns and correlation still check every command.

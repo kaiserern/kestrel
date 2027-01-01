@@ -143,11 +143,6 @@ def severity_for(tier: str, syntax_hit: bool = False) -> str:
 def alert_eligible(event: dict, settings: Settings) -> bool:
     if event.get("tier") not in settings.alert_tiers:
         return False
-    # auditd records every command, also the routine ones of Docker (runc). The model alone cannot tell
-    # them apart, so for these lines only an attack pattern counts here. Rules, IoCs and correlation
-    # still check every line, and the command itself stays in audit_events.
-    if str(event.get("raw") or "").startswith(("type=EXECVE", "type=SYSCALL")) and not event.get("syntax_hit"):
-        return False
     if event.get("category") in SECURITY_CATEGORIES or event.get("category") == "correlation":
         return True
     return bool(event.get("syntax_hit"))

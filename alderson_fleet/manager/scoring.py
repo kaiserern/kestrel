@@ -15,6 +15,8 @@ import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
+PIECE = 32  # events per request to a worker
+
 
 def sidecar_surface(category: str, surface: str) -> str:
     """Map our event surface onto one of the sidecar's calibrated surfaces."""
@@ -70,14 +72,22 @@ class Sidecar:
             return url
 
     def _post_with_failover(self, base: str, items: list[dict]) -> list[dict]:
-        try:
-            return self._post(base, items)
-        except Exception:
-            for other in self.urls:
-                if other == base:
-                    continue
-                return self._post(other, items)
-            raise
+        # Small pieces: a worker encodes a whole request at once and keeps the memory of its largest one.
+        out: list[dict] = []
+        deadline = time.monotonic() + self.timeout
+        for i in range(0, len(items), PIECE):
+            if time.monotonic() > deadline:  # the agent is waiting for its answer
+                raise TimeoutError(f"sidecar scored {i} of {len(items)} events in {self.timeout:.0f} s")
+            piece = items[i:i + PIECE]
+            try:
+                out += self._post(base, piece)
+            except Exception:
+                other = next((u for u in self.urls if u != base), None)
+                if other is None:
+                    raise
+                out += self._post(other, piece)
+                base = other  # the rest goes there too, not to the failing worker again
+        return out
 
     def health(self) -> dict:
         workers = []
