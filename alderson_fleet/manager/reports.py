@@ -502,7 +502,7 @@ def report_network(store: Store, settings: Settings, agent_id: str, body: dict) 
         if action not in ("connect", "bind", "listen", "accept", "accept4"):
             continue
         proto = _clean_text(ev.get("proto"), 12)
-        if proto == "unix":
+        if not proto or proto == "unix":
             continue
         if action in ("connect", "accept", "accept4") and not _clean_text(ev.get("remote_addr"), 100):
             continue

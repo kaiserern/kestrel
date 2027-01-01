@@ -98,7 +98,7 @@ class Spool:
     def due(self, limit: int = 20, prioritize: bool = False) -> list[dict]:
         # vuln chunks must arrive in order: hold them back while an earlier one is backing off
         now = time.time()
-        order = ("CASE kind WHEN 'fim_baseline' THEN 0 WHEN 'fim_changes' THEN 0 WHEN 'events' THEN 2 ELSE 1 END, id"
+        order = ("CASE kind WHEN 'fim_baseline' THEN 0 WHEN 'fim_changes' THEN 0 ELSE 1 END, id"
                  if prioritize else "id")
         rows = self.conn().execute(
             "SELECT id, kind, payload, tries, last_error FROM outbox WHERE next_try <= ? AND NOT (kind = 'vulns' "

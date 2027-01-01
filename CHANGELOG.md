@@ -2,6 +2,11 @@
 
 All notable changes to Alderson Fleet, newest first. The dashboard Changelog page reads this file.
 
+## [0.30.16] - 2027-01-01
+**Summary:** Only FIM baseline/changes jump the outbox queue; ordinary events/audit/network keep FIFO so event ingestion cannot starve.
+- `Spool.due(prioritize=True)` now orders only `fim_baseline`/`fim_changes` first, then all other kinds by id.
+- Network report drops rows with empty protocol/address (non-inet sockets).
+
 ## [0.30.15] - 2027-01-01
 **Summary:** Trim audit raw event pipeline to security-relevant record types and prioritize FIM baseline delivery.
 - `AUDIT_RAW_KEEP_TYPES` keeps SYSCALL/EXECVE/account/service/AVC events; drops PATH, CWD, PROCTITLE, BPRM_FCAPS noise from generic events.
