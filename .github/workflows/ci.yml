@@ -23,11 +23,15 @@ jobs:
       - run: python -c "from alderson_fleet.store import get_store; get_store().migrate()"
       - run: cargo build --release --locked
         working-directory: alderson-logs
+      - run: cargo build --release --locked
+        working-directory: alderson-detect
       - run: python -m pytest -q
+        env:
+          ALDFLEET_RUST_DETECT_BIN: ${{ github.workspace }}/alderson-detect/target/release/alderson-detect
   rust:
     runs-on: ubuntu-24.04
     strategy:
-      matrix: {crate: [vuln-scanner, alderson-logs]}
+      matrix: {crate: [vuln-scanner, alderson-logs, alderson-detect]}
     steps:
       - uses: actions/checkout@v4
       - run: cargo test --release --locked

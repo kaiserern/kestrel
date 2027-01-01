@@ -276,17 +276,19 @@ def ingest_events(store: Store, settings: Settings, sidecar: Sidecar, agent_id: 
     )
     inserted_seq = {int(r["seq"]) for r in inserted_rows if r["seq"]}
     accepted = len(inserted_rows)
-    dup += len(fresh) - accepted
+    dup += len(keep_indexes) - accepted
+    # Stored before by a parallel request. Audit lines left out on purpose are not in this set: they still count below.
+    dup_seq = {int(scored_events[i]["seq"]) for i in keep_indexes} - inserted_seq - {0}
     try:
         availability.observe_sources(store, agent_id, [
-            i["source"] for i in scored_events if not i["seq"] or int(i["seq"]) in inserted_seq
+            i["source"] for i in scored_events if int(i["seq"]) not in dup_seq
         ])
     except Exception:  # noqa: BLE001 - a source summary failure must not lose the batch
         log.exception("source health not updated (agent %s)", agent_id)
     try:
         ipforensics.add(store, (
             (agent_id, item["ts"], item["category"], item["raw"])
-            for item in scored_events if not item["seq"] or int(item["seq"]) in inserted_seq))
+            for item in scored_events if int(item["seq"]) not in dup_seq))
     except Exception:  # noqa: BLE001 - the events are stored; only the IP summary misses this batch
         log.exception("IP summary not updated (agent %s)", agent_id)
 

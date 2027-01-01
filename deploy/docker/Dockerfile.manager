@@ -1,9 +1,15 @@
 # Alderson Fleet manager + dashboard container image.
-# Build from the repo root:  docker build -f deploy/docker/Dockerfile.manager -t alderson-fleet-manager:0.30.16 .
+# Build from the repo root:  docker build -f deploy/docker/Dockerfile.manager -t alderson-fleet-manager:0.30.17 .
 FROM rust:1-slim-bookworm AS logs
 WORKDIR /src
 COPY alderson-logs/Cargo.toml alderson-logs/Cargo.lock ./
 COPY alderson-logs/src ./src
+RUN cargo build --release --locked
+
+FROM rust:1-slim-bookworm AS detect
+WORKDIR /src
+COPY alderson-detect/Cargo.toml alderson-detect/Cargo.lock ./
+COPY alderson-detect/src ./src
 RUN cargo build --release --locked
 
 FROM python:3.12-slim-bookworm
@@ -32,6 +38,7 @@ COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY --from=logs /src/target/release/alderson-logs /usr/local/bin/alderson-logs
+COPY --from=detect /src/target/release/alderson-detect /usr/local/bin/alderson-detect
 COPY alderson_fleet ./alderson_fleet
 COPY migrations ./migrations
 COPY CHANGELOG.md ./

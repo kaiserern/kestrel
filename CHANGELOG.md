@@ -2,6 +2,21 @@
 
 All notable changes to Alderson Fleet, newest first. The dashboard Changelog page reads this file.
 
+## [0.30.17] - 2027-01-02
+**Summary:** Audit records are complete and kept for a year, fewer false alerts, and the IoC feed, syslog and Rust detection work in Docker.
+- Audit: log rotation, a manager outage and a half-written line no longer lose records; user ids, encoded names and relative paths are read correctly.
+- Audit: a reboot no longer overwrites older records with the same serial number (migration 023). Parsed audit and connection records are kept 365 days by default, was 30.
+- Audit: kernel watches only on system and web paths, and connection rules only for IPv4/IPv6, so busy hosts log far less.
+- File integrity: a change with a restored timestamp is noticed. Ordinary files in `/home` no longer alert; SSH keys, shell profiles and autostart files still do. Programs in `/opt`, `/srv` and `/usr/local` alert as MEDIUM or higher.
+- File integrity: the alert names who changed the file also when the scan finds it later or the audit record arrives after the alert.
+- Silent log source: now MEDIUM, learns how often a source normally writes, skips offline agents and covers syslog devices.
+- New ports: only listening IPv6 sockets count, with readable addresses. Restarted services and an incomplete report no longer alert as new.
+- Threat feed: works without `ALDFLEET_IOC_FILE`, reads URLhaus CSV, skips shared sites such as GitHub, and waits an hour after a failed download.
+- Syslog: more than 1,000 lines per request are no longer cut off. `docs/install.md` shows how to add firewall and switch logs.
+- Docker: the image contains `alderson-detect`, and audit, IoC, syslog and silence settings can be set in `.env`.
+- MITRE page: disabled rules no longer count as coverage, and the page no longer loads every alert.
+- Agent: starts on hosts without `/etc/audit`; uninstall also removes the audit rules.
+
 ## [0.30.16] - 2027-01-01
 **Summary:** Only FIM baseline/changes jump the outbox queue; ordinary events/audit/network keep FIFO so event ingestion cannot starve.
 - `Spool.due(prioritize=True)` now orders only `fim_baseline`/`fim_changes` first, then all other kinds by id.

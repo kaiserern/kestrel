@@ -21,6 +21,15 @@ def _ipv4_hex(value: str) -> str:
         return value
 
 
+def _ipv6_hex(value: str) -> str:
+    """/proc/net/tcp6 prints the address as four little-endian 32-bit words."""
+    try:
+        raw = bytes.fromhex(value)
+        return socket.inet_ntop(socket.AF_INET6, b"".join(raw[i:i + 4][::-1] for i in range(0, 16, 4)))
+    except Exception:  # noqa: BLE001
+        return value
+
+
 def _sock_table(path: str, proto: str) -> list[dict]:
     rows: list[dict] = []
     try:
@@ -32,9 +41,9 @@ def _sock_table(path: str, proto: str) -> list[dict]:
         if len(parts) < 10:
             continue
         local, state, inode = parts[1], parts[3], parts[9]
-        if state != "0A" and proto == "tcp":
+        if state != "0A" and proto.startswith("tcp"):
             continue
-        if proto == "udp" and state not in ("07", "0A"):
+        if proto.startswith("udp") and state not in ("07", "0A"):
             continue
         if ":" not in local:
             continue
@@ -44,7 +53,7 @@ def _sock_table(path: str, proto: str) -> list[dict]:
             inode = int(inode)
         except ValueError:
             continue
-        addr = _ipv4_hex(addr_hex) if proto in ("tcp", "udp") else addr_hex
+        addr = _ipv4_hex(addr_hex) if proto in ("tcp", "udp") else _ipv6_hex(addr_hex)
         rows.append({"proto": proto, "addr": addr, "port": port, "inode": inode})
     return rows
 

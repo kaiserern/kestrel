@@ -36,10 +36,22 @@ AUDIT_RAW_KEEP_TYPES = {
     "SYSCALL", "EXECVE", "USER_CMD", "USER_LOGIN", "USER_START", "LOGIN", "ADD_USER", "DEL_USER",
     "USER_MGMT", "GRP_MGMT", "SERVICE_START", "SERVICE_STOP", "CONFIG_CHANGE", "AVC", "ANOM_ABEND",
     "SECCOMP", "USER_ACCT", "CRED_ACQ", "CRED_DISP", "SYSTEM_BOOT", "SYSTEM_SHUTDOWN",
+    "USER_AUTH", "USER_ERR", "USER_END", "USER_LOGOUT", "USER_CHAUTHTOK", "ADD_GROUP", "DEL_GROUP",
+    "USER_ROLE_CHANGE", "MAC_STATUS", "MAC_POLICY_LOAD", "KERN_MODULE", "ANOM_PROMISCUOUS",
+    "DAEMON_START", "DAEMON_END", "DAEMON_ABORT", "DAEMON_CONFIG",
 }
+# Only these paths get a kernel watch: a recursive watch on /home, /opt or /srv logs every write of
+# every application there. FIM scans still cover them.
+WATCH_PREFIXES = ("/etc", "/boot", "/bin", "/sbin", "/usr/bin", "/usr/sbin", "/usr/local/bin", "/usr/local/sbin",
+                  "/usr/lib/systemd", "/root/.ssh", "/var/spool/cron", "/var/www", "/usr/share/nginx/html")
+MAX_ROTATED = 20
 
 _LINE_RE = re.compile(r"^type=([A-Z0-9_]+)\s+msg=audit\((?P<ts>\d+(?:\.\d+)?):(?P<serial>\d+)\):\s*(?P<body>.*)$")
-_FIELD_RE = re.compile(r'([A-Za-z0-9_]+)=("(?:[^"\\]|\\.)*"|\S+)')
+_FIELD_RE = re.compile(r'([A-Za-z0-9_]+(?:\[\d+\])?)=("(?:[^"\\]|\\.)*"|\S+)')
+# auditd writes these strings as "quoted" or, with unusual characters, as bare hex. Every other bare
+# value is a number: uid=1000 must not be read as hex.
+_HEX_FIELD_RE = re.compile(r"a\d+|comm|exe|name|proctitle|cwd|key|acct|cmd")
+_PATH_RANK = {"CREATE": 0, "NORMAL": 1, "DELETE": 2, "PARENT": 3}
 _CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 
 
@@ -47,15 +59,15 @@ def _clean(value) -> str:
     return _CTRL_RE.sub("", str(value or ""))
 
 
-def _unquote(value: str) -> str:
+def _unquote(value: str, is_text: bool) -> str:
     value = value or ""
     if len(value) >= 2 and value[0] == '"' and value[-1] == '"':
-        value = value[1:-1].replace('\\"', '"').replace("\\\\", "\\")
+        return _clean(value[1:-1].replace('\\"', '"').replace("\\\\", "\\"))
     if value == "(null)":
         return ""
-    if len(value) >= 4 and len(value) % 2 == 0 and re.fullmatch(r"[0-9A-Fa-f]+", value):
+    if is_text and len(value) % 2 == 0 and re.fullmatch(r"[0-9A-Fa-f]+", value):
         try:
-            return _clean(bytes.fromhex(value).decode("utf-8", "replace"))
+            return _clean(bytes.fromhex(value).replace(b"\0", b" ").decode("utf-8", "replace"))
         except ValueError:
             pass
     return _clean(value)
@@ -64,7 +76,10 @@ def _unquote(value: str) -> str:
 def _fields(body: str) -> dict[str, str]:
     out: dict[str, str] = {}
     for m in _FIELD_RE.finditer(body or ""):
-        out[m.group(1)] = _unquote(m.group(2))
+        name, _, part = m.group(1).partition("[")
+        value = _unquote(m.group(2), bool(_HEX_FIELD_RE.fullmatch(name)))
+        # a long argument is split over a1[0]=, a1[1]=, ...
+        out[name] = out.get(name, "") + value if part else value
     return out
 
 
@@ -75,10 +90,15 @@ def _int(value, default: int | None = None):
         return default
 
 
+def _id(value) -> int | None:
+    """A uid or session id; 4294967295 means "not set" (a daemon or kernel action)."""
+    number = _int(value)
+    return number if number is not None and 0 <= number < 2**31 else None
+
+
 def _username(auid: int | None, uid: int | None) -> str:
-    # 4294967295 means "not set" in auditd (a daemon or kernel action).
     for value in (auid, uid):
-        if value is not None and 0 <= value < 2**31 - 1:
+        if value is not None:
             try:
                 return pwd.getpwuid(value).pw_name
             except KeyError:
@@ -129,7 +149,7 @@ def _parse_sockaddr(body: str) -> tuple[str, str, int | None, str]:
             addr = raw[8:24].hex()
         return "tcp6", addr, port, "inet6"
     if family == 1:  # AF_UNIX
-        addr = raw[2:].split(b"\\0", 1)[0].decode("utf-8", "replace").strip("\x00")
+        addr = raw[2:].split(b"\0", 1)[0].decode("utf-8", "replace").strip("\x00")
         return "unix", addr[:300], None, "unix"
     return "", "", None, str(family)
 
@@ -149,17 +169,22 @@ def build_event(buf: dict, cache: dict[int, dict] | None = None) -> dict | None:
     if not args:
         args = [v for k, v in sorted(execve.items(), key=lambda kv: kv[0]) if re.fullmatch(r"a\d+", k)]
     argv = _clean(" ".join(a for a in args if a))[:3000]
-    paths = buf.get("PATHS") or []
-    path = _clean(next((p for p in paths if p), ""))
+    # the changed file first: auditd lists the parent directory before it, and a name can be relative
+    cwd = buf.get("CWD") or ""
+    paths = [os.path.normpath(os.path.join(cwd, name)) if cwd else name
+             for _, name in sorted(buf.get("PATHS") or [], key=lambda p: p[0]) if name]
+    path = _clean(paths[0] if paths else "")
     pid = _int(sys.get("pid"))
     ppid = _int(sys.get("ppid"))
     comm = _clean(sys.get("comm") or "")[:120]
     exe = _clean(sys.get("exe") or (args[0] if args else ""))[:300]
     if pid:
+        if len(cache) > 20000:
+            cache.clear()
         cache[pid] = {"comm": comm, "exe": exe}
     parent_comm, parent_exe = _proc_parent(ppid, cache)
     parent_comm, parent_exe = _clean(parent_comm), _clean(parent_exe)
-    auid, uid, euid = _int(sys.get("auid")), _int(sys.get("uid")), _int(sys.get("euid"))
+    auid, uid, euid = _id(sys.get("auid")), _id(sys.get("uid")), _id(sys.get("euid"))
     ev = {
         "serial": buf["serial"],
         "ts": buf["ts"],
@@ -168,12 +193,12 @@ def build_event(buf: dict, cache: dict[int, dict] | None = None) -> dict | None:
         "auid": auid,
         "uid": uid,
         "euid": euid,
-        "ses": _int(sys.get("ses")),
+        "ses": _id(sys.get("ses")),
         "user_name": _username(auid, uid)[:100],
         "comm": comm,
         "exe": exe,
         "args": argv,
-        "cwd": (sys.get("cwd") or "")[:300],
+        "cwd": cwd[:300],
         "key": key[:64],
         "parent_comm": parent_comm,
         "parent_exe": parent_exe,
@@ -239,10 +264,16 @@ def parse_records(lines: list[str], cache: dict[int, dict] | None = None, *,
         if typ == "SYSCALL":
             buf["SYSCALL"] = _fields(body)
         elif typ == "EXECVE":
-            buf["EXECVE"] = _fields(body)
+            part = _fields(body)
+            args = buf.setdefault("EXECVE", part)
+            if args is not part:  # many arguments: one serial, several EXECVE records
+                for k, v in part.items():
+                    args[k] = args.get(k, "") + v if f"{k}[" in body else v
         elif typ == "PATH":
             f = _fields(body)
-            buf.setdefault("PATHS", []).append(f.get("name", ""))
+            buf.setdefault("PATHS", []).append((_PATH_RANK.get(f.get("nametype", ""), 1), f.get("name", "")))
+        elif typ == "CWD":
+            buf["CWD"] = _fields(body).get("cwd", "")
         elif typ == "SOCKADDR":
             buf["SOCKADDR"] = body
         elif typ == "PROCTITLE":
@@ -258,10 +289,9 @@ def parse_records(lines: list[str], cache: dict[int, dict] | None = None, *,
         # remaining records (auditd writes PATH/EXECVE after SYSCALL).
         for serial, buf in list(pending.items()):
             if serial != current and now - float(buf.get("last", now)) > 5:
-                ev = build_event(buf, cache)
+                ev = build_event(pending.pop(serial), cache)
                 if ev:
                     out.append(ev)
-                    pending.pop(serial, None)
     return out
 
 
@@ -275,6 +305,8 @@ class AuditCollector:
         self.cache: dict[int, dict] = {}
         self.offset = int(self._get_state("audit_offset", "0") or 0)
         self.inode = int(self._get_state("audit_inode", "0") or 0)
+        self.behind = False
+        self._next = (self.inode, self.offset)
 
     def _get_state(self, key: str, default: str = "") -> str:
         if self.spool is None:
@@ -291,29 +323,43 @@ class AuditCollector:
         The raw lines feed the normal detection pipeline; the joined events feed
         audit_events.  The generic /var/log collector skips audit.log, so the
         file is never read or uploaded twice.
+
+        The position moves only on commit(), after the caller queued the result.
         """
-        p = Path(self.path)
-        try:
-            st = p.stat()
-        except OSError:
+        self.behind = False
+        files = []  # audit.log first, then audit.log.1, .2, ... (older)
+        for name in [self.path] + [f"{self.path}.{i}" for i in range(1, MAX_ROTATED)]:
+            try:
+                files.append((name, os.stat(name)))
+            except OSError:
+                continue
+        if not files:
             return [], []
-        if st.st_ino != self.inode or st.st_size < self.offset:
-            self.offset = 0
-            self.inode = st.st_ino
-            self.pending.clear()
-        if st.st_size <= self.offset:
-            return [], []
-        try:
-            with p.open("rb") as fh:
-                fh.seek(self.offset)
-                raw = fh.read(max_bytes)
-        except OSError:
-            return [], []
-        if not raw:
-            return [], []
-        self.offset += len(raw)
-        self._set_state("audit_offset", str(self.offset))
-        self._set_state("audit_inode", str(self.inode))
+        inode, offset = self.inode, self.offset
+        at = next((i for i, (_, st) in enumerate(files) if st.st_ino == inode), None)
+        if at is None:  # first start: the current log; rotated out of reach: the oldest one left
+            at, offset = (len(files) - 1 if inode else 0), 0
+        elif files[at][1].st_size < offset:
+            offset = 0
+        while at > 0 and files[at][1].st_size <= offset:  # this rotated file is done, go to the newer one
+            at, offset = at - 1, 0
+        name, st = files[at]
+        raw = b""
+        if st.st_size > offset:
+            try:
+                with open(name, "rb") as fh:
+                    if os.fstat(fh.fileno()).st_ino == st.st_ino:  # else rotated just now: next poll
+                        fh.seek(offset)
+                        raw = fh.read(max_bytes)
+            except OSError:
+                raw = b""
+        # auditd may still be writing the last line: leave it for the next poll
+        if at == 0 and len(raw) < max_bytes:
+            raw = raw[:raw.rfind(b"\n") + 1]
+        elif b"\n" in raw and len(raw) == max_bytes:
+            raw = raw[:raw.rfind(b"\n") + 1]
+        self._next = (st.st_ino, offset + len(raw))
+        self.behind = bool(raw) and (at > 0 or offset + len(raw) < st.st_size)
         lines = raw.decode("utf-8", "replace").splitlines()
         events = parse_records(lines, self.cache, pending=self.pending, flush=False)
         # Network syscalls are reported as structured network_events; do not also queue
@@ -335,8 +381,17 @@ class AuditCollector:
 
         return [line for line in lines if keep_raw(line)], events
 
+    def commit(self) -> None:
+        """Remember the position; call it once the last poll's result is safely queued."""
+        if self._next != (self.inode, self.offset):
+            self.inode, self.offset = self._next
+            self._set_state("audit_offset", str(self.offset))
+            self._set_state("audit_inode", str(self.inode))
+
     def poll(self, max_bytes: int = 512 * 1024) -> list[dict]:
-        return self.poll_with_raw(max_bytes)[1]
+        events = self.poll_with_raw(max_bytes)[1]
+        self.commit()
+        return events
 
     def flush(self) -> list[dict]:
         return parse_records([], self.cache, pending=self.pending, flush=True)
@@ -363,13 +418,19 @@ def rules_text(fim_paths: list[str], *, execve: bool = True, fim_watch: bool = T
         ]
     if network:
         lines += [
-            "-a always,exit -F arch=b64 -S connect -S bind -S listen -F key=alderson_net",
-            "-a always,exit -F arch=b32 -S connect -S bind -S listen -F key=alderson_net",
+            "-a always,exit -F arch=b64 -S bind -S listen -F key=alderson_net",
+            "-a always,exit -F arch=b32 -S bind -S listen -F key=alderson_net",
         ]
+        # Most connect() calls go to local unix sockets (dbus, journald, nscd) and were thrown away later.
+        # a2 is the address size: 16 = IPv4, 28 = IPv6, 128 = sockaddr_storage.
+        lines += [f"-a always,exit -F arch={arch} -S connect -F a2={size} -F key=alderson_net"
+                  for arch in ("b64", "b32") for size in (16, 28, 128)]
     if fim_watch:
         seen: set[str] = set()
         for path in expand_paths(list(fim_paths or []))[:400]:
             if not path.startswith("/") or any(ch.isspace() for ch in path) or path in seen:
+                continue
+            if not (path.rstrip("/") + "/").startswith(tuple(p + "/" for p in WATCH_PREFIXES)) and "/.ssh/" not in path:
                 continue
             if not os.path.exists(path):
                 continue

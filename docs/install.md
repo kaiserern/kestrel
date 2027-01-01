@@ -93,15 +93,16 @@ curl -s http://127.0.0.1:8100/readyz | jq '{status, db, sidecar}'
 | `ALDFLEET_PG_DSN` | – | required; `postgresql://user:***@host:port/db` |
 | `ALDFLEET_SIDECAR_URL` | `http://127.0.0.1:8097` | ONNX scoring sidecar (single worker) |
 | `ALDFLEET_SIDECAR_URLS` | = `ALDFLEET_SIDECAR_URL` | comma list of sidecar workers; batches are split across them (§2.2) |
-| `ALDFLEET_IOC_FILE` | – | extra IoC YAML (same shape as `alderson_fleet/detection/iocs.yaml`) |
+| `ALDFLEET_IOC_FILE` | `iocs.yaml` in the state dir when a feed is on | extra IoC YAML (same shape as `alderson_fleet/detection/iocs.yaml`) |
 | `ALDFLEET_IOC_FEED_URLS` | – | comma list of public IoC feed URLs; merged and validated daily into `ALDFLEET_IOC_FILE` |
 | `ALDFLEET_IOC_FEED_ENABLED` | on when URLs are set | turn the daily feed refresh on/off |
-| `ALDFLEET_SOURCE_SILENCE_MIN` | 60 | alert when a continuously active log source has sent nothing for this many minutes |
+| `ALDFLEET_SOURCE_SILENCE_MIN` | 60 | MEDIUM alert when a regular log source has sent nothing for this many minutes, and for twice its longest normal pause |
 | `ALDFLEET_SOURCE_SILENCE_SKIP` | built-in scheduled-log list | extra comma-separated glob patterns to ignore for source-silence alerts (apt, unattended-upgrades, aide, CRON, etc. are skipped by default) |
 | `ALDFLEET_SYSLOG_TOKEN` | – | enables `/v1/syslog`; clients send it in `X-Alderson-Syslog-Token` |
 | `ALDFLEET_SYSLOG_ALLOW` | – | optional comma list of source IPs allowed to send syslog |
-| `ALDFLEET_AUDIT_EVENT_RETENTION_DAYS` | 30 | retention for parsed `audit_events` (process attribution); raw audit lines still follow the normal event retention/archive |
+| `ALDFLEET_AUDIT_EVENT_RETENTION_DAYS` | 365 | retention for parsed `audit_events` and `network_events` (who ran what, and process connections); raw audit lines still follow the normal event retention/archive |
 | `ALDFLEET_STORE_AUDIT_RAW` | 0 | set 1 only when raw audit execve lines must be stored in `events` even without an alert; default keeps only alert evidence and `audit_events` |
+| `ALDFLEET_RUST_DETECT` | 0 | 1 = the detection processes use the Rust worker; needs `ALDFLEET_DETECT_WORKERS` of 2 or more, falls back to Python if it fails |
 | `ALDFLEET_SITE` / `ALDFLEET_TENANT` | `office` / `fleet` | labels shown in the dashboard |
 | `ALDFLEET_AGENT_STALE_SEC` | 180 | heartbeat older than this marks the server silent |
 | `ALDFLEET_EVENT_RETENTION_DAYS` | 365 | raw events kept |
@@ -135,6 +136,28 @@ curl -s http://127.0.0.1:8100/readyz | jq '{status, db, sidecar}'
 The default of 365 days satisfies the PCI DSS 10.5.1 one-year audit-log requirement; if you lower it, the compliance check `event_retention_12m` turns red on purpose. Size the disk for your event rate: the collector keeps security-relevant journald units and log files, not every line of every service.
 
 Other tuning lives on the `Settings` object in `alderson_fleet/config.py` (`cooldown_sec=600`, `max_alerts_per_min=60` per agent; CRITICAL alerts are exempt, `sca_stale_hours=26`, …). After changing a value, restart the manager and prove it with `alderson-fleet manager retention` (prints deleted rows per table).
+
+### Firewall and switch logs
+
+Devices send plain syslog, and the manager does not listen for that. Let rsyslog on one VM with an agent
+receive it; the agent collects everything under `/var/log`. In `/etc/rsyslog.d/10-network.conf`, with your
+device network in place of `10.204.20.0/24`:
+
+```
+module(load="imudp")
+$AllowedSender UDP, 127.0.0.1, 10.204.20.0/24
+template(name="perDevice" type="string" string="/var/log/network/%fromhost-ip%.log")
+ruleset(name="network") { action(type="omfile" dynaFile="perDevice") }
+input(type="imudp" port="514" ruleset="network")
+```
+
+Then `sudo systemctl restart rsyslog`, open UDP 514 in the firewall for that network only, and add
+`/var/log/network/*.log` to logrotate. Something that can send HTTP may post lines straight to the manager:
+
+```bash
+curl --data-binary @lines.txt -H "X-Alderson-Syslog-Token: $TOKEN" -H "X-Alderson-Source: fw-edge" \
+  https://MANAGER:8443/v1/syslog
+```
 
 ### TLS reverse proxy
 

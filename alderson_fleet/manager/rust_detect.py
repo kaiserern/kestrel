@@ -15,7 +15,7 @@ import subprocess
 from datetime import datetime
 from pathlib import Path
 
-from .detection import export_rules
+from .detection import DETECTION_DIR, export_rules
 
 log = logging.getLogger(__name__)
 
@@ -53,30 +53,32 @@ class RustDetector:
         self._start()
 
     def _key(self):
-        if not self.path:
-            return (0, 0)
-        try:
-            st = Path(self.path).stat()
-            return (st.st_mtime_ns, st.st_size)
-        except OSError:
-            return (0, 0)
+        """Changes when any rule or indicator file changes, so the worker gets the new ones."""
+        key = []
+        for path in [*sorted(DETECTION_DIR.glob("*.yaml")), *([Path(self.path)] if self.path else [])]:
+            try:
+                st = path.stat()
+                key.append((str(path), st.st_mtime_ns, st.st_size))
+            except OSError:
+                key.append((str(path), 0, 0))
+        return tuple(key)
 
     def _start(self):
         self.close()
+        key = self._key()
         rules = export_rules(self.settings)
         proc = subprocess.Popen(
-            [self.binary], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            [self.binary], stdin=subprocess.PIPE, stdout=subprocess.PIPE,  # stderr goes to the manager log
             text=True, bufsize=1,
         )
         proc.stdin.write(json.dumps(rules, separators=(",", ":")) + "\n")
         proc.stdin.flush()
         ready = proc.stdout.readline()
         if not ready or '"ready"' not in ready:
-            err = proc.stderr.read()[:300] if proc.stderr else ""
             proc.kill()
-            raise RuntimeError(f"rust detector did not start: {err}")
+            raise RuntimeError("rust detector did not start")
         self._proc = proc
-        self._ioc_key = self._key()
+        self._ioc_key = key
 
     def detect(self, agent_id: str, items: list[dict]) -> list[list[dict]]:
         if self._proc is None or self._proc.poll() is not None or self._key() != self._ioc_key:
@@ -87,9 +89,8 @@ class RustDetector:
         self._proc.stdin.flush()
         line = self._proc.stdout.readline()
         if not line:
-            err = self._proc.stderr.read()[:300] if self._proc.stderr else ""
             self.close()
-            raise RuntimeError(f"rust detector stopped: {err}")
+            raise RuntimeError("rust detector stopped")
         response = json.loads(line)
         if "error" in response:
             raise RuntimeError(str(response["error"])[:300])

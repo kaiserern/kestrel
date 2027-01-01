@@ -11,7 +11,23 @@ from ..store import Store, ts_to_dt, utcnow
 from .alerts import create_alert, file_kind, severity_for
 from .audit import log_action
 
-CRITICAL_FIM_PREFIXES = ("/etc/", "/usr/bin/", "/usr/sbin/", "/bin/", "/sbin/", "/root/.ssh/", "/home/", "/var/spool/cron", "/var/www/", "/usr/share/nginx/html/")
+CRITICAL_FIM_PREFIXES = ("/etc/", "/boot/", "/usr/bin/", "/usr/sbin/", "/bin/", "/sbin/", "/usr/local/bin/", "/usr/local/sbin/",
+                         "/usr/local/lib/", "/root/.ssh/", "/var/spool/cron", "/var/www/", "/usr/share/nginx/html/")
+# In a home directory only the files that grant a login or start a program matter; the rest is daily work.
+HOME_FIM_RE = re.compile(r"^/(?:home/[^/]+|root)/(?:\.ssh/|\.config/(?:systemd|autostart)/|"
+                         r"\.(?:bashrc|bash_profile|bash_login|bash_logout|profile|zshrc|zshenv|zprofile|zlogin)$)")
+
+
+def _fim_severity(path: str, mode) -> str | None:
+    """Severity of a file change, or None when it is only recorded."""
+    if path.startswith(CRITICAL_FIM_PREFIXES) or HOME_FIM_RE.match(path):
+        return "HIGH"
+    if path.startswith(("/opt/", "/srv/", "/usr/local/")):
+        try:
+            return "MEDIUM" if int(str(mode or "0"), 8) & 0o111 else None
+        except ValueError:
+            return None
+    return None
 
 
 def report_sca(store: Store, settings: Settings, agent_id: str, body: dict) -> dict:
@@ -136,6 +152,12 @@ def _int_or_none(value):
         return None
 
 
+def _int4(value):
+    """Value for an integer column; one number out of range would reject the whole batch."""
+    number = _int_or_none(value)
+    return number if number is not None and 0 <= number <= 2**31 - 1 else None
+
+
 def _fim_actor(store: Store, agent_id: str, path: str, ts) -> dict | None:
     """Who changed the file, from an auditd watch/execve record close in time."""
     row = store.query_one(
@@ -229,10 +251,13 @@ def report_fim_changes(store: Store, settings: Settings, agent_id: str, body: di
     for ch in changes[:5000]:
         path = str(ch.get("path") or "")
         change = str(ch.get("change") or "modified")
-        if not path.startswith(CRITICAL_FIM_PREFIXES):
+        severity = _fim_severity(path, ch.get("mode"))
+        if severity is None:
             continue
         change_ts = ts_to_dt(ch.get("ts")) or utcnow()
-        actor = _fim_actor(store, agent_id, path, change_ts)
+        # a periodic scan can find the change long after it happened: look around the file's own time first
+        file_ts = ts_to_dt(ch.get("ctime")) or ts_to_dt(ch.get("mtime"))
+        actor = (_fim_actor(store, agent_id, path, file_ts) if file_ts else None) or _fim_actor(store, agent_id, path, change_ts)
         description = file_kind(path)[1]
         title = f"File integrity: {change} {path}"
         if actor:
@@ -244,7 +269,7 @@ def report_fim_changes(store: Store, settings: Settings, agent_id: str, body: di
             "ts": change_ts,
             "agent_id": agent_id,
             "tier": "incident_page",
-            "severity": "HIGH",
+            "severity": severity,
             "category": "fim",
             "source": "fim",
             "surface": "file_integrity",
@@ -432,12 +457,32 @@ def _clean_json(value):
     return value
 
 
+def _name_late_actors(store: Store, agent_id: str, rows: list[tuple]) -> None:
+    """Name the actor in file alerts that were created before their audit record arrived."""
+    changed = {f"file:{r[19]}": r for r in rows if r[14] == "alderson_fim" and r[19]}
+    if not changed:
+        return
+    for alert in store.query(
+        "SELECT id, ts, entity_id, title, description FROM alerts WHERE agent_id = %s AND source = 'fim' "
+        "AND ts > now() - interval '15 minutes' AND entity_id = ANY(%s::text[]) AND position('The file was ' in description) = 0",
+        (agent_id, list(changed)),
+    ):
+        row = changed[alert["entity_id"]]
+        if not -60 <= (row[2] - alert["ts"]).total_seconds() <= 10:
+            continue
+        actor = _fim_actor(store, agent_id, row[19], row[2])
+        if actor:
+            store.execute("UPDATE alerts SET title = %s, description = %s WHERE id = %s",
+                          (f"{alert['title']} by {actor.get('user_name') or 'unknown'}"[:200],
+                           f"{alert['description']} The file was {_actor_text(actor)}."[:1000], alert["id"]))
+
+
 def report_audit(store: Store, agent_id: str, body: dict) -> dict:
     """Store joined auditd process/file-watch records reported by an agent."""
     events = body.get("events") or []
     if not isinstance(events, list):
         raise ValueError("events must be a list")
-    by_serial: dict[int, tuple] = {}
+    by_serial: dict[tuple, tuple] = {}
     for ev in events[:2000]:
         if not isinstance(ev, dict):
             continue
@@ -445,10 +490,10 @@ def report_audit(store: Store, agent_id: str, body: dict) -> dict:
         if serial is None or serial <= 0:
             continue
         ts = ts_to_dt(ev.get("ts")) or utcnow()
-        by_serial[serial] = (
-            agent_id, serial, ts, _int_or_none(ev.get("pid")), _int_or_none(ev.get("ppid")),
-            _int_or_none(ev.get("auid")), _int_or_none(ev.get("uid")), _int_or_none(ev.get("euid")),
-            _int_or_none(ev.get("ses")), _clean_text(ev.get("user_name"), 100),
+        by_serial[(serial, ts)] = (
+            agent_id, serial, ts, _int4(ev.get("pid")), _int4(ev.get("ppid")),
+            _int4(ev.get("auid")), _int4(ev.get("uid")), _int4(ev.get("euid")),
+            _int4(ev.get("ses")), _clean_text(ev.get("user_name"), 100),
             _clean_text(ev.get("comm"), 120), _clean_text(ev.get("exe"), 300),
             _clean_text(ev.get("args"), 3000), _clean_text(ev.get("cwd"), 300),
             _clean_text(ev.get("key"), 64), _clean_text(ev.get("parent_comm"), 120),
@@ -456,7 +501,7 @@ def report_audit(store: Store, agent_id: str, body: dict) -> dict:
             _clean_text(ev.get("success"), 16), _clean_text(ev.get("path"), 500),
             json.dumps(_clean_json(ev.get("raw") if isinstance(ev.get("raw"), dict) else {})),
         )
-    # one row per audit serial; duplicate serials in one report used to make
+    # one row per serial and time (serials restart at boot); duplicates in one report used to make
     # ON CONFLICT DO UPDATE abort the whole batch.
     rows: list[tuple] = list(by_serial.values())
     if rows:
@@ -475,7 +520,7 @@ def report_audit(store: Store, agent_id: str, body: dict) -> dict:
                 "%s::text[], %s::text[], %s::text[], %s::text[], %s::text[], %s::text[], %s::text[]"
                 ") AS u(serial, ts, pid, ppid, auid, uid, euid, ses, user_name, comm, exe, args, cwd, key, "
                 "parent_comm, parent_exe, syscall, success, path, raw) "
-                "ON CONFLICT (agent_id, serial) DO UPDATE SET ts=EXCLUDED.ts, pid=EXCLUDED.pid, ppid=EXCLUDED.ppid, "
+                "ON CONFLICT (agent_id, serial, ts) DO UPDATE SET pid=EXCLUDED.pid, ppid=EXCLUDED.ppid, "
                 "auid=EXCLUDED.auid, uid=EXCLUDED.uid, euid=EXCLUDED.euid, ses=EXCLUDED.ses, "
                 "user_name=EXCLUDED.user_name, comm=EXCLUDED.comm, exe=EXCLUDED.exe, args=EXCLUDED.args, "
                 "cwd=EXCLUDED.cwd, key=EXCLUDED.key, parent_comm=EXCLUDED.parent_comm, "
@@ -484,6 +529,7 @@ def report_audit(store: Store, agent_id: str, body: dict) -> dict:
                 (agent_id, *arrays[1:]),
             )
             c.commit()
+        _name_late_actors(store, agent_id, rows)
     store.execute("UPDATE agents SET last_seen_at = now() WHERE agent_id = %s", (agent_id,))
     return {"recorded": len(rows)}
 
@@ -510,11 +556,11 @@ def report_network(store: Store, settings: Settings, agent_id: str, body: dict) 
                                     or _clean_text(ev.get("remote_addr"), 100) == "::1"):
             continue
         rows.append((
-            agent_id, ts, _int_or_none(ev.get("pid")), _int_or_none(ev.get("ppid")),
+            agent_id, ts, _int4(ev.get("pid")), _int4(ev.get("ppid")),
             _clean_text(ev.get("user_name"), 100), _clean_text(ev.get("comm"), 120),
             _clean_text(ev.get("exe"), 300), action, _clean_text(ev.get("proto"), 12),
-            _clean_text(ev.get("local_addr"), 100), _int_or_none(ev.get("local_port")),
-            _clean_text(ev.get("remote_addr"), 100), _int_or_none(ev.get("remote_port")),
+            _clean_text(ev.get("local_addr"), 100), _int4(ev.get("local_port")),
+            _clean_text(ev.get("remote_addr"), 100), _int4(ev.get("remote_port")),
             _clean_text(ev.get("key"), 64),
             json.dumps(_clean_json(ev.get("raw") if isinstance(ev.get("raw"), dict) else {})),
         ))
@@ -530,8 +576,13 @@ def report_network(store: Store, settings: Settings, agent_id: str, body: dict) 
                 "%s::timestamptz[], %s::integer[], %s::integer[], %s::text[], %s::text[], %s::text[], %s::text[], "
                 "%s::text[], %s::text[], %s::integer[], %s::text[], %s::integer[], %s::text[], %s::text[]"
                 ") AS u(ts, pid, ppid, user_name, comm, exe, action, proto, local_addr, local_port, remote_addr, "
-                "remote_port, key, raw) ON CONFLICT (agent_id, ts, pid, action, remote_addr, remote_port, local_port, comm) DO NOTHING",
-                (agent_id, *arrays[1:]),
+                "remote_port, key, raw) "
+                # the unique key treats an empty port as different every time, so a retry needs this check too
+                "WHERE NOT EXISTS (SELECT 1 FROM network_events n WHERE n.agent_id = %s AND n.ts = u.ts AND n.action = u.action "
+                "AND n.comm = u.comm AND n.remote_addr = u.remote_addr AND n.pid IS NOT DISTINCT FROM u.pid "
+                "AND n.remote_port IS NOT DISTINCT FROM u.remote_port AND n.local_port IS NOT DISTINCT FROM u.local_port) "
+                "ON CONFLICT (agent_id, ts, pid, action, remote_addr, remote_port, local_port, comm) DO NOTHING",
+                (agent_id, *arrays[1:], agent_id),
             )
             c.commit()
     try:
@@ -593,6 +644,9 @@ def report_posture(store: Store, settings: Settings, agent_id: str, body: dict) 
     first = store.get_meta(baseline_key) != "1"
     rows = store.query("SELECT kind, key, detail, active FROM host_posture WHERE agent_id = %s", (agent_id,))
     old = {(r["kind"], r["key"]): r for r in rows}
+    known_kinds = {kind for kind, _ in old}
+    # Agents before 0.30.17 sent IPv6 addresses as raw hex; the readable ones are not new ports.
+    old_ipv6 = any(r["active"] and re.match(r"(?:tcp|udp)6:[0-9A-Fa-f]{32}:", r["key"]) for r in rows)
     alerts = 0
     now = utcnow()
     with store.conn() as c:
@@ -604,8 +658,9 @@ def report_posture(store: Store, settings: Settings, agent_id: str, body: dict) 
                 (agent_id, kind, key, json.dumps(detail)),
             )
         present = set(wanted)
+        reported = {kind for kind, _ in wanted}  # a kind that is missing was not collected, not stopped
         for (kind, key), row in old.items():
-            if row["active"] and (kind, key) not in present:
+            if row["active"] and kind in reported and (kind, key) not in present:
                 c.execute("UPDATE host_posture SET active = false, last_seen = now() "
                           "WHERE agent_id = %s AND kind = %s AND key = %s", (agent_id, kind, key))
         c.commit()
@@ -614,7 +669,11 @@ def report_posture(store: Store, settings: Settings, agent_id: str, body: dict) 
     else:
         for (kind, key), detail in wanted.items():
             prev = old.get((kind, key))
-            if prev and prev["active"]:
+            if prev and (prev["active"] or kind != "port"):  # a restarted service or reloaded module is not new
+                continue
+            if kind != "port" and kind not in known_kinds:  # first time this kind was collected: baseline
+                continue
+            if old_ipv6 and key.startswith(("tcp6:", "udp6:")):
                 continue
             exe = str(detail.get("exe") or "")
             comm = str(detail.get("comm") or "")

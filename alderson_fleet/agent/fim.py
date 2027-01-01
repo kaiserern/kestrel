@@ -111,7 +111,7 @@ def file_entry(path: str, max_bytes: int = 5 * 1024 * 1024, old: dict | None = N
                hash_it: bool = True) -> dict | None:
     """Metadata plus hash; files above max_bytes get sha256 "" and are compared by size+mtime.
 
-    When the stored baseline matches size/mtime/mode/uid/gid, reuse the old sha256 and
+    When the stored baseline matches size/mtime/ctime/mode/uid/gid, reuse the old sha256 and
     skip re-reading unchanged files on broad trees; inotify keeps hashing critical trees.
     """
     try:
@@ -123,7 +123,9 @@ def file_entry(path: str, max_bytes: int = 5 * 1024 * 1024, old: dict | None = N
     mode = oct(stat.S_IMODE(st.st_mode))[2:].zfill(4)
     if (old and old.get("sha256") is not None and old.get("size") == st.st_size
             and float(old.get("mtime") or 0) == st.st_mtime and old.get("mode") == mode
-            and old.get("uid") == st.st_uid and old.get("gid") == st.st_gid):
+            and old.get("uid") == st.st_uid and old.get("gid") == st.st_gid
+            # touch can put mtime back, not ctime. 0 = baseline from before 0.30.17, filled in by this scan.
+            and (not old.get("ctime") or old["ctime"] == st.st_ctime)):
         sha = old.get("sha256") or ""
     elif not hash_it or st.st_size > max_bytes:
         sha = ""
@@ -139,6 +141,7 @@ def file_entry(path: str, max_bytes: int = 5 * 1024 * 1024, old: dict | None = N
         "uid": st.st_uid,
         "gid": st.st_gid,
         "mtime": st.st_mtime,
+        "ctime": st.st_ctime,
     }
 
 
@@ -216,6 +219,10 @@ def full_scan(spool: Spool, paths: list[str], exclude: list[str], max_bytes: int
         old = baseline.get(path)
         kind = _diff(old, entry)
         if not kind:
+            if old and old.get("ctime") != entry["ctime"]:  # same content: remember it, or every scan hashes it again
+                pending_upserts.append(entry)
+                if len(pending_upserts) >= 500:
+                    flush_upserts()
             continue
         silent = old is None and (absorb_oversize and not entry["sha256"] or not in_scope(path, *old_scope))
         if not silent:
@@ -278,7 +285,7 @@ def _diff(old: dict | None, entry: dict) -> str | None:
 def _change(ts: float, path: str, kind: str, sha: str, old_sha: str, entry: dict) -> dict:
     return {"ts": ts, "path": path, "change": kind, "sha256": sha, "old_sha256": old_sha,
             "size": entry.get("size", 0), "mode": entry.get("mode", ""), "uid": entry.get("uid"),
-            "gid": entry.get("gid"), "mtime": entry.get("mtime")}
+            "gid": entry.get("gid"), "mtime": entry.get("mtime"), "ctime": entry.get("ctime")}
 
 
 def check_path(spool: Spool, path: str, max_bytes: int = 5 * 1024 * 1024) -> dict | None:
@@ -296,6 +303,8 @@ def check_path(spool: Spool, path: str, max_bytes: int = 5 * 1024 * 1024) -> dic
         return None
     kind = _diff(old, entry)
     if not kind:
+        if old and old.get("ctime") != entry["ctime"]:
+            spool.fim_upsert(entry)
         return None
     spool.fim_upsert(entry)
     return _change(now, path, kind, entry["sha256"], old["sha256"] if old else "", entry)

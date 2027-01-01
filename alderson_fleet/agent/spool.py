@@ -29,7 +29,8 @@ CREATE TABLE IF NOT EXISTS fim (
     mode TEXT NOT NULL DEFAULT '',
     uid INTEGER NOT NULL DEFAULT 0,
     gid INTEGER NOT NULL DEFAULT 0,
-    mtime REAL NOT NULL DEFAULT 0
+    mtime REAL NOT NULL DEFAULT 0,
+    ctime REAL NOT NULL DEFAULT 0
 );
 """
 
@@ -51,6 +52,8 @@ class Spool:
         conn = sqlite3.connect(self.path, timeout=15, isolation_level=None)
         conn.execute("PRAGMA journal_mode=WAL")
         conn.executescript(SPOOL_SCHEMA)
+        if "ctime" not in {r[1] for r in conn.execute("PRAGMA table_info(fim)")}:  # spool from before 0.30.17
+            conn.execute("ALTER TABLE fim ADD COLUMN ctime REAL NOT NULL DEFAULT 0")
         conn.close()
 
     def conn(self) -> sqlite3.Connection:
@@ -140,20 +143,21 @@ class Spool:
 
     # -- FIM baseline -----------------------------------------------------
     def fim_rows(self, path: str | None = None) -> dict[str, dict]:
-        sql = "SELECT path, sha256, size, mode, uid, gid, mtime FROM fim"
+        sql = "SELECT path, sha256, size, mode, uid, gid, mtime, ctime FROM fim"
         rows = self.conn().execute(*((sql,) if path is None else (sql + " WHERE path = ?", (path,)))).fetchall()
         return {
-            r[0]: {"path": r[0], "sha256": r[1], "size": r[2], "mode": r[3], "uid": r[4], "gid": r[5], "mtime": r[6]}
+            r[0]: {"path": r[0], "sha256": r[1], "size": r[2], "mode": r[3], "uid": r[4], "gid": r[5], "mtime": r[6],
+                   "ctime": r[7]}
             for r in rows
         }
 
     def fim_upsert(self, entry: dict) -> None:
         self.conn().execute(
-            "INSERT INTO fim(path, sha256, size, mode, uid, gid, mtime) VALUES (?, ?, ?, ?, ?, ?, ?) "
+            "INSERT INTO fim(path, sha256, size, mode, uid, gid, mtime, ctime) VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
             "ON CONFLICT(path) DO UPDATE SET sha256=excluded.sha256, size=excluded.size, mode=excluded.mode, "
-            "uid=excluded.uid, gid=excluded.gid, mtime=excluded.mtime",
+            "uid=excluded.uid, gid=excluded.gid, mtime=excluded.mtime, ctime=excluded.ctime",
             (entry["path"], entry["sha256"], entry.get("size", 0), entry.get("mode", ""), entry.get("uid", 0),
-             entry.get("gid", 0), entry.get("mtime", 0)),
+             entry.get("gid", 0), entry.get("mtime", 0), entry.get("ctime", 0)),
         )
 
     def fim_upsert_many(self, entries: list[dict]) -> None:
@@ -163,11 +167,11 @@ class Spool:
         c.execute("BEGIN")
         try:
             c.executemany(
-                "INSERT INTO fim(path, sha256, size, mode, uid, gid, mtime) VALUES (?, ?, ?, ?, ?, ?, ?) "
+                "INSERT INTO fim(path, sha256, size, mode, uid, gid, mtime, ctime) VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
                 "ON CONFLICT(path) DO UPDATE SET sha256=excluded.sha256, size=excluded.size, mode=excluded.mode, "
-                "uid=excluded.uid, gid=excluded.gid, mtime=excluded.mtime",
+                "uid=excluded.uid, gid=excluded.gid, mtime=excluded.mtime, ctime=excluded.ctime",
                 [(e["path"], e["sha256"], e.get("size", 0), e.get("mode", ""), e.get("uid", 0),
-                  e.get("gid", 0), e.get("mtime", 0)) for e in entries],
+                  e.get("gid", 0), e.get("mtime", 0), e.get("ctime", 0)) for e in entries],
             )
             c.execute("COMMIT")
         except Exception:

@@ -81,15 +81,16 @@ def name_for(technique: str) -> str:
 def matrix(store: Store, settings: Settings) -> dict:
     content = load_content(settings)
     rule_counts: dict[str, int] = defaultdict(int)
-    for rule in content.get("rules", []):
+    enabled = [r for r in content.get("rules", []) if r.get("enabled", True)]
+    for rule in enabled:
         for tag in TECH_RE.findall(" ".join(rule.get("tags") or [])):
             rule_counts[tag] += 1
     observed: dict[str, dict] = {}
-    rows = store.query("SELECT ts, rule_tags FROM alerts WHERE rule_tags <> ''")
+    rows = store.query("SELECT rule_tags, count(*) AS n, max(ts) AS ts FROM alerts WHERE rule_tags <> '' GROUP BY rule_tags")
     for row in rows:
         for tag in TECH_RE.findall(row.get("rule_tags") or ""):
             cur = observed.setdefault(tag, {"alerts": 0, "last": None})
-            cur["alerts"] += 1
+            cur["alerts"] += int(row["n"])
             if cur["last"] is None or (row.get("ts") and row["ts"] > cur["last"]):
                 cur["last"] = row.get("ts")
     techniques = set(rule_counts) | set(observed) | set(COMMON)
@@ -109,9 +110,9 @@ def matrix(store: Store, settings: Settings) -> dict:
         "observed": [x for x in items if x["alerts"]],
         "rule_only": [x for x in items if x["rules"] and not x["alerts"]],
         "gaps": [x for x in items if not x["rules"] and not x["alerts"]],
-        "rule_count": len(content.get("rules", [])),
+        "rule_count": len(enabled),
         "total_rules": len(content.get("rules", [])),
         "observed_count": sum(1 for x in items if x["alerts"]),
         "covered_count": sum(1 for x in items if x["rules"]),
-        "alert_count": len(rows),
+        "alert_count": sum(int(r["n"]) for r in rows),
     }

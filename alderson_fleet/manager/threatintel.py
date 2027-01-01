@@ -27,6 +27,12 @@ from ..store import Store
 MAX_BYTES = 8 * 1024 * 1024
 MAX_ITEMS = 100_000
 DOMAIN_RE = re.compile(r"^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$", re.I)
+FEED_FIELDS = ("url", "domain", "host", "ip", "ip_address", "sha256_hash", "sha256", "hash")
+# URL feeds list files on these; the site itself is not an indicator and would match daily work.
+# ponytail: short fixed list; move it to the settings when a feed brings in another shared site.
+SHARED_SITES = {"github.com", "raw.githubusercontent.com", "objects.githubusercontent.com", "gitlab.com", "bitbucket.org",
+                "drive.google.com", "docs.google.com", "drive.usercontent.google.com", "www.dropbox.com", "dropbox.com",
+                "onedrive.live.com", "1drv.ms", "cdn.discordapp.com", "pastebin.com", "archive.org"}
 IP_RE = re.compile(r"^(?:\d{1,3}\.){3}\d{1,3}$")
 HEX64 = re.compile(r"^[a-f0-9]{64}$", re.I)
 
@@ -38,7 +44,7 @@ def _valid_domain(value: str) -> bool:
         value = urlsplit(value).hostname or ""
     if not DOMAIN_RE.match(value):
         return False
-    return not value.endswith((".local", ".internal", ".example"))
+    return value not in SHARED_SITES and not value.endswith((".local", ".internal", ".example"))
 
 
 def _host_of(value: str) -> str:
@@ -55,13 +61,21 @@ def parse_feed(text: str, source: str = "") -> dict:
     text = text or ""
     # CSV feed (URLhaus-style): header has url/domain/ip/hash fields.
     lines = [ln for ln in text.splitlines() if ln.strip() and not ln.lstrip().startswith(("#", ";"))]
+    # URLhaus puts the CSV header in the last comment line above the data
+    comment = ""
+    for ln in text.splitlines():
+        if ln.strip() and not ln.lstrip().startswith(("#", ";")):
+            break
+        comment = ln.lstrip("#; \t") or comment
+    if lines and "," in comment and any(f.strip(' "').lower() in FEED_FIELDS for f in comment.split(",")):
+        lines.insert(0, comment)
     header = None
     if lines and ("," in lines[0] or "\t" in lines[0]):
         try:
             delimiter = "\t" if "\t" in lines[0] and "," not in lines[0] else ","
             reader = csv.DictReader(io.StringIO("\n".join(lines)), delimiter=delimiter)
             fields = [str(f or "").strip().lower() for f in (reader.fieldnames or [])]
-            if any(f in fields for f in ("url", "domain", "host", "ip", "ip_address", "sha256_hash", "sha256", "hash")):
+            if any(f in fields for f in FEED_FIELDS):
                 header = fields
                 for row in reader:
                     vals = {str(k or "").lower(): (v or "") for k, v in row.items()}
@@ -195,6 +209,6 @@ def ensure_daily(store: Store, settings: Settings) -> dict:
     if last_ok and (now - last_ok).total_seconds() < 24 * 3600:
         return {"skipped": True, "last_run": last_ok.isoformat()}
     # a failed attempt may retry after an hour; a successful one waits a full day
-    if not last_ok and last_run and (now - last_run).total_seconds() < 3600:
+    if last_run and (now - last_run).total_seconds() < 3600:
         return {"skipped": True, "last_run": last_run.isoformat(), "failed_recently": True}
     return refresh(store, settings, force=True, now=now)

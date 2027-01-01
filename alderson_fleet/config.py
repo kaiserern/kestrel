@@ -71,7 +71,7 @@ class Settings:
         "file:/var/log/apt/*", "file:/var/log/dpkg.log",
         "file:/var/log/unattended-upgrades/*", "file:/var/log/aide/*",
     ])
-    audit_event_retention_days: int = 30
+    audit_event_retention_days: int = 365
     store_audit_raw: bool = False
     syslog_token: str = ""
     syslog_allow: list[str] = field(default_factory=list)
@@ -144,6 +144,8 @@ class Settings:
         cfg.node_id = _env("ALDFLEET_NODE_ID", "")
         cfg.node_url = _env("ALDFLEET_NODE_URL", "")
         cfg.state_dir = _env("ALDFLEET_STATE_DIR", cfg.state_dir)
+        if cfg.ioc_feed_enabled and not cfg.ioc_file:  # the feed writes here, so detection must read it too
+            cfg.ioc_file = f"{cfg.state_dir}/iocs.yaml"
         cfg.archive_dir = _env("ALDFLEET_ARCHIVE_DIR", cfg.archive_dir)
         cfg.archive_binary = _env("ALDFLEET_ARCHIVE_BINARY", cfg.archive_binary)
         cfg.feeds_dir = _env("ALDFLEET_FEEDS_DIR", cfg.feeds_dir)

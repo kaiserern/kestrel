@@ -70,13 +70,17 @@ if [[ "$UNINSTALL" -eq 1 ]]; then
   systemctl disable --now "$UNIT" >/dev/null 2>&1 || true
   rm -f "/etc/systemd/system/$UNIT"
   systemctl daemon-reload
+  if [[ -f /etc/audit/rules.d/60-alderson.rules ]]; then
+    rm -f /etc/audit/rules.d/60-alderson.rules
+    augenrules --load >/dev/null 2>&1 || echo "Audit rules stay loaded until the next reboot."
+  fi
   rm -rf "$PREFIX" "$LOG_DIR"
   # the state dir is shared with a manager on the same host: remove only the agent's files
   rm -f "$STATE_DIR"/spool.db*
   rmdir "$STATE_DIR" 2>/dev/null || true
   rm -f "$CONFIG"
   if [[ "$PURGE" -eq 1 ]]; then rm -rf /root/.cache/trivy; fi
-  echo "Done. The agent service, its files and its config are gone."
+  echo "Done. The agent service, its files, its audit rules and its config are gone."
   echo "Nothing else on this host was changed. You can delete the token in the dashboard if you like."
   exit 0
 fi
@@ -155,7 +159,7 @@ say "[2/6] installing the agent into $PREFIX"
 install -d -m 0755 "$PREFIX"
 ( cd "$SRC" && tar --exclude=.venv --exclude=.git --exclude=__pycache__ --exclude=.pytest_cache \
     --exclude=.env.local --exclude=.env --exclude=deploy/docker/tls --exclude='*.pyc' --exclude=docs/screens --exclude=.agents \
-    --exclude=vuln-scanner/target --exclude=alderson-logs/target --exclude=tools/feed-builder/feed-builder -cf - . ) | \
+    --exclude=vuln-scanner/target --exclude=alderson-logs/target --exclude=alderson-detect/target --exclude=tools/feed-builder/feed-builder -cf - . ) | \
   ( cd "$PREFIX" && tar --no-same-owner --no-same-permissions -xf - )
 
 if [[ -n "$VULN_SCANNER" && -x "$VULN_SCANNER" ]]; then

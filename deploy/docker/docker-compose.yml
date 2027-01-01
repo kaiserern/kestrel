@@ -43,7 +43,7 @@ services:
     build:
       context: ../..
       dockerfile: deploy/docker/Dockerfile.sidecar
-    image: alderson-fleet-sidecar:${ALDFLEET_VERSION:-0.30.16}
+    image: alderson-fleet-sidecar:${ALDFLEET_VERSION:-0.30.17}
     restart: unless-stopped
     logging: *logging
     mem_limit: 1536m
@@ -53,7 +53,7 @@ services:
     build:
       context: ../..
       dockerfile: deploy/docker/Dockerfile.sidecar
-    image: alderson-fleet-sidecar:${ALDFLEET_VERSION:-0.30.16}
+    image: alderson-fleet-sidecar:${ALDFLEET_VERSION:-0.30.17}
     restart: unless-stopped
     logging: *logging
     mem_limit: 1536m
@@ -63,7 +63,7 @@ services:
     build:
       context: ../..
       dockerfile: deploy/docker/Dockerfile.manager
-    image: alderson-fleet-manager:${ALDFLEET_VERSION:-0.30.16}
+    image: alderson-fleet-manager:${ALDFLEET_VERSION:-0.30.17}
     restart: unless-stopped
     logging: *logging
     depends_on:
@@ -87,7 +87,17 @@ services:
       ALDFLEET_DASHBOARD_URL: ${ALDFLEET_DASHBOARD_URL:-}
       ALDFLEET_EVENT_RETENTION_DAYS: ${ALDFLEET_EVENT_RETENTION_DAYS:-365}
       ALDFLEET_ALERT_RETENTION_DAYS: ${ALDFLEET_ALERT_RETENTION_DAYS:-365}
+      ALDFLEET_AUDIT_EVENT_RETENTION_DAYS: ${ALDFLEET_AUDIT_EVENT_RETENTION_DAYS:-365}
       # optional features; empty = the built-in default
+      ALDFLEET_STORE_AUDIT_RAW: ${ALDFLEET_STORE_AUDIT_RAW:-}
+      ALDFLEET_IOC_FEED_URLS: ${ALDFLEET_IOC_FEED_URLS:-}
+      ALDFLEET_IOC_FEED_ENABLED: ${ALDFLEET_IOC_FEED_ENABLED:-}
+      ALDFLEET_IOC_FILE: ${ALDFLEET_IOC_FILE:-}
+      ALDFLEET_SYSLOG_TOKEN: ${ALDFLEET_SYSLOG_TOKEN:-}
+      ALDFLEET_SYSLOG_ALLOW: ${ALDFLEET_SYSLOG_ALLOW:-}
+      ALDFLEET_SOURCE_SILENCE_MIN: ${ALDFLEET_SOURCE_SILENCE_MIN:-}
+      ALDFLEET_SOURCE_SILENCE_SKIP: ${ALDFLEET_SOURCE_SILENCE_SKIP:-}
+      ALDFLEET_RUST_DETECT: ${ALDFLEET_RUST_DETECT:-}
       ALDFLEET_INGEST_ML_MODE: ${ALDFLEET_INGEST_ML_MODE:-}
       ALDFLEET_ML_SAMPLE_EVERY: ${ALDFLEET_ML_SAMPLE_EVERY:-}
       ALDFLEET_DETECT_WORKERS: ${ALDFLEET_DETECT_WORKERS:-}

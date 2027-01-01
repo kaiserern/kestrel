@@ -123,7 +123,7 @@ def evaluate(store: Store, settings: Settings) -> list[dict]:
                     "dedupe_key": f"global|cross|brute_chain|{ip}|{ok['agent_id']}",
                     "title": f"Brute force to new account chain from {ip} on {ok['agent_id']}"[:200],
                     "description": (f"{ip} had {len(fails)} failed logins, then a successful login as {user}, "
-                                    f"followed by sudo useradd and a new account on {ok['agent_id']} within the same hour. "
+                                    f"followed by sudo useradd and a new account on {ok['agent_id']} within {WINDOW_MIN} minutes. "
                                     "Treat the host as compromised and review the new account."),
                     "syntax_evidence": f"ip={ip} user={user} fails={len(fails)} sudo={len(sudo_after)} useradd={len(add_after)}",
                     "raw": json.dumps({"ip": ip, "agent_id": ok["agent_id"], "user": user,

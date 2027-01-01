@@ -16,7 +16,9 @@ def observe_sources(store: Store, agent_id: str, sources: list[str]) -> None:
         c.execute(
             "INSERT INTO source_health(agent_id, source, first_seen, last_seen, alert_ts) "
             "SELECT %s, s, now(), now(), NULL FROM unnest(%s::text[]) AS s "
-            "ON CONFLICT (agent_id, source) DO UPDATE SET last_seen = now(), alert_ts = NULL",
+            "ON CONFLICT (agent_id, source) DO UPDATE SET last_seen = now(), alert_ts = NULL, "
+            # ponytail: an outage also stretches the learned pause (7 days at most); use a percentile if that hides too much
+            "max_gap = LEAST(GREATEST(source_health.max_gap, now() - source_health.last_seen), interval '7 days')",
             (agent_id, clean),
         )
         c.commit()
@@ -72,10 +74,18 @@ def check_sources(store: Store, settings: Settings) -> dict:
     import fnmatch
     skip = list(getattr(settings, "source_silence_skip", []) or [])
     rows = store.query(
+        # Syslog senders have no agent row. A source seen only briefly was never regular, and an offline
+        # agent (or one that just came back) has its own alert.
         "SELECT s.agent_id, s.source, s.last_seen, s.alert_ts, a.host "
-        "FROM source_health s JOIN agents a ON a.agent_id = s.agent_id "
-        "WHERE a.status = 'active' AND s.last_seen < now() - (%s * interval '1 minute')",
-        (minutes,),
+        "FROM source_health s LEFT JOIN agents a ON a.agent_id = s.agent_id "
+        "LEFT JOIN agent_health h ON h.agent_id = s.agent_id "
+        "WHERE s.last_seen < now() - (%s * interval '1 minute') "
+        "AND s.last_seen < now() - 2 * s.max_gap "
+        "AND s.last_seen - s.first_seen >= (%s * interval '1 minute') "
+        "AND (s.agent_id LIKE 'syslog-%%' OR (a.status = 'active' "
+        "AND (a.last_seen_at IS NULL OR a.last_seen_at > now() - (%s * interval '1 second')) "
+        "AND (h.online_since IS NULL OR h.online_since < now() - (%s * interval '1 minute'))))",
+        (minutes, minutes, max(30, int(getattr(settings, "agent_stale_sec", 180) or 180)), minutes),
     )
     rows = [r for r in rows if not any(fnmatch.fnmatch(r["source"], pat) for pat in skip)]
     alerts = 0
@@ -85,7 +95,7 @@ def check_sources(store: Store, settings: Settings) -> dict:
             continue
         aid, source = r["agent_id"], r["source"]
         payload = {
-            "ts": now, "agent_id": aid, "tier": "incident_page", "severity": "HIGH",
+            "ts": now, "agent_id": aid, "tier": "incident_page", "severity": "MEDIUM",
             "category": "availability", "source": "availability", "surface": "log_source",
             "entity_id": f"source:{source}", "template_key": "availability:source_silent",
             "dedupe_key": f"global|source_silent|{aid}|{source}",

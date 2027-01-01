@@ -52,11 +52,15 @@ def ingest_lines(store: Store, settings: Settings, sidecar, source: str, text: s
     """Normalize lines and pass them through the normal ingest pipeline."""
     from .ingest import ingest_events
 
-    events = [ev for ev in (normalize_line(line, source) for line in (text or "").splitlines()) if ev][:1000]
+    events = [ev for ev in (normalize_line(line, source) for line in (text or "").splitlines()) if ev]
     if not events:
         return {"accepted": 0, "alerts": 0, "lines": 0}
-    result = ingest_events(store, settings, sidecar, f"syslog-{source}", events)
-    return {"accepted": result.get("accepted", 0), "alerts": result.get("alerts", 0), "lines": len(events)}
+    accepted = alerts = 0
+    for i in range(0, len(events), 1000):
+        result = ingest_events(store, settings, sidecar, f"syslog-{source}", events[i:i + 1000])
+        accepted += result.get("accepted", 0)
+        alerts += result.get("alerts", 0)
+    return {"accepted": accepted, "alerts": alerts, "lines": len(events)}
 
 
 def body_lines(raw: bytes, content_type: str = "") -> list[str]:

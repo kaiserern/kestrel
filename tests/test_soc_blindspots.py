@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import os
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
-from alderson_fleet.agent import auditd, fim, readers
+from alderson_fleet.agent import auditd, fim, posture, readers
+from alderson_fleet.agent.spool import Spool
 from alderson_fleet.manager import maintenance
 from alderson_fleet.manager.ingest import ingest_events
 from alderson_fleet.manager import agents as agent_svc
@@ -71,22 +74,27 @@ def test_ingest_drops_routine_audit_raw_but_keeps_when_asked_or_alerted(store, s
 def test_audit_batch_insert_and_retention_cleanup(store, settings):
     aid = _agent(store, settings)
     old = (datetime.now(timezone.utc) - timedelta(days=90)).isoformat()
+    now = datetime.now(timezone.utc).isoformat()
     reports.report_audit(store, aid, {"events": [
         {"serial": 101, "ts": old, "pid": 1, "ppid": 0, "uid": 0, "comm": "old", "exe": "/usr/bin/old",
          "key": "alderson_exec", "path": "/usr/bin/old"},
-        {"serial": 102, "ts": datetime.now(timezone.utc).isoformat(), "pid": 2, "ppid": 0, "uid": 0,
+        {"serial": 102, "ts": now, "pid": 2, "ppid": 0, "uid": 0,
          "comm": "new", "exe": "/usr/bin/new", "key": "alderson_exec", "path": "/usr/bin/new"},
     ]})
     assert store.scalar("SELECT count(*) FROM audit_events") == 2
     # a report can contain the same serial twice (a retry inside one batch);
     # ON CONFLICT DO UPDATE must not be offered duplicate keys in one INSERT.
     reports.report_audit(store, aid, {"events": [
-        {"serial": 102, "ts": datetime.now(timezone.utc).isoformat(), "pid": 2, "ppid": 0, "uid": 0,
+        {"serial": 102, "ts": now, "pid": 2, "ppid": 0, "uid": 0,
          "comm": "newer", "exe": "/usr/bin/new", "key": "alderson_exec", "path": "/usr/bin/new"},
-        {"serial": 102, "ts": datetime.now(timezone.utc).isoformat(), "pid": 2, "ppid": 0, "uid": 0,
+        {"serial": 102, "ts": now, "pid": 2, "ppid": 0, "uid": 0,
          "comm": "newest", "exe": "/usr/bin/new", "key": "alderson_exec", "path": "/usr/bin/new"},
     ]})
     assert store.query_one("SELECT comm FROM audit_events WHERE serial = 102")["comm"] == "newest"
+    # serials restart at boot: the same number at another time is another event, also with a bad uid
+    reports.report_audit(store, aid, {"events": [{"serial": 101, "ts": now, "uid": 4294967295, "comm": "boot2"}]})
+    assert store.scalar("SELECT count(*) FROM audit_events WHERE serial = 101") == 2
+    store.execute("DELETE FROM audit_events WHERE comm = 'boot2'")
     store.execute("INSERT INTO source_health(agent_id, source, last_seen) VALUES (%s, 'file:/old', now() - interval '90 days')", (aid,))
     store.execute("INSERT INTO host_posture(agent_id, kind, key, active, last_seen) VALUES (%s, 'port', 'tcp:1', false, now() - interval '90 days')", (aid,))
     counts = maintenance.run_retention(store, dataclasses.replace(settings, audit_event_retention_days=30))
@@ -181,11 +189,28 @@ def test_network_audit_parser_and_report_alerts_on_ioc(tmp_path, store, settings
 def test_source_silence_skips_scheduled_low_frequency_sources(store, settings):
     aid = _agent(store, settings)
     availability.observe_sources(store, aid, ["journald:apt.systemd.daily", "journald:sshd"])
-    store.execute("UPDATE source_health SET last_seen = now() - interval '3 hours' WHERE agent_id = %s", (aid,))
+    store.execute("UPDATE source_health SET first_seen = now() - interval '2 days', last_seen = now() - interval '3 hours' "
+                  "WHERE agent_id = %s", (aid,))
     out = availability.check_sources(store, settings)
     assert out["alerts"] == 1
     assert store.scalar("SELECT count(*) FROM alerts WHERE category = 'availability'") == 1
     assert "journald:sshd" in store.scalar("SELECT title FROM alerts WHERE category = 'availability'")
+
+
+def test_source_silence_ignores_rare_and_offline_but_covers_syslog(store, settings):
+    aid = _agent(store, settings)
+    availability.observe_sources(store, aid, ["journald:once", "journald:daily", "journald:sshd"])
+    availability.observe_sources(store, "syslog-fw", ["syslog:fw"])
+    store.execute("UPDATE source_health SET first_seen = now() - interval '9 days', last_seen = now() - interval '3 hours'")
+    store.execute("UPDATE source_health SET first_seen = last_seen WHERE source = 'journald:once'")
+    store.execute("UPDATE source_health SET max_gap = interval '1 day' WHERE source = 'journald:daily'")
+    store.execute("UPDATE agents SET last_seen_at = now() - interval '3 hours' WHERE agent_id = %s", (aid,))
+    assert availability.check_sources(store, settings)["alerts"] == 1  # the agent is offline: only the firewall
+    store.execute("UPDATE agents SET last_seen_at = now() WHERE agent_id = %s", (aid,))
+    assert availability.check_sources(store, settings)["alerts"] == 1  # only sshd
+    titles = " ".join(r["title"] for r in store.query("SELECT title FROM alerts WHERE category = 'availability'"))
+    assert "syslog:fw" in titles and "journald:sshd" in titles
+    assert store.scalar("SELECT count(*) FROM alerts WHERE category = 'availability' AND severity <> 'MEDIUM'") == 0
 
 
 def test_fim_glob_expansion(tmp_path):
@@ -218,6 +243,78 @@ def test_fim_alert_names_actor_and_login_ip(store, settings):
     assert "budiman" in row["description"]
 
 
+def test_fim_alert_gets_actor_from_later_audit_record(store, settings):
+    aid = _agent(store, settings)
+    now = datetime.now(timezone.utc).isoformat()
+    reports.report_fim_changes(store, settings, aid, {"changes": [
+        {"ts": now, "path": "/etc/hosts", "change": "modified", "sha256": "a" * 64, "mode": "0644"}]})
+    audit = {"serial": 9, "ts": now, "user_name": "budiman", "comm": "vim", "exe": "/usr/bin/vim",
+             "key": "alderson_fim", "path": "/etc/hosts"}
+    for _ in range(2):  # a retry must not add the name twice
+        reports.report_audit(store, aid, {"events": [audit]})
+    row = store.query_one("SELECT title, description FROM alerts WHERE category = 'fim'")
+    assert row["title"].count("budiman") == 1 and row["description"].count("The file was") == 1
+
+
+@pytest.mark.parametrize("path, mode, expected", [
+    ("/etc/passwd", "0644", "HIGH"), ("/usr/local/bin/x", "0755", "HIGH"), ("/home/budi/.ssh/authorized_keys", "0600", "HIGH"),
+    ("/home/budi/.bashrc", "0644", "HIGH"), ("/home/budi/notes.txt", "0644", None), ("/home/budi/a/.ssh/x", "0600", None),
+    ("/opt/app/run", "0755", "MEDIUM"), ("/opt/app/data.txt", "0644", None), ("/opt/app/x", "?", None)])
+def test_fim_severity(path, mode, expected):
+    assert reports._fim_severity(path, mode) == expected
+
+
+def test_fim_notices_change_with_restored_mtime(tmp_path):
+    sp = Spool(str(tmp_path / "spool.db"))
+    target = tmp_path / "etc" / "x.conf"
+    target.parent.mkdir()
+    target.write_text("one")
+    st = os.stat(target)
+    fim.full_scan(sp, [str(target.parent)], [])
+    time.sleep(0.05)
+    target.write_text("two")
+    os.utime(target, ns=(st.st_atime_ns, st.st_mtime_ns))
+    _, changes = fim.full_scan(sp, [str(target.parent)], [])
+    assert [c["change"] for c in changes] == ["modified"]
+    os.utime(target, ns=(st.st_atime_ns, st.st_mtime_ns))  # only ctime moves: no change, but remembered
+    assert fim.full_scan(sp, [str(target.parent)], [])[1] == []
+    assert sp.fim_rows()[str(target)]["ctime"] == os.stat(target).st_ctime
+
+
+def test_audit_fields_ids_hex_and_relative_path():
+    ev = auditd.parse_records([
+        'type=SYSCALL msg=audit(1800000000.100:5): arch=c000003e syscall=257 success=yes ppid=0 pid=7 '
+        'auid=4294967295 uid=1000 euid=0 ses=4294967295 comm=6D7920746F6F6C exe="/usr/bin/x" key="alderson_fim"',
+        'type=CWD msg=audit(1800000000.100:5): cwd="/etc"',
+        'type=PATH msg=audit(1800000000.100:5): item=0 name="ssh/" nametype=PARENT',
+        'type=PATH msg=audit(1800000000.100:5): item=1 name="ssh/sshd_config" nametype=CREATE',
+    ], {}, flush=True)[0]
+    assert ev["auid"] is None and ev["ses"] is None and ev["uid"] == 1000
+    assert ev["comm"] == "my tool" and ev["path"] == "/etc/ssh/sshd_config"
+
+
+def test_audit_collector_follows_rotation_and_commits(tmp_path):
+    def rec(n):
+        return (f'type=SYSCALL msg=audit(180000000{n}.100:{n}): arch=c000003e syscall=59 pid={n} ppid=0 auid=0 uid=0 '
+                f'euid=0 comm="c{n}" exe="/usr/bin/c{n}" key="alderson_exec"\n')
+    log = tmp_path / "audit.log"
+    log.write_text(rec(1) + rec(2)[:40])
+    sp = Spool(str(tmp_path / "spool.db"))
+    col = auditd.AuditCollector(sp, str(log))
+    assert len(col.poll_with_raw()[0]) == 1  # the half-written line waits
+    col.commit()
+    with open(log, "a") as fh:
+        fh.write(rec(2)[40:])
+    log.rename(tmp_path / "audit.log.1")
+    log.write_text(rec(3))
+    seen = []
+    for _ in range(3):
+        seen += col.poll_with_raw()[0]
+        col.commit()
+    assert [line.split('comm="')[1][:2] for line in seen] == ["c2", "c3"]
+    assert auditd.AuditCollector(sp, str(log)).poll_with_raw()[0] == []  # position survives a restart
+
+
 def test_offline_agent_and_silent_source_alert_once(store, settings):
     aid = _agent(store, settings)
     store.execute("UPDATE agents SET last_seen_at = now() - interval '10 minutes' WHERE agent_id = %s", (aid,))
@@ -232,7 +329,10 @@ def test_offline_agent_and_silent_source_alert_once(store, settings):
     assert store.query_one("SELECT alert_ts FROM agent_health WHERE agent_id = %s", (aid,))["alert_ts"] is None
 
     availability.observe_sources(store, aid, ["journald:sshd"])
-    store.execute("UPDATE source_health SET last_seen = now() - interval '2 hours' WHERE agent_id = %s", (aid,))
+    store.execute("UPDATE source_health SET first_seen = now() - interval '2 days', last_seen = now() - interval '2 hours' "
+                  "WHERE agent_id = %s", (aid,))
+    assert availability.check_sources(store, settings)["alerts"] == 0  # the agent came back a moment ago
+    store.execute("UPDATE agent_health SET online_since = now() - interval '2 hours' WHERE agent_id = %s", (aid,))
     out = availability.check_sources(store, settings)
     assert out["alerts"] == 1
     assert availability.check_sources(store, settings)["alerts"] == 0
@@ -278,6 +378,20 @@ def test_posture_baseline_then_port_and_module_alerts(store, settings):
     out3 = reports.report_posture(store, settings, aid, {"entries": base["entries"] + [
         {"kind": "port", "key": "tcp:0.0.0.0:4444", "detail": {"port": 4444, "proto": "tcp", "exe": "/tmp/x"}}]})
     assert out3["alerts"] == 0
+    # services could not be read once, and a service was restarted: neither is new
+    reports.report_posture(store, settings, aid, {"entries": [base["entries"][0]]})
+    assert store.scalar("SELECT active FROM host_posture WHERE key = 'sshd.service'") is True
+    assert reports.report_posture(store, settings, aid, {"entries": base["entries"] + [
+        {"kind": "service", "key": "evil.service", "detail": {"unit": "evil.service"}}]})["alerts"] == 0
+
+
+def test_posture_reads_ipv6_listeners_only(tmp_path):
+    table = tmp_path / "tcp6"
+    row = "{} 00000000000000000000000000000000:0000 {} 0:0 00:0 0 0 0 {} 1"
+    table.write_text("header\n" + "\n".join([
+        "0: " + row.format("00000000000000000000000001000000:0016", "0A", 11),
+        "1: " + row.format("0000000000000000FFFF00000100007F:0050", "01", 12)]) + "\n")
+    assert posture._sock_table(str(table), "tcp6") == [{"proto": "tcp6", "addr": "::1", "port": 22, "inode": 11}]
 
 
 def test_ioc_feed_parser_and_refresh(store, settings, tmp_path):
@@ -286,6 +400,9 @@ def test_ioc_feed_parser_and_refresh(store, settings, tmp_path):
     assert "1.2.3.4" in parsed["ips"] and "example-bad.test" in parsed["domains"] and "c" * 64 in parsed["hashes"]
     csv_feed = "id,dateadded,url,threat\n1,2026-12-31,http://evil-host.test/a.sh,malware\n"
     assert "evil-host.test" in threatintel.parse_feed(csv_feed)["domains"]
+    urlhaus = ('# URLhaus\n#\n# id,dateadded,url,url_status\n"1","2026-12-31","http://evil-two.test/a.sh","online"\n'
+               '"2","2026-12-31","https://github.com/x/y.exe","online"\n')
+    assert threatintel.parse_feed(urlhaus)["domains"] == {"evil-two.test"}
     target = tmp_path / "iocs.yaml"
     s = dataclasses.replace(settings, ioc_file=str(target), ioc_feed_urls=["https://feed.test/a"],
                             ioc_feed_enabled=True, state_dir=str(tmp_path))
@@ -304,6 +421,8 @@ def test_syslog_normalization_and_ingest(store, settings, fake_sidecar):
     assert out["accepted"] == 1
     assert store.query_one("SELECT count(*) AS n FROM events WHERE agent_id = 'syslog-fw-edge'")["n"] == 1
     assert store.query_one("SELECT count(*) AS n FROM source_health WHERE agent_id = 'syslog-fw-edge'")["n"] == 1
+    many = "\n".join(f"<134>1 2026-12-31T12:00:00Z fw app 1 - - line {i}" for i in range(1500))
+    assert syslog_ingest.ingest_lines(store, settings, fake_sidecar(), "fw-two", many)["accepted"] == 1500
 
 
 def test_syslog_route_requires_token(store, settings):

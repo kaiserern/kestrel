@@ -991,6 +991,7 @@ class Agent:
             self.spool.enqueue("audit", {"events": audit_events[i:i + 500]})
         for i in range(0, len(network_events), 500):
             self.spool.enqueue("network", {"events": network_events[i:i + 500]})
+        self._audit_collector.commit()
         return len(events)
 
     def audit_loop(self) -> None:
@@ -1002,7 +1003,11 @@ class Agent:
                     if now - self._last_audit_rules >= 300:
                         self._last_audit_rules = now
                         self.sync_audit_rules()
-                    self.collect_audit()
+                    if not self.spool.is_full():  # same pause as collect_loop: audit.log keeps the lines
+                        self.collect_audit()
+                        if self._audit_collector.behind:
+                            self.stop.wait(0.5)
+                            continue
             except Exception as exc:  # noqa: BLE001
                 self.log(f"audit loop error: {type(exc).__name__}: {exc}")
             self.stop.wait(max(2, int(self.group_cfg("audit").get("interval_sec") or 5)))
