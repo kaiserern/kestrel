@@ -404,14 +404,26 @@ class Agent:
             bool(cfg.get("realtime", True)),
         )
 
+    FIM_HASH_PATHS = ("/etc", "/usr/bin", "/usr/sbin", "/root/.ssh", "/var/spool/cron",
+                      "/home/*/.ssh/authorized_keys", "/var/www", "/usr/share/nginx/html",
+                      "/etc/nginx", "/etc/apache2")
+
+    def fim_hash_paths(self, paths: list[str]) -> list[str]:
+        cfg = self.group_cfg("fim") or {}
+        hp = cfg.get("hash_paths")
+        if isinstance(hp, list) and hp:
+            return hp
+        return [p for p in paths if p in self.FIM_HASH_PATHS] or list(self.FIM_HASH_PATHS)
+
     def run_fim_scan(self, push_baseline: bool = True) -> dict:
         cfg = self.group_cfg("fim")
         if not cfg.get("enabled", True):
             return {"enabled": False, "files": 0, "changes": 0}
         paths, exclude, max_bytes, _interval, _realtime = self.fim_config()
+        hash_paths = self.fim_hash_paths(paths)
         # a second scan during the first one would see half a baseline and report the rest as created
         with self._fim_lock:
-            entries, changes = fim.full_scan(self.spool, paths, exclude, max_bytes)
+            entries, changes = fim.full_scan(self.spool, paths, exclude, max_bytes, hash_paths)
         if push_baseline:
             self.push_baseline(entries)
         self.push_fim_changes(changes)

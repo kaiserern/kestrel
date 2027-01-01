@@ -95,7 +95,8 @@ def hash_file(path: str, max_bytes: int = 5 * 1024 * 1024) -> str | None:
         return None
 
 
-def file_entry(path: str, max_bytes: int = 5 * 1024 * 1024, old: dict | None = None) -> dict | None:
+def file_entry(path: str, max_bytes: int = 5 * 1024 * 1024, old: dict | None = None,
+               hash_it: bool = True) -> dict | None:
     """Metadata plus hash; files above max_bytes get sha256 "" and are compared by size+mtime.
 
     When the stored baseline matches size/mtime/mode/uid/gid, reuse the old sha256 and
@@ -112,8 +113,10 @@ def file_entry(path: str, max_bytes: int = 5 * 1024 * 1024, old: dict | None = N
             and float(old.get("mtime") or 0) == st.st_mtime and old.get("mode") == mode
             and old.get("uid") == st.st_uid and old.get("gid") == st.st_gid):
         sha = old.get("sha256") or ""
+    elif not hash_it or st.st_size > max_bytes:
+        sha = ""
     else:
-        sha = "" if st.st_size > max_bytes else hash_file(path, max_bytes)
+        sha = hash_file(path, max_bytes)
     if sha is None:
         return None
     return {
@@ -127,12 +130,24 @@ def file_entry(path: str, max_bytes: int = 5 * 1024 * 1024, old: dict | None = N
     }
 
 
-def iter_files(paths: list[str], exclude: list[str], max_bytes: int, baseline: dict | None = None):
+def _in_hash_scope(path: str, hash_paths: list[str] | None) -> bool:
+    if not hash_paths:
+        return True
+    for base in hash_paths:
+        if path == base or path.startswith(base.rstrip("/") + "/"):
+            return True
+        if glob.has_magic(base) and fnmatch.fnmatch(path, base):
+            return True
+    return False
+
+
+def iter_files(paths: list[str], exclude: list[str], max_bytes: int, baseline: dict | None = None,
+               hash_paths: list[str] | None = None):
     baseline = baseline or {}
     for base in expand_paths(paths):
         if os.path.isfile(base):
             if not is_excluded(base, exclude):
-                entry = file_entry(base, max_bytes, baseline.get(base))
+                entry = file_entry(base, max_bytes, baseline.get(base), hash_paths is None or _in_hash_scope(base, hash_paths))
                 if entry:
                     yield entry
             continue
@@ -144,12 +159,14 @@ def iter_files(paths: list[str], exclude: list[str], max_bytes: int, baseline: d
                 path = os.path.join(root, name)
                 if is_excluded(path, exclude):
                     continue
-                entry = file_entry(path, max_bytes, baseline.get(path))
+                hash_it = hash_paths is None or _in_hash_scope(path, hash_paths)
+                entry = file_entry(path, max_bytes, baseline.get(path), hash_it)
                 if entry:
                     yield entry
 
 
-def full_scan(spool: Spool, paths: list[str], exclude: list[str], max_bytes: int = 5 * 1024 * 1024) -> tuple[list[dict], list[dict]]:
+def full_scan(spool: Spool, paths: list[str], exclude: list[str], max_bytes: int = 5 * 1024 * 1024,
+              hash_paths: list[str] | None = None) -> tuple[list[dict], list[dict]]:
     """Compare the filesystem against the stored baseline; update the baseline.
 
     Returns (entries, changes). Each change: {ts, path, change, sha256, old_sha256, size, mode}.
@@ -172,7 +189,7 @@ def full_scan(spool: Spool, paths: list[str], exclude: list[str], max_bytes: int
             spool.fim_upsert_many(pending_upserts)
             pending_upserts.clear()
 
-    for entry in iter_files(paths, exclude, max_bytes, baseline):
+    for entry in iter_files(paths, exclude, max_bytes, baseline, hash_paths):
         if first_run:
             # baseline pertama kali: catat semua file, jangan dilaporkan sebagai "created"
             entries.append(entry)
@@ -224,9 +241,12 @@ def full_scan(spool: Spool, paths: list[str], exclude: list[str], max_bytes: int
 def _diff(old: dict | None, entry: dict) -> str | None:
     if old is None:
         return "created"
-    if old["sha256"] != entry["sha256"]:
-        return "modified"
-    if not entry["sha256"] and (old["size"], old["mtime"]) != (entry["size"], entry["mtime"]):
+    old_sha = old.get("sha256") or ""
+    new_sha = entry.get("sha256") or ""
+    if old_sha and new_sha:
+        if old_sha != new_sha:
+            return "modified"
+    elif (old.get("size"), old.get("mtime")) != (entry.get("size"), entry.get("mtime")):
         return "modified"
     if (old["mode"], old["uid"], old["gid"]) != (entry["mode"], entry["uid"], entry["gid"]):
         return "permission"

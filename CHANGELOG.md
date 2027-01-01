@@ -2,6 +2,11 @@
 
 All notable changes to Alderson Fleet, newest first. The dashboard Changelog page reads this file.
 
+## [0.30.7] - 2027-01-01
+**Summary:** Critical FIM trees are hashed; broad `/opt` `/usr/local` `/srv` `/home` `/var/backups` trees use metadata (mtime/size/mode) on periodic scans.
+- `fim.hash_paths` (migration 019) limits SHA-256 to `/etc`, system binaries, cron/SSH keys, web roots and nginx/apache; inotify still hashes changed critical files.
+- `_diff` compares metadata when either side has no SHA; broad-tree baseline populates without reading every file.
+
 ## [0.30.6] - 2027-01-01
 **Summary:** Batch FIM baseline writes so broad first scans do not block the agent spool.
 - `Spool.fim_upsert_many`/`fim_delete_many` and batched full_scan upserts/deletes (500/1000 rows per transaction).
