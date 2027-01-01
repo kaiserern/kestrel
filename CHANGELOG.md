@@ -2,6 +2,11 @@
 
 All notable changes to Alderson Fleet, newest first. The dashboard Changelog page reads this file.
 
+## [0.30.5] - 2027-01-01
+**Summary:** Trim network telemetry noise and exclude Hermes cache/install trees from home FIM.
+- `network_events` skips AF_UNIX sockets and loopback-only connects; keeps external IPv4/IPv6 connect and local bind/listen records.
+- FIM excludes `/home/**/.hermes/cache`, `.hermes/installs`, `.hermes/logs` and extra toolchain caches; migration 018 reloads agents.
+
 ## [0.30.4] - 2027-01-01
 **Summary:** FIM full scans reuse baseline hashes for unchanged files so broad home/opt/srv trees stay cheap.
 - `file_entry` reuses the stored sha256 when size/mtime/mode/uid/gid match; inotify continues to hash changed critical files, periodic broad scans avoid re-reading every unchanged file.

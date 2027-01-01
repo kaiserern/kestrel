@@ -501,6 +501,14 @@ def report_network(store: Store, settings: Settings, agent_id: str, body: dict) 
         action = _clean_text(ev.get("action"), 20)
         if action not in ("connect", "bind", "listen", "accept", "accept4"):
             continue
+        proto = _clean_text(ev.get("proto"), 12)
+        if proto == "unix":
+            continue
+        if action in ("connect", "accept", "accept4") and not _clean_text(ev.get("remote_addr"), 100):
+            continue
+        if action == "connect" and (_clean_text(ev.get("remote_addr"), 100).startswith("127.")
+                                    or _clean_text(ev.get("remote_addr"), 100) == "::1"):
+            continue
         rows.append((
             agent_id, ts, _int_or_none(ev.get("pid")), _int_or_none(ev.get("ppid")),
             _clean_text(ev.get("user_name"), 100), _clean_text(ev.get("comm"), 120),
