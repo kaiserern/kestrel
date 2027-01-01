@@ -318,7 +318,7 @@ class Agent:
     def _send_pending_locked(self, limit: int = 20) -> dict:
         sent = 0
         failed = 0
-        items = self.spool.due(limit=limit)
+        items = self.spool.due(limit=limit, prioritize=True)
         # One ingest request per send cycle. A busy host queues an outbox item every
         # collect tick; sending one request per item multiplies the manager's request
         # rate by the number of items, and request count (not event count) is what

@@ -32,6 +32,11 @@ NETWORK_SYSCALLS = {
     "362": "connect", "289": "accept4", "361": "bind", "284": "listen",
 }
 SOCKADDR_RE = re.compile(r"saddr=([0-9A-Fa-f]+)")
+AUDIT_RAW_KEEP_TYPES = {
+    "SYSCALL", "EXECVE", "USER_CMD", "USER_LOGIN", "USER_START", "LOGIN", "ADD_USER", "DEL_USER",
+    "USER_MGMT", "GRP_MGMT", "SERVICE_START", "SERVICE_STOP", "CONFIG_CHANGE", "AVC", "ANOM_ABEND",
+    "SECCOMP", "USER_ACCT", "CRED_ACQ", "CRED_DISP", "SYSTEM_BOOT", "SYSTEM_SHUTDOWN",
+}
 
 _LINE_RE = re.compile(r"^type=([A-Z0-9_]+)\s+msg=audit\((?P<ts>\d+(?:\.\d+)?):(?P<serial>\d+)\):\s*(?P<body>.*)$")
 _FIELD_RE = re.compile(r'([A-Za-z0-9_]+)=("(?:[^"\\]|\\.)*"|\S+)')
@@ -322,7 +327,11 @@ class AuditCollector:
 
         def keep_raw(line: str) -> bool:
             m = _LINE_RE.match((line or "").strip())
-            return not (m and m.group("serial") in net_serials)
+            if not m:
+                return False
+            if m.group("serial") in net_serials:
+                return False
+            return m.group(1) in AUDIT_RAW_KEEP_TYPES
 
         return [line for line in lines if keep_raw(line)], events
 

@@ -2,6 +2,11 @@
 
 All notable changes to Alderson Fleet, newest first. The dashboard Changelog page reads this file.
 
+## [0.30.15] - 2027-01-01
+**Summary:** Trim audit raw event pipeline to security-relevant record types and prioritize FIM baseline delivery.
+- `AUDIT_RAW_KEEP_TYPES` keeps SYSCALL/EXECVE/account/service/AVC events; drops PATH, CWD, PROCTITLE, BPRM_FCAPS noise from generic events.
+- `Spool.due` orders `fim_baseline`/`fim_changes` before audit/network and `events` last, so baseline sync is not stuck behind log backlogs.
+
 ## [0.30.14] - 2027-01-01
 **Summary:** On FIM scope changes, rebuild the local baseline from the current scan instead of reconciling every stale row.
 - `full_scan` clears/repopulates the local baseline when paths/excludes change, avoiding O(stale_files × exclude_patterns) cleanup and keeping scope changes out of deletion alerts.

@@ -95,13 +95,15 @@ class Spool:
     def pending_count(self) -> int:
         return int(self.conn().execute("SELECT count(*) FROM outbox").fetchone()[0])
 
-    def due(self, limit: int = 20) -> list[dict]:
+    def due(self, limit: int = 20, prioritize: bool = False) -> list[dict]:
         # vuln chunks must arrive in order: hold them back while an earlier one is backing off
         now = time.time()
+        order = ("CASE kind WHEN 'fim_baseline' THEN 0 WHEN 'fim_changes' THEN 0 WHEN 'events' THEN 2 ELSE 1 END, id"
+                 if prioritize else "id")
         rows = self.conn().execute(
             "SELECT id, kind, payload, tries, last_error FROM outbox WHERE next_try <= ? AND NOT (kind = 'vulns' "
             "AND id > COALESCE((SELECT min(id) FROM outbox WHERE kind = 'vulns' AND next_try > ?), id)) "
-            "ORDER BY id LIMIT ?",
+            f"ORDER BY {order} LIMIT ?",
             (now, now, limit),
         ).fetchall()
         return [
