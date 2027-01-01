@@ -59,7 +59,7 @@ def expand_paths(paths: list[str]) -> list[str]:
     return out
 
 
-def in_scope(path: str, paths: list[str], exclude: list[str]) -> bool:
+def in_scope(path: str, paths: list[str], exclude: list[str], expanded: dict[str, list[str]] | None = None) -> bool:
     """True when iter_files(paths, exclude) would visit path."""
     if is_excluded(path, exclude):
         return False
@@ -69,8 +69,11 @@ def in_scope(path: str, paths: list[str], exclude: list[str]) -> bool:
         if glob.has_magic(base):
             if fnmatch.fnmatch(path, base):
                 return True
+            matches = expanded.get(base) if expanded is not None else None
+            if matches is None:
+                matches = glob.glob(base, recursive=True)
             # a directory match under a directory glob still makes its children in scope
-            if any(path.startswith(m.rstrip("/") + "/") for m in glob.glob(base, recursive=True) if os.path.isdir(m)):
+            if any(path.startswith(m.rstrip("/") + "/") for m in matches if os.path.isdir(m)):
                 return True
             continue
         root = base.rstrip("/") + "/"
@@ -216,10 +219,11 @@ def full_scan(spool: Spool, paths: list[str], exclude: list[str], max_bytes: int
         spool.set_state("fim_scope", scope)
         return entries, []
     delete_paths: list[str] = []
+    expanded = {base: glob.glob(base, recursive=True) for base in set(paths) if glob.has_magic(base)}
     for path, old in baseline.items():
         if path in seen:
             continue
-        if not in_scope(path, paths, exclude):
+        if not in_scope(path, paths, exclude, expanded):
             delete_paths.append(path)
             if len(delete_paths) >= 1000:
                 spool.fim_delete_many(delete_paths)

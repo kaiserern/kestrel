@@ -2,6 +2,10 @@
 
 All notable changes to Alderson Fleet, newest first. The dashboard Changelog page reads this file.
 
+## [0.30.12] - 2027-01-01
+**Summary:** Cache wildcard path expansion during FIM scope reconciliation so large stale baselines delete quickly.
+- `in_scope` accepts a precomputed `expanded` glob map; `full_scan` computes once per scan instead of calling `glob.glob` per baseline row.
+
 ## [0.30.11] - 2027-01-01
 **Summary:** Exclude the `/home/**/migrated-sg` duplicate home snapshot from FIM; it is a copy of another host's home and dominates full-scan time.
 - Migration 022 appends `/home/**/migrated-sg`, agents reload config.
