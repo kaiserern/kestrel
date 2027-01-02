@@ -455,6 +455,7 @@ class Agent:
             return
         clean = [{k: ch.get(k) for k in ("ts", "path", "change", "sha256", "old_sha256", "size", "mode",
                                          "uid", "gid", "mtime")} for ch in changes]
+        clean.sort(key=lambda ch: ch["path"] or "")  # a renamed file's old and new name stay in one report
         for i in range(0, len(clean), 1000):
             self.spool.enqueue("fim_changes", {"changes": clean[i : i + 1000]})
 
@@ -485,8 +486,18 @@ class Agent:
         except Exception as exc:  # noqa: BLE001
             self.log(f"fim initial scan error: {exc}")
         pending: set[str] = set()
-        last_flush = time.time()
+        last_flush = last_paths = time.time()
         while not self.stop.is_set():
+            if time.time() - last_paths >= 30:
+                last_paths = time.time()
+                if (self.fim_config(), self.fim_realtime_paths(self.fim_config()[0])) != (
+                        (paths, exclude, max_bytes, interval, realtime), watch_paths):
+                    self.log("fim settings changed; starting the watcher again")
+                    if self._fim_watcher:
+                        self._fim_watcher.close()
+                    return self.fim_realtime_loop()
+                if self._fim_watcher:
+                    pending.update(self._fim_watcher.add_new())
             if self._fim_watcher:
                 try:
                     pending.update(self._fim_watcher.drain(timeout=1.0))
@@ -970,7 +981,7 @@ class Agent:
         out = auditd.sync_rules(paths, execve=bool(cfg.get("execve", True)),
                                 fim_watch=bool(cfg.get("fim_watch", True)),
                                 network=bool(cfg.get("network", True)))
-        if out.get("changed") or out.get("error"):
+        if out.get("changed") or out.get("reloaded") or out.get("error"):
             self.log(f"auditd rules: {out}")
         if out.get("ok") and out.get("sig"):
             self._audit_rules_sig = out["sig"]

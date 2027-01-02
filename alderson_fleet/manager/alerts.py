@@ -236,8 +236,10 @@ def create_alert(store: Store, settings: Settings, alert: dict) -> int | None:
         # HIGH only competes with HIGH and CRITICAL: a flood of MEDIUM must not hide it.
         recent = c.execute(
             "SELECT count(*) AS n FROM alerts WHERE agent_id = %s AND created_at > now() - interval '60 seconds'"
-            + (" AND severity IN ('HIGH', 'CRITICAL')" if severity == "HIGH" else ""),
-            (alert["agent_id"],),
+            + (" AND severity IN ('HIGH', 'CRITICAL')" if severity == "HIGH" else "")
+            # the model has its own budget: its guesses must not push out a rule, file or known-bad match
+            + " AND (COALESCE(template_key, '') ~ '^(op|generic):') = %s",
+            (alert["agent_id"], str(alert.get("template_key") or "").startswith(("op:", "generic:"))),
         ).fetchone()
         if severity != "CRITICAL" and int((recent or {}).get("n") or 0) >= settings.max_alerts_per_min:
             if dedupe_key:

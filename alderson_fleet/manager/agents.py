@@ -69,14 +69,21 @@ HOST_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
 
 def ensure_default_group(store: Store) -> None:
+    """Create the default group and give every group the sections it lacks; a section that is set stays as it is.
+
+    A new database used to end up with only audit and posture, so its agents read no journal and no /var/log."""
+    store.execute("INSERT INTO groups(name, config) VALUES ('default', '{}'::jsonb) ON CONFLICT (name) DO NOTHING")
+    # config_rev makes the agents fetch the new settings
     store.execute(
-        "INSERT INTO groups(name, config) VALUES ('default', %s::jsonb) "
-        "ON CONFLICT (name) DO UPDATE SET config = EXCLUDED.config WHERE groups.config = '{}'::jsonb",
-        (GROUP_CONFIG_TEMPLATE,),
+        "WITH filled AS (UPDATE groups SET config = %s::jsonb || config, updated_at = now() "
+        "WHERE NOT config ?& %s::text[] RETURNING name) "
+        "UPDATE agents SET config_rev = config_rev + 1 WHERE group_name IN (SELECT name FROM filled)",
+        (GROUP_CONFIG_TEMPLATE, list(DEFAULT_GROUP_CONFIG)),
     )
 
-
 def create_enroll_token(store: Store, group_name: str = "default", created_by: str = "", ttl_hours: int = 24) -> dict:
+    if group_name != "default" and not store.query_one("SELECT 1 AS x FROM groups WHERE name = %s", (group_name,)):
+        raise ValueError(f"group {group_name} does not exist")
     raw = token(24)
     expires = utcnow() + timedelta(hours=ttl_hours)
     row = store.insert(

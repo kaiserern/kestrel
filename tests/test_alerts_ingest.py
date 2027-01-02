@@ -236,7 +236,7 @@ def test_routine_audit_commands_do_not_alert_and_titles_are_readable(store, sett
     assert send((1, runc), (2, shell), (4, path))["alerts"] == 0
     assert sidecar.calls == 0  # commands never reach the model
     send((3, login))
-    assert sidecar.calls == 1  # other audit records do
+    assert sidecar.calls == 0  # nor do other audit records: nearly all were false alerts
     title = title_for({"raw": shell, "category": "audit"})
     assert title == "Command run: sh -c echo hello world"
     assert translate_text(title, "id") == "Perintah dijalankan: sh -c echo hello world"

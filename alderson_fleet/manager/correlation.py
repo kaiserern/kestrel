@@ -34,10 +34,13 @@ def _before(store: Store, agent_id: str, events: list[dict], minutes: int, table
 def correlate(store: Store, agent_id: str, events: list[dict]) -> list[dict]:
     """Correlation alerts for the stored events of one server, at most one per rule and target."""
     logins, pages, runs = [], [], []
+    failed: dict[str, dict] = {}  # the last failed login per address
     for e in events:
         raw, category, entity = e.get("raw") or "", e.get("category") or "", e.get("entity_id") or ""
         if category == "auth" and entity and AUTH_OK_RE.search(raw):
             logins.append(e)
+        elif category == "auth" and entity and AUTH_FAIL_RE.search(raw):
+            failed[entity] = e
         elif category == "http" and entity:
             match = HTTP_LINE_RE.search(raw)
             if match and match.group(1).startswith(("2", "3")):
@@ -62,6 +65,14 @@ def correlate(store: Store, agent_id: str, events: list[dict]) -> list[dict]:
                 f"{fails} failed login attempts for {entity} in the 10 minutes before a successful login. "
                 "Check whether the account that logged in is legitimate.",
                 f"{agent_id}|correlation|auth_brute_then_success|{entity}")
+    tries = list(failed.values())
+    for e, fails in zip(tries, _before(store, agent_id, tries, 5, "events", same + AUTH_FAILS)):
+        if fails >= 8:
+            entity = e["entity_id"]
+            add(e, "auth_brute_force", "MEDIUM", entity,
+                f"Password guessing from {entity}",
+                f"{fails} failed login attempts for {entity} in 5 minutes. No successful login so far in these lines.",
+                f"{agent_id}|correlation|auth_brute_force|{entity}")
     for e, probes in zip(pages, _before(store, agent_id, pages, 5, "events", same + HTTP_4XX)):
         if probes >= 10:
             entity = e["entity_id"]

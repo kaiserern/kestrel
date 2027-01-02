@@ -323,7 +323,21 @@ class InotifyWatcher:
         self.paths = paths
         self.missed = 0  # directories without a watch: only the periodic scan covers them
         self.overflow = False  # kernel queue overflowed: caller must run a full scan
+        self.known = {p for p in expand_paths(paths) if os.path.exists(p)}
         self.add_all()
+
+    def add_new(self) -> list[str]:
+        """Watch paths that did not exist before, such as the .ssh folder of a new user; returns their files."""
+        found: list[str] = []
+        now = {p for p in expand_paths(self.paths) if os.path.exists(p)}
+        for base in now - self.known:
+            if os.path.isdir(base):
+                found += self._add_tree(base)
+            else:
+                self._add_watch(os.path.dirname(base) or "/")
+                found.append(base)
+        self.known = now
+        return [p for p in found if not is_excluded(p, self.exclude)]
 
     def add_all(self) -> None:
         self.missed = 0

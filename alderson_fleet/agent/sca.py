@@ -43,6 +43,7 @@ def auto_policy_for(os_family: str) -> str:
     must skip the scan (and say so) until the group sets an explicit `sca.policy`.
     """
     family = (os_family or "").lower()
+    family = "rhel" if family in ("almalinux", "rocky", "centos", "ol") else family  # rebuilds of RHEL
     if not family:
         return ""
     for path in sorted(POLICY_DIR.glob("*.yaml")):

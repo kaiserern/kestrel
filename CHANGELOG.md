@@ -2,6 +2,20 @@
 
 All notable changes to Kestrel (formerly Alderson Fleet), newest first. The dashboard Changelog page reads this file.
 
+## [0.34.0] - 2027-01-02
+**Summary:** Attacks that were missed in a RHEL 9 test round now raise an alert, and false alerts no longer push out real ones.
+- **New installs read all logs again.** The default group of a new database had only the audit and posture settings, so its agents did not read the journal or `/var/log` and watched only `/etc`. Missing sections are filled in when the manager starts, and the agents fetch them by themselves.
+- File monitoring follows folders that appear later, such as the `.ssh` folder of a new user, and changed group settings, without an agent restart. A mass rename of more than 1,000 files is no longer split so that it goes unseen.
+- Stopping or killing auditd raises an alert; a normal shutdown does not.
+- Lines from auditd, or from the kernel while auditd is down, no longer go to the model. It rated ordinary sessions and services HIGH (937 alerts in one test round). Rules, known-bad indicators and correlation still check every line.
+- Alerts from the model have their own limit per minute, so they cannot use up the room of rules, file changes and known-bad matches.
+- New alerts from audit records: reverse shells from scripts, a download piped into a shell, a web server or database that starts a shell, programs run from memory or temporary folders, reads of password hashes and private keys, kernel modules changed by hand, control of another process, wiped logs, clock changes and service files written outside a package.
+- New alerts for port scans, a shell that connects out, password guessing over SSH and many files renamed at once.
+- New alerts for `setcap`, faked file times, `nsenter` into the host and a trimmed journal. Rules for stopping auditd with `service` and deleting the history file were added.
+- The agent loads its audit rules again when somebody removes them.
+- The agent installs on Python 3.9 (RHEL 9) again. AlmaLinux, Rocky, CentOS and Oracle Linux use the RHEL configuration checks.
+- An enrollment token for a group that does not exist is refused with a clear message.
+
 ## [0.33.3] - 2027-01-02
 **Summary:** The model workers should need less memory on servers that run many commands.
 - The lines auditd writes for each command (`SYSCALL`, `EXECVE`, `PATH`, `CWD`, `PROCTITLE`, `SOCKADDR`) no longer go to the model, so the model alone no longer raises alerts for them. Each command took a new place in its memory. Rules, known-bad indicators and correlation still check every line, and sign-in and account records still go to the model.

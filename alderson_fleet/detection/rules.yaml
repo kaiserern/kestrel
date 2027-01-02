@@ -521,7 +521,7 @@ rules:
     decoder: "*"
     match:
       regex:
-        raw: '(history\s+-c\b|unset\s+HISTFILE|HISTFILE=/dev/null|HISTSIZE=0|>\s*~?/\.bash_history)'
+        raw: '(history\s+-c\b|unset\s+HISTFILE|HISTFILE=/dev/null|HISTSIZE=0|>\s*~?/\.bash_history|\b(rm|shred|truncate|unlink|ln)\s[^|;]*\.(bash|zsh)_history\b)'
     entity_field: ""
     tags: [T1070.003]
 
@@ -738,7 +738,7 @@ rules:
     decoder: "*"
     match:
       regex:
-        raw: '(\bauditctl\s+(-D|-e\s*0)|systemctl\s+(stop|disable|mask)\s+auditd|>\s*/etc/audit/rules\.d|rm\s+[^|;]*/etc/audit)'
+        raw: '(\bauditctl\s+(-D|-e\s*0)|systemctl\s+(stop|disable|mask)\s+auditd|service\s+auditd\s+stop|>\s*/etc/audit/rules\.d|rm\s+[^|;]*/etc/audit|type=DAEMON_END .*\bpid=([2-9]|\d{2,})\b|auditd\.service: Main process exited, code=killed)'
     entity_field: ""
     tags: [T1562.001]
 

@@ -11,7 +11,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import glob
 import os
+import platform
 import pwd
 import re
 import shutil
@@ -44,6 +46,11 @@ AUDIT_RAW_KEEP_TYPES = {
 # every application there. FIM scans still cover them.
 WATCH_PREFIXES = ("/etc", "/boot", "/bin", "/sbin", "/usr/bin", "/usr/sbin", "/usr/local/bin", "/usr/local/sbin",
                   "/usr/lib/systemd", "/root/.ssh", "/var/spool/cron", "/var/www", "/usr/share/nginx/html")
+# Reading one of these gives an attacker passwords or a login. The manager skips sshd, sudo and the like.
+SECRET_FILES = ("/etc/shadow", "/etc/gshadow", "/etc/ssh/ssh_host_*_key", "/root/.ssh/id_*", "/home/*/.ssh/id_*")
+SHELLS = {"sh", "bash", "dash", "zsh", "ksh", "ash"}
+NET_TOOLS = re.compile(r"(?:python|perl|ruby|php|lua|node|nc|ncat|socat|telnet|openssl)[0-9.]*$")
+BARE_SHELL_RE = re.compile(r"(?:sudo\s+(?:-\S+\s+)*)?(?:/\S*/)?(?:ba|da|z|k|a)?sh(?:\s+-\S*)*\s*$")
 MAX_ROTATED = 20
 
 _LINE_RE = re.compile(r"^type=([A-Z0-9_]+)\s+msg=audit\((?P<ts>\d+(?:\.\d+)?):(?P<serial>\d+)\):\s*(?P<body>.*)$")
@@ -154,6 +161,30 @@ def _parse_sockaddr(body: str) -> tuple[str, str, int | None, str]:
     return "", "", None, str(family)
 
 
+def _link_shell(ev: dict, cache: dict) -> None:
+    """Mark a shell without a command that gets its input from the network.
+
+    Two cases no single record shows: a script that connected out and then became or started a shell
+    (reverse shell), and a download piped into a shell (two programs with the same parent)."""
+    pid, ppid, ts = ev["pid"], ev["ppid"], float(ev["ts"])
+    if ev.get("kind") == "network":
+        if ev["action"] == "connect" and ev["proto"] in ("tcp", "tcp6") and NET_TOOLS.match(ev["exe"].rsplit("/", 1)[-1]):
+            cache[("net", pid)] = (ts, f"{ev['addr']}:{ev['port']}")
+        return
+    if not ev["args"]:
+        return
+    name = ev["exe"].rsplit("/", 1)[-1]
+    if name in ("curl", "wget"):
+        cache[("get", ppid)] = (ts, ev["args"][:300])
+    elif (name in SHELLS or name == "sudo") and BARE_SHELL_RE.match(ev["args"]):
+        net = cache.get(("net", pid)) or cache.get(("net", ppid))
+        if net and name in SHELLS and 0 <= ts - net[0] <= 300:
+            ev["raw"]["shell_remote"] = net[1]
+        got = cache.get(("get", ppid))
+        # ponytail: the download has to start first; a shell that starts a moment earlier is missed
+        if got and abs(ts - got[0]) <= 2:
+            ev["raw"]["piped_from"] = got[1]
+
 def build_event(buf: dict, cache: dict[int, dict] | None = None) -> dict | None:
     """Turn the collected audit records of one serial into a report row."""
     cache = cache if cache is not None else {}
@@ -182,6 +213,8 @@ def build_event(buf: dict, cache: dict[int, dict] | None = None) -> dict | None:
         if len(cache) > 20000:
             cache.clear()
         cache[pid] = {"comm": comm, "exe": exe}
+    if key == "alderson_read" and os.getpid() in (pid, ppid):
+        return None  # our own file scan
     parent_comm, parent_exe = _proc_parent(ppid, cache)
     parent_comm, parent_exe = _clean(parent_comm), _clean(parent_exe)
     auid, uid, euid = _id(sys.get("auid")), _id(sys.get("uid")), _id(sys.get("euid"))
@@ -226,6 +259,7 @@ def build_event(buf: dict, cache: dict[int, dict] | None = None) -> dict | None:
         else:
             ev["local_addr"], ev["local_port"] = addr, port
         ev["raw"]["sockaddr"] = _clean(buf.get("SOCKADDR") or "")[:300]
+    _link_shell(ev, cache)
     return ev
 
 
@@ -413,9 +447,24 @@ def rules_text(fim_paths: list[str], *, execve: bool = True, fim_watch: bool = T
     lines = [MARKER, "# Rule keys: alderson_exec (process start), alderson_fim (watched file writes), alderson_net (connect/bind/listen)"]
     if execve:
         lines += [
-            "-a always,exit -F arch=b64 -S execve -F key=alderson_exec",
-            "-a always,exit -F arch=b32 -S execve -F key=alderson_exec",
+            "-a always,exit -F arch=b64 -S execve -S execveat -F key=alderson_exec",
+            "-a always,exit -F arch=b32 -S execve -S execveat -F key=alderson_exec",
         ]
+        # Things a command line does not show. Few of these happen on a quiet server.
+        x86 = platform.machine() == "x86_64"  # arm64 has only the *at calls
+        lines += [
+            "-a always,exit -F arch=b64 -S init_module -S finit_module -S delete_module -F key=alderson_module",
+            "-a always,exit -F arch=b64 -S clock_settime -S settimeofday -F key=alderson_time",
+            # attach, seize, write memory
+            *(f"-a always,exit -F arch=b64 -S ptrace -F a0={n} -F key=alderson_ptrace" for n in (16, 16902, 4, 5)),
+            "-a always,exit -F arch=b64 -S unlinkat -S renameat -S renameat2 -S truncate"
+            + (" -S unlink -S rename" if x86 else "") + " -F dir=/var/log -F key=alderson_log",
+            # 512 = O_TRUNC, the "> file" of a shell
+            "-a always,exit -F arch=b64 -S openat -F a2&512 -F dir=/var/log -F key=alderson_log",
+        ]
+        lines += [f"-a always,exit -F arch=b64 -S openat{' -S open' if x86 else ''} -F path={p} -F perm=r -F key=alderson_read"
+                  for pattern in SECRET_FILES for p in sorted(glob.glob(pattern))[:50]
+                  if not p.endswith(".pub") and not any(ch.isspace() for ch in p)]
     if network:
         lines += [
             "-a always,exit -F arch=b64 -S bind -S listen -F key=alderson_net",
@@ -427,7 +476,7 @@ def rules_text(fim_paths: list[str], *, execve: bool = True, fim_watch: bool = T
                   for arch in ("b64", "b32") for size in (16, 28, 128)]
     if fim_watch:
         seen: set[str] = set()
-        for path in expand_paths(list(fim_paths or []))[:400]:
+        for path in expand_paths([*(fim_paths or []), "/usr/lib/systemd/system"])[:400]:
             if not path.startswith("/") or any(ch.isspace() for ch in path) or path in seen:
                 continue
             if not (path.rstrip("/") + "/").startswith(tuple(p + "/" for p in WATCH_PREFIXES)) and "/.ssh/" not in path:
@@ -445,7 +494,7 @@ def sync_rules(fim_paths: list[str], *, execve: bool = True, fim_watch: bool = T
                network: bool = True, rules_path: str = RULES_PATH, runner=None, which=None) -> dict:
     """Install/update the marked rule file and ask auditd to load it.
 
-    Runs only when the content changes.  Existing non-Alderson rules are never
+    Loads when the content changes or when somebody removed the rules (auditctl -D).  Existing non-Alderson rules are never
     removed; a failed load restores the previous file."""
     runner = runner or subprocess.run
     which = which or shutil.which
@@ -459,6 +508,11 @@ def sync_rules(fim_paths: list[str], *, execve: bool = True, fim_watch: bool = T
         old = ""
     sig = hashlib.sha256(text.encode()).hexdigest()[:16]
     changed = text != old
+    try:
+        gone = not changed and "alderson_" not in (
+            runner(["auditctl", "-l"], capture_output=True, text=True, timeout=10).stdout or "")
+    except Exception:  # noqa: BLE001
+        gone = False
     if changed:
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(".tmp")
@@ -466,7 +520,7 @@ def sync_rules(fim_paths: list[str], *, execve: bool = True, fim_watch: bool = T
         os.chmod(tmp, 0o640)
         os.replace(tmp, path)
     try:
-        if changed:
+        if changed or gone:
             res = runner(["augenrules", "--load"], capture_output=True, text=True, timeout=30)
             if res.returncode != 0:
                 # restore the previous rules and reload so a broken block never stays active
@@ -483,6 +537,6 @@ def sync_rules(fim_paths: list[str], *, execve: bool = True, fim_watch: bool = T
         active = "alderson_exec" in (listed.stdout or "") or "alderson_fim" in (listed.stdout or "")
         return {"ok": bool(active), "changed": changed, "sig": sig,
                 "rules": len([x for x in text.splitlines() if x.startswith("-")]),
-                "error": "" if active else "rule key not visible in auditctl -l"}
+                "reloaded": gone, "error": "" if active else "rule key not visible in auditctl -l"}
     except Exception as exc:  # noqa: BLE001 - audit setup must never crash the agent
         return {"ok": False, "changed": changed, "error": f"{type(exc).__name__}: {exc}"[:300]}
